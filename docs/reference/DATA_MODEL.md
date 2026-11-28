@@ -128,7 +128,7 @@ roster shape, team limits, and captain/vice-captain roles before persistence.
 
 ## Historical Arena records
 
-The six `betting_*` tables retain historical Fantasy Arena data. Prisma excludes them from the application client. [Retired Arena contract](../../specs/modules/betting/FEAT-001-virtual-league.md)
+Release 0.4.10 removed the six `betting_*` tables and their contents after the Arena web and worker code was retired in 0.4.9. [Retired Arena contract](../../specs/modules/betting/FEAT-001-virtual-league.md)
 
 ## Moderated Beta Measurement
 

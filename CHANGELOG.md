@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10 - 2026-11-28
+
+- Delete the six retired Fantasy Arena tables and their stored history from PostgreSQL.
+
 ## 0.4.9 - 2026-11-28
 
 - Remove Fantasy Arena, its betting API and its background job. Keep the historical league records in PostgreSQL.

@@ -6,7 +6,7 @@ status: retired
 
 # FEAT-016: Virtual Fantasy League {#root}
 
-Fantasy Arena was retired in 0.4.9. The contract below documents the historical service and the records retained in PostgreSQL.
+Fantasy Arena was retired in 0.4.9. Release 0.4.10 removed the six tables and their data. The contract below describes the former service.
 
 <a name="plain-language"></a>
 
@@ -115,6 +115,8 @@ Studies BETTING_FEASIBILITY_2026-09-07 and BETTING_FEATURE_RESEARCH_2026-09-07 d
 <a name="changelog"></a>
 
 ## Changelog {#changelog}
+
+- 2026-11-28: Removed Arena accounts, events, decisions, bets, ledger entries and synchronization state in 0.4.10.
 
 - 2026-11-28: Retired in 0.4.9.
 

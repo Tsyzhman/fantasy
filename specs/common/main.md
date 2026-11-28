@@ -30,7 +30,7 @@ Fantasy Scout is a fantasy football scouting workspace. It turns provider data, 
 - **Machete** — FotMob-backed leagues, fixtures, stats, Sports.ru prices, projections, and squad planning.
 - **MiXerr** — shot maps, xG overlays, and team or player shot comparisons.
 
-Fantasy Arena and the MiXerr passing-network importer were retired in 0.4.9. Signed-in requests to their former pages and the betting API return 404. PostgreSQL retains the historical Arena tables for rollback.
+Fantasy Arena and the MiXerr passing-network importer were retired in 0.4.9. Signed-in requests to their former pages and the betting API return 404. The database migration in 0.4.10 removes the six Arena tables and their contents.
 
 ## Boundaries
 
@@ -47,6 +47,8 @@ These facts come from `README.md`, `docs/product/PRODUCT_BRIEF.md`, and `docs/re
 <a name="changelog"></a>
 
 ## Changelog {#changelog}
+
+- 2026-11-28: Removed the historical Arena records from PostgreSQL in 0.4.10.
 
 - 2026-11-28: Retired Fantasy Arena and MiXerr passing networks.
 
