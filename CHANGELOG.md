@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.9 - 2026-11-28
+
+- Remove Fantasy Arena, its betting API and its background job. Keep the historical league records in PostgreSQL.
+- Remove passing networks from MiXerr. Shot maps, xG overlays and team comparisons remain available.
+
 ## 0.4.8 - 2026-11-24
 
 - Restore Telegram deadline reports for Sports.ru Champions League by identifying the competition independently of its display name.

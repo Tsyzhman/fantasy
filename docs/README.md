@@ -12,7 +12,6 @@ retain their original language so they can be compared with the application.
 
 - [Product brief](product/PRODUCT_BRIEF.md)
 - [Project history from September through November 2026](product/CHANGE_HISTORY.md)
-- [Fantasy Arena](guides/BETTING_ARENA.md)
 - [KHL beta status, readiness gates, and historical verification](guides/KHL_IMPLEMENTATION_STATUS.md)
 
 ## Development

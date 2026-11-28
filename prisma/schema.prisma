@@ -629,7 +629,7 @@ enum DataSourceType {
 }
 
 model User {
-  bettingAccount BettingAccount?
+  bettingAccount BettingAccount? @ignore
   khlProviderSnapshots           KhlProviderSquadSnapshot[]
   khlTransferScenarios           KhlTransferScenario[]
   khlSquads                     KhlUserSquad[]
@@ -1253,7 +1253,7 @@ model MacheteFixture {
 }
 
 model CoreLeague {
-  bettingEvents BettingEvent[]
+  bettingEvents BettingEvent[] @ignore
   id        BigInt   @id
   name      String
   country   String?
@@ -1966,7 +1966,7 @@ model PlayerArchiveFetchState {
 }
 
 model CoreMatch {
-  bettingEvents BettingEvent[]
+  bettingEvents BettingEvent[] @ignore
   id            BigInt    @id
   leagueId      BigInt?   @map("league_id")
   season        String?
@@ -2843,8 +2843,8 @@ model BaltikaTeamMatchStat {
   @@index([opponentTeamId])
 }
 
-// @spec spec://modules/betting/FEAT-001-virtual-league#ledger
-// SQL service owns foreign keys and CHECK constraints; identifiers mirror the database.
+// @spec spec://common/main#product-modes
+// Retained Arena tables mirror the applied migrations. The generated client omits these models.
 model BettingAccount {
   user User? @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   bets BettingBet[]
@@ -2856,6 +2856,7 @@ model BettingAccount {
   name String
   balance BigInt @default(10000000)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  @@ignore
   @@map("betting_accounts")
 }
 model BettingEvent {
@@ -2876,6 +2877,7 @@ model BettingEvent {
   closed Boolean @default(false)
   @@index([kickoff], map: "betting_events_kickoff_idx")
   @@index([leagueId,kickoff], map: "betting_events_league_kickoff_idx")
+  @@ignore
   @@map("betting_events")
 }
 model BettingBet {
@@ -2900,6 +2902,7 @@ model BettingBet {
   @@unique([accountId,requestKey])
   @@index([eventId,status], map: "betting_bets_event_status_idx")
   @@index([accountId,createdAt(sort: Desc)], map: "betting_bets_account_created_idx")
+  @@ignore
   @@map("betting_bets")
 }
 model BettingLedger {
@@ -2912,6 +2915,7 @@ model BettingLedger {
   kind String
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   @@index([accountId], map: "betting_ledger_account_idx")
+  @@ignore
   @@map("betting_ledger")
 }
 model BettingDecision {
@@ -2925,6 +2929,7 @@ model BettingDecision {
   details Json?
   decidedAt DateTime @default(now()) @map("decided_at") @db.Timestamptz
   @@unique([accountId,eventId])
+  @@ignore
   @@map("betting_decisions")
 }
 model BettingSyncState {
@@ -2934,6 +2939,7 @@ model BettingSyncState {
   lastSuccess DateTime? @map("last_success") @db.Timestamptz
   lastError String? @map("last_error")
   summary Json?
+  @@ignore
   @@map("betting_sync_state")
 }
 

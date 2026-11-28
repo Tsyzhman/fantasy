@@ -1,8 +1,10 @@
 ---
-status: active
+status: retired
 ---
 
 # FEAT-014: MiXerr passing networks {#root}
+
+MiXerr retired its passing-network importer and graphs in 0.4.9. The contract below describes earlier releases.
 
 ## In simple words {#plain-language}
 
@@ -64,6 +66,8 @@ Verify actual event files, different cutoffs, same-minute event ordering, dismis
 The data format is defined by Hudl StatsBomb. [StatsBomb Open Data](https://github.com/statsbomb/open-data)
 
 ## Change history {#changelog}
+
+- 2026-11-28: Retired in 0.4.9.
 
 - 2026-11-13: Renumbered FEAT-001 to FEAT-014 to make the specification ID unique.
 

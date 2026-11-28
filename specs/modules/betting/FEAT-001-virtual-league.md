@@ -1,10 +1,12 @@
 ---
-status: active
+status: retired
 ---
 
 <a name="root"></a>
 
 # FEAT-016: Virtual Fantasy League {#root}
+
+Fantasy Arena was retired in 0.4.9. The contract below documents the historical service and the records retained in PostgreSQL.
 
 <a name="plain-language"></a>
 
@@ -113,6 +115,8 @@ Studies BETTING_FEASIBILITY_2026-09-07 and BETTING_FEATURE_RESEARCH_2026-09-07 d
 <a name="changelog"></a>
 
 ## Changelog {#changelog}
+
+- 2026-11-28: Retired in 0.4.9.
 
 - 2026-11-13: Assigned the project-wide ID FEAT-016. The original document address is retained for references in applied database migrations.
 

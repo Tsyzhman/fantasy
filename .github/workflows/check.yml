@@ -80,7 +80,6 @@ jobs:
         env:
           SHADOW_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/fantasy_scout_test?schema=prisma_shadow
 
-      # @spec spec://modules/betting/FEAT-001-virtual-league#ledger
       # @spec spec://modules/khl/INFRA-002-khl-storage-and-api#boundary
       - name: Run database integration tests
         shell: bash
@@ -90,12 +89,10 @@ jobs:
           mapfile -t integration_tests < <(git ls-files 'src/**/*.db-test.ts')
           common_tests=()
           auth_tests=()
-          betting_tests=()
           khl_tests=()
           for test_file in "${integration_tests[@]}"; do
             case "$test_file" in
               src/lib/auth-concurrency.db-test.ts) auth_tests+=("$test_file") ;;
-              src/betting/*) betting_tests+=("$test_file") ;;
               src/khl/*|src/server/khl/*) khl_tests+=("$test_file") ;;
               *) common_tests+=("$test_file") ;;
             esac
@@ -119,7 +116,6 @@ jobs:
 
           run_database_tests fantasy_scout_test_ci common_tests false
           run_database_tests fantasy_auth_test_ci auth_tests false
-          run_database_tests fantasy_betting_test_ci betting_tests false
           run_database_tests khl_test_ci khl_tests true
 
       - name: Run checks

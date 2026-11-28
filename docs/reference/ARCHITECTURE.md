@@ -10,9 +10,8 @@ architecture.
 | Area | Entry | Implementation |
 |---|---|---|
 | Machete football | `/machete/leagues`, `/machete/players`, `/machete/squad`, `/machete/leagues/:leagueId/strength` | `src/app/machete`, `src/machete` |
-| MiXerr | `/mixerr`, `/mixerr/passing-networks` | `src/app/mixerr`, `src/mixer` |
+| MiXerr | `/mixerr` | `src/app/mixerr`, `src/components/mixerr`, `src/lib/shot-maps.ts` |
 | KHL beta | `/machete/khl/squad`, `/machete/khl/players`, `/machete/khl/calendar` | `src/khl`, `src/server/khl` |
-| Fantasy Arena | `/betting` | `src/app/betting`, `src/betting` |
 | Franchises | `/franchises` | `src/franchises`, `src/server/franchises`, `scripts/franchise-analytics` |
 | Telegram and deadline reports | Profile settings | `src/server/telegram`, `src/server/deadline-reports` |
 | Sports.ru squad transfer | Browser extension | `extensions/sports-squad-transfer`, `src/app/api/browser-extension` |
@@ -40,7 +39,7 @@ src/app/machete
   league setup, league detail, player explorer, models, squad planner, sync jobs
 
 src/app/mixerr
-  shot-map explorer, comparison UI, and StatsBomb passing-network view
+  shot-map explorer and comparison UI
 
 src/app/admin
   admin shell, user management, ingestion controls, global Machete model settings
@@ -160,14 +159,6 @@ FotMob match data is normalized
 -> shot-map API routes apply player/team/match-window filters
 -> UI renders attacking, conceded, and comparison layers
 ```
-
-### MiXerr passing networks
-
-The browser reads a completed StatsBomb event file and builds one graph per
-starting XI from successful passes. Each team's cutoff is its first
-substitution or a starter's dismissal, whichever comes first. The browser
-keeps the two derived graphs in page state.
-[Passing networks contract](../../specs/modules/mixerr/FEAT-014-passing-networks.md)
 
 ### Franchises and Telegram
 

@@ -1,8 +1,7 @@
 # Agent guide
 
 Fantasy Scout is an existing Next.js application with provider-backed football
-analytics, fantasy price imports, shot maps, and isolated modules for hockey,
-franchise analytics, and virtual betting.
+analytics, fantasy price imports, shot maps, hockey, and franchise analytics.
 Start with the [project README](../../README.md),
 [architecture](../reference/ARCHITECTURE.md), and
 [technical ownership map](../../specs/common/structure.md).

@@ -11,7 +11,7 @@ to find work status in the workflow configured for the checkout.
 | [FEAT-016 Personal agent access](modules/agents/FEAT-016-personal-agent-api.md) | Active: personal keys, profile management, authorization and HTTP/MCP operations |
 | [FEAT-017 Personal squad workflows](modules/agents/FEAT-017-squad-workflows.md) | Active: versioned personal workflows, transfer previews and idempotent execution |
 | [FEAT-015-league-strength.md](modules/machete/FEAT-015-league-strength.md) | Active: league-season Massey team strength, xG coverage and played schedule difficulty |
-| [FEAT-014-passing-networks.md](modules/mixerr/FEAT-014-passing-networks.md) | Active: browser-local passing networks with independent starting lineup cutoffs |
+| [FEAT-014-passing-networks.md](modules/mixerr/FEAT-014-passing-networks.md) | Retired in 0.4.9. Historical passing-network contract. |
 | [PROP-002-editorial-sport-design.md](common/PROP-002-editorial-sport-design.md) | Active: Midnight Scout / Pressbox, shared UI and independent theme/density preferences |
 | [specs/common/INFRA-006-continuous-deployment.md](common/INFRA-006-continuous-deployment.md) | Active: verified second web version, graceful traffic switch, compatible online migrations, one rollback and one verified full backup |
 | [specs/common/PROP-001-workflow-validation.md](common/PROP-001-workflow-validation.md) | Active: explicit workflow modes, local validator contracts and mirrored-client parity |
@@ -21,7 +21,7 @@ to find work status in the workflow configured for the checkout.
 | [specs/modules/telegram/FEAT-007-deadline-assistant.md](modules/telegram/FEAT-007-deadline-assistant.md) | Active: Telegram linking, subscriptions and deadline reports |
 | [specs/modules/telegram/INFRA-005-deadline-pipeline.md](modules/telegram/INFRA-005-deadline-pipeline.md) | Active: deadline campaigns, freshness and delivery |
 | [specs/modules/machete/INFRA-004-sorareinside-starters.md](modules/machete/INFRA-004-sorareinside-starters.md) | Active: hourly SorareInside refresh, nearest future match, scoped identity matching and complete last-played XI fallback |
-| [FEAT-016: Virtual Fantasy League](modules/betting/FEAT-001-virtual-league.md) | Active: virtual league, line, coins, algorithms and calculation |
+| [FEAT-016: Virtual Fantasy League](modules/betting/FEAT-001-virtual-league.md) | Retired in 0.4.9. Historical league and ledger contract. |
 | [specs/common/main.md](common/main.md) | Product purpose, audience, modes, and boundaries |
 | [specs/common/FEAT-009-session-authentication.md](common/FEAT-009-session-authentication.md) | Active: atomic sign-in limits, one-time setup, internal redirects and session retention |
 | [specs/common/structure.md](common/structure.md) | Runtime, modules, namespaces, code ownership, and bounded release transport |

@@ -15,11 +15,10 @@ Choose **Streamable HTTP**, send the key as a Bearer token, then call `tools/lis
 | Area | Main workflow |
 |---|---|
 | **Machete** | Explore fixtures, player statistics and league strength. Compare Sports.ru and FPL contest data where available, then build, save and export squads under the selected contest rules. |
-| **MiXerr** | Inspect shot maps and xG overlays, or build two passing networks from a completed StatsBomb match file. |
+| **MiXerr** | Compare team and player shot maps and inspect xG overlays. |
 | **KHL beta** | Use an isolated hockey player pool, fantasy rules, statistics imports, and squad planning. Coverage and readiness are documented separately. |
 | **Franchises** | Compare prepared histories, performance and forecast metrics across participant teams. |
 | **Telegram assistant** | Link an account, choose contests, and receive deadline reports when enabled. |
-| **Fantasy Arena** | Place virtual-coin bets and compare algorithmic strategies using stored odds, an account ledger, and settlement rules. |
 
 The application has session-based authentication, user/admin roles, saved views,
 watchlists, and administrative tools for imports, mappings, and ingestion jobs.
@@ -67,7 +66,7 @@ guide covers environment setup, PostgreSQL on port 5433, data seeding,
 integration tests, and cache cleanup. [Local development](docs/development/LOCAL_DEVELOPMENT.md)
 
 The main entry points are `/machete/leagues`, `/machete/players`,
-`/machete/squad`, `/mixerr`, `/franchises`, `/betting`, and `/admin/ingestion`.
+`/machete/squad`, `/mixerr`, `/franchises`, and `/admin/ingestion`.
 
 ## Checks
 
@@ -86,7 +85,7 @@ test database setup.
 The [GitHub Check workflow](.github/workflows/check.yml) also audits production
 dependencies, checks migration drift, and runs isolated browser and release
 regressions. It runs tracked database tests in disposable common,
-authentication, Arena, and KHL databases. The Node test runner uses one worker
+authentication, and KHL databases. The Node test runner uses one worker
 in CI so tests with timing assertions do not compete for CPU and memory.
 
 ## Data jobs and operations

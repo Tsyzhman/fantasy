@@ -2,9 +2,6 @@
 
 # Technical map {#root}
 
-## Betting league
-`src/betting/`, `src/app/betting/`, `src/app/api/betting/` - line, algorithms and accounting of the virtual league. FEAT-016 retains the document address `spec://modules/betting/FEAT-001-virtual-league#root` for references in applied migrations. The worker cycle is connected via instrumentation; tables have the betting_ prefix.
-
 ## Franchise analytics
 `src/franchises/`, `src/server/franchises/`, `src/app/franchises/`, `src/app/api/franchises/`, `scripts/franchise-analytics/` — подготовка снимка, алгоритмическая агрегация по дистанции, общий UI и xФО. Namespace: `spec://modules/franchises/FEAT-005-franchise-analytics#root`. Независим от ограничений франшизы Machete; использует общий session auth и статистику core_data.
 
@@ -43,12 +40,11 @@ Contracts: `spec://modules/machete/FEAT-006-sports-popularity#root`, `spec://mod
 
 `src/server/deadline-reports/publication.ts` owns transaction fencing before report/outbox publication under `spec://modules/telegram/INFRA-005-deadline-pipeline#recovery`; campaign/version/lease checks precede side effects.
 
-Shared visual system: `src/app/globals.css`, `src/components/app-header.tsx`, theme/density controls and early preferences in `src/app/layout.tsx` follow `spec://common/PROP-002-editorial-sport-design#root`. The module styles in `src/app/franchises/ui.module.css`, `src/app/betting/ui.module.css` and `src/components/khl/KhlSquadPlanner.module.css` share its surface, typography and density tokens. The canonical user-supplied instruction is `docs/design/DESIGN.md`.
+Shared visual system: `src/app/globals.css`, `src/components/app-header.tsx`, theme/density controls and early preferences in `src/app/layout.tsx` follow `spec://common/PROP-002-editorial-sport-design#root`. The module styles in `src/app/franchises/ui.module.css` and `src/components/khl/KhlSquadPlanner.module.css` share its surface, typography and density tokens. The canonical user-supplied instruction is `docs/design/DESIGN.md`.
 
 | Area | Responsibility | Primary code |
 |---|---|---|
 | League strength | `spec://modules/machete/FEAT-015-league-strength#root`: bounded season reader and Massey rating view | `src/machete/league-strength*.ts`, `src/app/machete/leagues/[leagueId]/strength/` |
-| MiXerr passing networks | `spec://modules/mixerr/FEAT-014-passing-networks#root`: event file validation, starting lineup windows and pitch graphs | `src/mixerr/passing-network.ts`, `src/components/mixerr/PassingNetworks.tsx`, `src/app/mixerr/passing-networks/` |
 | Spec workflow tooling | PROP-001: explicit standalone/managed mode validation, mirrored client skills and contract fixtures | `.agents/skills/spec-driven-work/scripts/check-workflow.mjs`, `.claude/skills/spec-driven-work/scripts/check-workflow.mjs`, `src/lib/workflow-validator.test.ts` |
 | Machete UI | League, player, model, squad, and sync screens | `src/app/machete` |
 | Squad player card | FEAT-003: contact-sheet pitch/bench card and themed styles | `src/components/machete/FantasySquadPlanner.tsx`, `src/app/globals.css` |

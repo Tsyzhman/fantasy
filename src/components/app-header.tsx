@@ -127,10 +127,6 @@ function HeaderNavigationItems({ pathname, user, logout }: {
       <HeaderLink href="/franchises" active={pathname.startsWith("/franchises")}>
         <I18nText en="Franchises" ru="Франшизы" />
       </HeaderLink>
-      {/* @spec spec://modules/betting/FEAT-001-virtual-league#ui */}
-      <HeaderLink href="/betting" active={pathname.startsWith("/betting")}>
-        <I18nText en="Arena" ru="Арена" />
-      </HeaderLink>
       <details className="header-tools relative">
         <summary className="ui-button cursor-pointer list-none"><I18nText en="Tools & settings" ru="Инструменты" /></summary>
         <div className="header-tools-panel ui-surface-elevated grid gap-2 p-3">

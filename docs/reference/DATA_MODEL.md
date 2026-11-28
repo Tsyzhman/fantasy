@@ -107,14 +107,11 @@ Database constraints enforce a unique variant name per user/contest and one
 player per squad. Application validation enforces provider-specific budget,
 roster shape, team limits, and captain/vice-captain roles before persistence.
 
-## Hockey, Arena, Franchises and Notifications
+## Hockey, Franchises and Notifications
 
 - `KhlCompetition`, `KhlSeason`, `KhlContest` and the `Khl*` match, player,
   roster, forecast and squad models hold the isolated hockey module.
   [KHL storage](../../specs/modules/khl/INFRA-002-khl-storage-and-api.md)
-- `BettingAccount`, `BettingEvent`, `BettingBet` and `BettingLedger`
-  hold virtual accounts, published events, bets and append-only movements.
-  [Fantasy Arena](../../specs/modules/betting/FEAT-001-virtual-league.md)
 - `FranchiseH2hSquad`, `FranchiseH2hRound`, `FranchiseH2hState`, and
   `FranchiseAnalyticsSnapshot` hold participant histories, source state, and
   published franchise analytics.
@@ -128,6 +125,10 @@ roster shape, team limits, and captain/vice-captain roles before persistence.
   versioned report. `TelegramOutbox` stores the delivery state and attempt
   count for each report part.
   [Deadline pipeline](../../specs/modules/telegram/INFRA-005-deadline-pipeline.md)
+
+## Historical Arena records
+
+The six `betting_*` tables retain historical Fantasy Arena data. Prisma excludes them from the application client. [Retired Arena contract](../../specs/modules/betting/FEAT-001-virtual-league.md)
 
 ## Moderated Beta Measurement
 

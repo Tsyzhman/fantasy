@@ -1,5 +1,7 @@
 # Arena Fantasy
 
+Historical guide for releases through 0.4.8. Fantasy Arena was retired in 0.4.9.
+
 Mini-application: `/betting`, “Arena” item in general navigation. Uses existing active Fantasy accounts.
 
 Before the change, Fonbet import saved several team totals in an overwritten snapshot. After the change, Arena receives a complete pre-match schedule of the selected event, maintains a virtual league and stores the accepted odds for each bet separately. Example: bet A on 2,50 and bet B on 2,60 for one win are calculated according to 2,50 and 2,60, respectively.

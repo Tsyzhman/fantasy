@@ -102,7 +102,7 @@ test("the reusable validator keeps every required check mandatory", () => {
   for (const required of [
     "npm ci --no-audit --no-fund", "npm run prisma:generate", "npm run audit:prod",
     "npm run prisma:migrate:diff", "run_database_tests fantasy_scout_test_ci common_tests false",
-    "run_database_tests fantasy_auth_test_ci auth_tests false", "run_database_tests fantasy_betting_test_ci betting_tests false",
+    "run_database_tests fantasy_auth_test_ci auth_tests false",
     "run_database_tests khl_test_ci khl_tests true", "npm run check",
     "npx playwright install --with-deps chromium",
     "unset PLAYWRIGHT_CHANNEL UI_KEYBOARD_SOURCE_REVISION",
