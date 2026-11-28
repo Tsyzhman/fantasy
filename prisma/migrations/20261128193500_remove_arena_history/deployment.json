@@ -1,5 +1,5 @@
 {
   "mode": "online",
-  "sqlSha256": "7196a0407b0c3a04138c822da61f5f67c6b0ca85baa103d7a876100b147b3b17",
+  "sqlSha256": "175516aae86ead72c90311e2abc9e50517aebafe7e8e61a1681a3dfb43de815b",
   "compatibility": "Release 0.4.9 already removed every Arena reader and writer from the web and worker. Both 0.4.9 and 0.4.10 run without these tables. RESTRICT aborts the transaction if an object outside the six tables depends on them."
 }
