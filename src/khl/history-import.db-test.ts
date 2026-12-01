@@ -96,4 +96,25 @@ test('public hockey history: exact matches, nulls, repeat and played-to-DNP corr
  const mismatch=structuredClone(profile);mismatch.rows[0].score='99:99';
  assert.equal((await importHockeyHistory(db,{...input,profile:mismatch})).quarantined.length,1);
  await assert.rejects(importHockeyHistory(db,{...input,source:input.source.replace('2167467','1')}),/SCOPE_INVALID/);
+
+ // A transfer must not turn a previously verified match into the new club's history.
+ const nextClub=hockeyTeamLinks.find(t=>t[2]===profile.rows[0].opponentSlug)!;
+ await db.khlFantasyPlayer.update({where:{id:player.id},data:{clubId:nextClub[0],clubName:nextClub[2]}});
+ const transferred={...profile,club:nextClub[2],clubSlug:nextClub[2],fixtures:[]};
+ const priorStats=await db.khlPlayerMatchStat.findMany({where:{playerId:player.playerId!,match:{seasonId:season.id}},include:{match:true}});
+ const beforeClubs=new Map(priorStats.map(s=>[s.matchId,s.clubAtMatchId]));
+ const afterTransfer=await importHockeyHistory(db,{...input,profile:transferred,observedAt:new Date(now.getTime()+1000)});
+ assert.equal(afterTransfer.played,2);
+ assert.deepEqual(afterTransfer.quarantined,[]);
+ const retained=await db.khlPlayerMatchStat.findMany({where:{playerId:player.playerId!,match:{seasonId:season.id}}});
+ assert.deepEqual(new Map(retained.map(s=>[s.matchId,s.clubAtMatchId])),beforeClubs);
+ assert.equal((await importHockeyHistory(db,{...input,profile:transferred,observedAt:new Date(now.getTime()+2000)})).changed,0);
+
+ // A date/opponent coincidence alone cannot establish the player's former club.
+ const unproven=priorStats.find(s=>s.match.startsAt.toISOString().slice(0,10)===profile.rows[0].date)!;
+ await db.khlPlayerMatchStat.update({where:{id:unproven.id},data:{clubAtMatchId:null}});
+ const previousScore=await db.khlOfficialFantasyScore.findUnique({where:{fantasyPlayerId_matchId:{fantasyPlayerId:player.id,matchId:unproven.matchId}}});
+ const ambiguous=await importHockeyHistory(db,{...input,profile:transferred,observedAt:new Date(now.getTime()+3000)});
+ assert.ok(ambiguous.quarantined.includes(`${profile.rows[0].date}:${profile.rows[0].opponentSlug}`));
+ assert.deepEqual(await db.khlOfficialFantasyScore.findUnique({where:{fantasyPlayerId_matchId:{fantasyPlayerId:player.id,matchId:unproven.matchId}}}),previousScore);
 });

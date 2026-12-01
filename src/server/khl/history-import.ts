@@ -21,25 +21,36 @@ export async function importHockeyHistory(db: PrismaClient, input: { contestId: 
     const teamMaps = await tx.khlExternalEntityMap.findMany({ where: { provider: "KHL", entityType: "team", providerScope: "global", externalId: { in: hockeyTeamLinks.map(t => t[1]) } } });
     const internal = (external: string) => teamMaps.find(m => m.externalId === external)?.teamId;
     const teamId = internal(link[1]); if (!teamId) throw new Error("HISTORY_TEAM_MAPPING_UNAVAILABLE");
-    const matches = await tx.khlMatch.findMany({ where: { seasonId: player.contest.seasonId, OR: [{ homeId: teamId }, { awayId: teamId }] }, orderBy: { startsAt: "desc" }, take: 200 });
-    const matchFor = (row: HockeyHistoryRow) => {
+    const existing = await tx.khlPlayerMatchStat.findMany({ where: { playerId: player.playerId, match: { seasonId: player.contest.seasonId } }, take: 200 });
+    // Historical records prove the club at the time of those matches; the current
+    // catalog club must not be backdated across a transfer.
+    const knownMatchIds = existing.filter(s => s.clubAtMatchId).map(s => s.matchId);
+    const matches = await tx.khlMatch.findMany({ where: { seasonId: player.contest.seasonId, OR: [{ homeId: teamId }, { awayId: teamId }, { id: { in: knownMatchIds } }] }, orderBy: { startsAt: "desc" }, take: 200 });
+    const matchDays = new Map(matches.map(m => [m.id, day(m.startsAt)]));
+    const knownClubs = new Map(existing.map(s => [s.matchId, s.clubAtMatchId]));
+    const matchFor = (row: HockeyHistoryRow, historical = false) => {
       const opponent = hockeyTeamLinks.find(t => t[2] === row.opponentSlug);
       const opponentId = opponent && internal(opponent[1]);
-      const candidates = matches.filter(m => day(m.startsAt) === row.date && (row.home ? m.homeId === teamId && m.awayId === opponentId : m.awayId === teamId && m.homeId === opponentId));
+      const candidates = matches.filter(m => {
+        const clubAtMatchId = row.home ? m.homeId : m.awayId;
+        const opponentAtMatchId = row.home ? m.awayId : m.homeId;
+        const knownClub = historical && knownClubs.get(m.id) === clubAtMatchId;
+        return matchDays.get(m.id) === row.date && opponentAtMatchId === opponentId && (clubAtMatchId === teamId || knownClub);
+      });
       if (candidates.length !== 1) return null;
       const match = candidates[0];
       if (row.score && typeof match.finalScore === "string" && row.score !== match.finalScore.replace(/\s/g, "")) return null;
-      return match;
+      return { match, clubAtMatchId: row.home ? match.homeId : match.awayId };
     };
-    const existing = await tx.khlPlayerMatchStat.findMany({ where: { playerId: player.playerId, match: { seasonId: player.contest.seasonId } }, take: 200 });
     const scores = await tx.khlOfficialFantasyScore.findMany({ where: { fantasyPlayerId: player.id }, take: 200 });
     let changed = 0, played = 0, dnp = 0; const quarantined: string[] = [];
     const batchId = randomUUID();
     for (const row of profile.rows) {
-      const match = matchFor(row);
-      if (!match || match.status !== "FINAL" || match.startsAt > observedAt) { quarantined.push(`${row.date}:${row.opponentSlug}`); continue; }
+      const resolved = matchFor(row, true);
+      if (!resolved || resolved.match.status !== "FINAL" || resolved.match.startsAt > observedAt) { quarantined.push(`${row.date}:${row.opponentSlug}`); continue; }
+      const { match, clubAtMatchId } = resolved;
       const participationStatus = row.toiSeconds === null ? "UNKNOWN" : row.toiSeconds > 0 ? "PLAYED" : "DNP";
-      const facts = { participationStatus, toiSeconds: row.toiSeconds, goals: row.goals, assists: row.assists, plusMinus: row.plusMinus, pimMinutes: row.pimMinutes, saves: row.saves, goalsAgainst: row.goalsAgainst, clubAtMatchId: teamId };
+      const facts = { participationStatus, toiSeconds: row.toiSeconds, goals: row.goals, assists: row.assists, plusMinus: row.plusMinus, pimMinutes: row.pimMinutes, saves: row.saves, goalsAgainst: row.goalsAgainst, clubAtMatchId };
       if (participationStatus === "DNP" && [row.goals, row.assists, row.pimMinutes, row.saves, row.goalsAgainst].some(n => n !== null && n !== 0)) {
         quarantined.push(`HISTORY_DNP_CONFLICT:${row.date}:${row.opponentSlug}`);
         continue; // A partially published box score must not erase last-good facts or other matches.
@@ -81,7 +92,7 @@ export async function importHockeyHistory(db: PrismaClient, input: { contestId: 
     }
     await bindExternalEntity(tx, { provider: "SPORTS_RU", entityType: "team", providerScope: "hockey-club", externalId: profile.clubSlug, canonicalId: teamId, evidence: source, verifiedAt: observedAt });
     for (const row of profile.fixtures) {
-      const match = matchFor(row); if (!match || row.week === null) continue;
+      const match = matchFor(row)?.match; if (!match || row.week === null) continue;
       const providerWeekId = String(row.week);
       const week = await tx.khlFantasyWeek.upsert({ where: { contestId_providerWeekId: { contestId: input.contestId, providerWeekId } }, create: { contestId: input.contestId, providerWeekId, label: `Неделя ${row.week}`, sourceUrl: source, verified: false }, update: {} });
       const assignment = await tx.khlMatchFantasyWeek.findUnique({ where: { contestId_matchId: { contestId: input.contestId, matchId: match.id } } });

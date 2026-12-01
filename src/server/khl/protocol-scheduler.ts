@@ -8,7 +8,7 @@ import { lockValidLease } from "./lease";
 
 /** Source validation errors belong to one match; access/lease/storage failures do not. */
 export function isProtocolValidationError(message: string) {
-  return /^PROTOCOL_/.test(message) && /INVALID|MISMATCH|DUPLICATE|NOT_SINGLE_MATCH/.test(message);
+  return message === 'DNP_STATS_CONFLICT' || /^PROTOCOL_/.test(message) && /INVALID|MISMATCH|DUPLICATE|NOT_SINGLE_MATCH/.test(message);
 }
 
 /** Recent corrections hourly, week-old results daily, settled matches weekly. */
@@ -17,6 +17,14 @@ export function protocolRefreshDue(startsAt: Date, completedAt: Date | undefined
   const age = now.getTime() - startsAt.getTime();
   const ttl = failed || age < 3 * 86400000 ? 50 * 60000 : age < 7 * 86400000 ? 23 * 3600000 : 7 * 86400000;
   return now.getTime() - completedAt.getTime() >= ttl;
+}
+
+/** Unseen and previously incomplete matches must not wait behind weekly corrections. */
+export function protocolRefreshPriority(startsAt: Date, completedAt: Date | undefined, now: Date, failed = false) {
+  if (!completedAt) return 0;
+  if (failed) return 1;
+  const age = now.getTime() - startsAt.getTime();
+  return age < 3 * 86400000 ? 2 : age < 7 * 86400000 ? 3 : 4;
 }
 
 export async function refreshKhlProtocols(db: PrismaClient, contestId: string) {
@@ -33,7 +41,12 @@ export async function refreshKhlProtocols(db: PrismaClient, contestId: string) {
     const error = (c.cursor as { error?: string }).error;
     return error ? [[c.scope, error] as const] : [];
   }));
-  const due = matches.filter(m => m.match && protocolRefreshDue(m.match.startsAt, seen.get(`${contestId}:${m.externalId}`), now, errors.has(`${contestId}:${m.externalId}`))).sort((a, b) => (seen.get(`${contestId}:${a.externalId}`)?.getTime() ?? 0) - (seen.get(`${contestId}:${b.externalId}`)?.getTime() ?? 0));
+  const due = matches.filter(m => m.match && protocolRefreshDue(m.match.startsAt, seen.get(`${contestId}:${m.externalId}`), now, errors.has(`${contestId}:${m.externalId}`))).sort((a, b) => {
+    const keyA = `${contestId}:${a.externalId}`, keyB = `${contestId}:${b.externalId}`;
+    const seenA = seen.get(keyA), seenB = seen.get(keyB);
+    return protocolRefreshPriority(a.match!.startsAt, seenA, now, errors.has(keyA)) - protocolRefreshPriority(b.match!.startsAt, seenB, now, errors.has(keyB))
+      || (seenA?.getTime() ?? 0) - (seenB?.getTime() ?? 0);
+  });
   if (!due.length) return;
   const data = { capabilities: ["player_match_protocol", "attack_time", "pp_pk_time"], permissionStatus: "PUBLIC_READ", evidence: "User-authorized anonymous public protocol REST reads via curl_cffi; no browser or user session", definitionVersion: "khl-protocol-v2" };
   await db.khlSourceContract.upsert({ where: { provider }, create: { provider, ...data, coverage: {} }, update: data });

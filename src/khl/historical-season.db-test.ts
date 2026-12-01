@@ -34,6 +34,26 @@ test("historical import is deduplicated, bounded, as-of safe and supplies a fore
     const revision = (await db.khlContest.findUniqueOrThrow({ where: { id: contest.id } })).revision;
     assert.equal(await importHistoricalSeason(db, input), false);
     assert.equal((await db.khlContest.findUniqueOrThrow({ where: { id: contest.id } })).revision, revision);
+
+    // The contest row can be held by the current-history importer for over the
+    // Prisma default of five seconds. The archive import must wait, not fail.
+    let releaseLock!: () => void;
+    let reportLocked!: () => void;
+    const locked = new Promise<void>(resolve => { reportLocked = resolve; });
+    const release = new Promise<void>(resolve => { releaseLock = resolve; });
+    const holder = db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM khl_contests WHERE id = ${contest.id} FOR UPDATE`;
+      reportLocked();
+      await release;
+    }, { timeout: 20000 });
+    await locked;
+    const waiting = importHistoricalSeason(db, input).then(value => ({ value, error: null }), error => ({ value: null, error }));
+    try { await new Promise(resolve => setTimeout(resolve, 6000)); }
+    finally { releaseLock(); await holder; }
+    const waited = await waiting;
+    assert.equal(waited.error, null);
+    assert.equal(waited.value, false);
+
     const forecast = await publishRollingForecast(db, contest.id, now);
     assert.equal((await publishRollingForecast(db, contest.id, now)).id, forecast.id);
     const dto = (await hydratePlayers(db, [fantasy], { now }))[0];

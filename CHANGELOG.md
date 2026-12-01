@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.11 - 2026-12-01
+
+- Continue KHL protocol refreshes when an individual match has contradictory player statistics, and prioritize incomplete and recent matches.
+- Preserve verified former-club match histories after transfers and retry affected Sports.ru profiles.
+- Allow bounded archive imports to wait for concurrent KHL data updates.
+
 ## 0.4.10 - 2026-11-28
 
 - Delete the six retired Fantasy Arena tables and their stored history from PostgreSQL.

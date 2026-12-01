@@ -14,6 +14,12 @@ import { lockValidLease } from "./lease";
 import { hockeyTeamLinks } from "@/providers/sports-ru-hockey/teams";
 import { refreshKhlOdds } from "./odds-sync";
 
+/** Retry isolated profile failures on the hourly cadence without repeating them in one cycle. */
+export function historyProfileRetryState(cursor: { error?: string; quarantined?: string[] } | undefined, completedAt: Date | undefined, now: Date) {
+  if (!cursor?.error && !cursor?.quarantined?.some(q => q.startsWith('HISTORY_DNP_CONFLICT:'))) return 'NONE';
+  return completedAt && now.getTime() - completedAt.getTime() < 50 * 60000 ? 'WAIT' : 'DUE';
+}
+
 export async function refreshKhlHistory(db: PrismaClient, contestId: string, refreshSince?: Date) {
   const contest = await db.khlContest.findUniqueOrThrow({ where: { id: contestId }, include: { season: true } });
   const job = await enqueueKhl(db, "SPORTS_RU_STATS", contestId, "HISTORY");
@@ -40,15 +46,16 @@ export async function refreshKhlHistory(db: PrismaClient, contestId: string, ref
       return match ? `${match.id}:${match.revision}` : null;
     };
     const due = pool.filter(p => {
-      const c = checkMap.get(p.id), cursor = c?.cursor as { priceRevision?: number; latestFinal?: string | null; quarantined?: string[] } | undefined;
-      const incomplete = cursor?.quarantined?.some(q => q.startsWith('HISTORY_DNP_CONFLICT:'));
-      if (incomplete && c && now.getTime() - c.completedAt.getTime() < 50 * 60000) return false;
+      const c = checkMap.get(p.id), cursor = c?.cursor as { priceRevision?: number; latestFinal?: string | null; quarantined?: string[]; matchingVersion?: number; error?: string } | undefined;
+      const retry = historyProfileRetryState(cursor, c?.completedAt, now);
+      if (retry === 'WAIT') return false;
+      const historicalRetry = cursor?.matchingVersion !== 1 && cursor?.quarantined?.some(q => /^\d{4}-\d{2}-\d{2}:/.test(q));
       const recentMatch = finished.find(m => `${m.id}:${m.revision}` === latestFinal(p.clubId));
       const correctionDue = recentMatch && c && [4, 26, 74].some(hours => {
         const boundary = recentMatch.startsAt.getTime() + hours * 3600000;
         return boundary <= now.getTime() && c.completedAt.getTime() < boundary;
       });
-      return !c || incomplete || correctionDue || (refreshSince && c.completedAt < refreshSince) || (c.cursor as { identityVersion?: number }).identityVersion !== 2 || cursor?.priceRevision !== p.priceRevision || cursor?.latestFinal !== latestFinal(p.clubId) || now.getTime() - c.completedAt.getTime() > 86400000;
+      return !c || retry === 'DUE' || historicalRetry || correctionDue || (refreshSince && c.completedAt < refreshSince) || (c.cursor as { identityVersion?: number }).identityVersion !== 2 || cursor?.priceRevision !== p.priceRevision || cursor?.latestFinal !== latestFinal(p.clubId) || now.getTime() - c.completedAt.getTime() > 86400000;
     }).sort((a, b) => {
       const priority = (id: string, clubId: string) => {
         const c = checkMap.get(id);
@@ -68,14 +75,14 @@ export async function refreshKhlHistory(db: PrismaClient, contestId: string, ref
       await db.$transaction(async tx => {
         await lockValidLease(tx, lease);
         const key = { provider: "SPORTS_RU_STATS", scope: player.id, jobType: "PLAYER" };
-        const cursor = { identityVersion: 2, priceRevision: player.priceRevision, latestFinal: latestFinal(player.clubId), played: result.played, dnp: result.dnp, quarantined: result.quarantined };
+        const cursor = { identityVersion: 2, matchingVersion: 1, priceRevision: player.priceRevision, latestFinal: latestFinal(player.clubId), played: result.played, dnp: result.dnp, quarantined: result.quarantined };
         await tx.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, cursor, completedAt: observedAt }, update: { cursor, completedAt: observedAt } });
       });
       imported++; changed += result.changed; coverage.set(player.id, result);
       } catch (error) {
         const message = error instanceof Error ? error.message : 'HISTORY_FAILED';
         if (signal.aborted || /HTTP_40[13]|HTTP_429|LEASE|CONFLICT/.test(message)) throw error;
-        const cursor = { identityVersion: 2, priceRevision: player.priceRevision, latestFinal: latestFinal(player.clubId), error: message, quarantined: [message] };
+        const cursor = { identityVersion: 2, matchingVersion: 1, priceRevision: player.priceRevision, latestFinal: latestFinal(player.clubId), error: message, quarantined: [message] };
         await db.$transaction(async tx => {
           await lockValidLease(tx, lease);
           const key = { provider: 'SPORTS_RU_STATS', scope: player.id, jobType: 'PLAYER' };

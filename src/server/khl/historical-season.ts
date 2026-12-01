@@ -49,7 +49,7 @@ export async function importHistoricalSeason(db: PrismaClient, input: { playerId
     const stale = await tx.khlHistoricalSeason.findMany({ where: { playerId: input.playerId }, orderBy: { seasonKey: "desc" }, skip: 2, select: { id: true } });
     if (stale.length) await tx.khlHistoricalSeason.deleteMany({ where: { id: { in: stale.map(r => r.id) } } });
     return true;
-  });
+  }, { timeout: 30000 });
 }
 
 export async function refreshHistoricalSeason(db: PrismaClient, contestId: string, fetchSource = fetchHockeyHistory,
