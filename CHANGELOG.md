@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.19 - 2026-12-04
+
+- Rank up to ten unowned Sports Live threats per position by places lost per point. Sort the player table by nearby EO and simplify round summaries.
+
 ## 0.4.18 - 2026-12-04
 
 - Show the points each player scored and the nearby places those points gained or cost directly on previous-round cards, rankings and details.

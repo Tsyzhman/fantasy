@@ -51,8 +51,8 @@ test("next round uses season gaps, starting captains and separate unowned haul s
   ];
   const outlook = projectNextRound(me,[me,...rivals,rivals[1]],true);
   assert.equal(outlook.compared,3);
-  assert.deepEqual(outlook.players.get("A")?.places,{1:1,5:1,10:1});
-  assert.deepEqual(outlook.players.get("D")?.places,{1:0,5:-1,10:-1});
+  assert.deepEqual(outlook.players.get("A")?.places,{1:1});
+  assert.deepEqual(outlook.players.get("D")?.places,{1:0});
   assert.equal(outlook.players.get("D")?.eo,5/3);
   assert.equal(outlook.players.get("B")?.perPoint,-1/3);
   assert.equal(projectNextRound({...me,seasonTotal:null,before:null},rivals,true).players.get("D")?.places,null);

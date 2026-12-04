@@ -94,8 +94,6 @@ export function analyzeRound(own: RoundSquad, candidates: RoundSquad[], finished
 export type RoundAnalysis = ReturnType<typeof analyzeRound>;
 
 // @spec spec://modules/machete/FEAT-011-sports-live#outlook
-export const outlookPoints = [1, 5, 10] as const;
-type OutlookPoints = typeof outlookPoints[number];
 export function projectNextRound(own: RoundSquad, squads: RoundSquad[], finalScores: boolean) {
   function total(s: RoundSquad) {
     if (finalScores && s.seasonTotal != null) return s.seasonTotal;
@@ -119,16 +117,16 @@ export function projectNextRound(own: RoundSquad, squads: RoundSquad[], finalSco
     if (score !== null && myTotal !== null) standings.push({ gap: score - myTotal, picks });
   }
   const ahead = standings.filter(s => s.gap > 0).length;
-  const players = new Map<string,{eo: number | null; perPoint: number | null; places: Record<OutlookPoints, number> | null}>();
+  const players = new Map<string,{eo: number | null; perPoint: number | null; places: { 1: number } | null}>();
   for (const id of new Set([...ownWeights.keys(), ...weights.keys()])) {
     const mine = ownWeights.get(id) ?? 0;
     const eo = peers.length ? (weights.get(id) ?? 0) / peers.length : null;
-    const places = {1:ahead, 5:ahead, 10:ahead};
+    let places = ahead;
     for (const peer of standings) {
       const difference = (peer.picks.get(id) ?? 0) - mine;
-      for (const points of outlookPoints) if (peer.gap + points * difference > 0) places[points]--;
+      if (peer.gap + difference > 0) places--;
     }
-    players.set(id, { eo, perPoint: eo === null ? null : mine - eo, places: standings.length ? places : null });
+    players.set(id, { eo, perPoint: eo === null ? null : mine - eo, places: standings.length ? { 1: places } : null });
   }
   return { players, compared: standings.length };
 }
