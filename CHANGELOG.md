@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.18 - 2026-12-04
+
+- Show the points each player scored and the nearby places those points gained or cost directly on previous-round cards, rankings and details.
+
 ## 0.4.17 - 2026-12-04
 
 - Recover published Sports lineups when the provider lacks a match-statistics identity. Final scores do not require match-statistics IDs.

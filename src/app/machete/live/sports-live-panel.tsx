@@ -108,11 +108,13 @@ export function SportsLivePanel() {
       : report.preparing ? <p role="status">{t("Собираем команды привязанного профиля Sports. Страница обновится автоматически.", "Collecting teams for your linked Sports profile. This page refreshes automatically.")}</p>
       : !report.options.length ? <p>{t("В профиле Sports пока нет активных футбольных команд.", "No active football teams in this Sports profile.")}</p>
       : !report.analysis ? <p>{t("Ждём публикации полного состава тура на Sports.", "Waiting for Sports to publish the complete round lineup.")}</p>
-      : <RoundView key={report.selected + ":" + report.tourId + ":" + activeMode} preview={activeMode === "outlook" && !!report.nextTour} report={report} analysis={report.analysis} t={t} language={language} />}
+      : <RoundView key={report.selected + ":" + report.tourId + ":" + activeMode} mode={activeMode} report={report} analysis={report.analysis} t={t} language={language} />}
   </section>;
 }
 
-function RoundView({ report, analysis, t, language, preview }: { preview: boolean; report: SportsLiveReport; analysis: RoundAnalysis; t: T; language: string }) {
+function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; report: SportsLiveReport; analysis: RoundAnalysis; t: T; language: string }) {
+  const past = mode === "past";
+  const preview = mode === "outlook";
   const [haul, setHaul] = useState<1 | 5 | 10>(1);
   const [focused, setFocused] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -129,34 +131,37 @@ function RoundView({ report, analysis, t, language, preview }: { preview: boolea
     const unit = language === "ru" ? (form === "one" ? "место" : form === "few" ? "места" : "мест") : (form === "one" ? "place" : "places");
     return `${signed(n)} ${unit}`;
   }
-  const threatMetric = report.finished || report.reconciling ? "places" : "nextPointPlaces";
+  const threatMetric = past ? "places" : "nextPointPlaces";
   const threats = players.filter(p => (p[threatMetric] ?? 0) < 0).sort((a, b) => a[threatMetric]! - b[threatMetric]!);
   const gains = players.filter(p => (p.places ?? 0) > 0).sort((a, b) => b.places! - a.places!);
   const risks = players.filter(p => !p.owned && (p.outlook?.eo ?? 0) > 0)
     .sort((a,b) => (a.outlook?.places?.[haul] ?? 0) - (b.outlook?.places?.[haul] ?? 0) || b.outlook!.eo! - a.outlook!.eo!);
   const own = players.filter(p => p.owned);
+  const roundPoints = (p: Player) => `${p.base ?? "—"} ${t("ФО", "pts")}`;
+  const roundMethod = t("Сравниваем ваше итоговое место среди соседей с тем, какое было бы без зачтённых очков этого футболиста у всех команд. Учитываем капитанов и замены. При равенстве очков команды делят место.", "We compare your final rank among nearby teams with your rank after removing this player’s credited points from every team. Captaincy and substitutions count. Tied teams share a place.");
   function card(p: Player) {
-    const delta = preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces;
+    const delta = past ? p.places : preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces;
     return <button type="button" key={p.id} className={`squad-contact-card ${styles.card} ${p.captain ? "squad-contact-card--captain" : ""}`}
-      aria-pressed={focused === p.id} onClick={() => setFocused(p.id)} aria-label={t(`Разбор игрока ${p.name}`, `Player impact for ${p.name}`)}>
+      aria-pressed={focused === p.id} onClick={() => setFocused(p.id)} aria-label={past ? `${p.name}, ${roundPoints(p)}, ${places(delta)}, EO ${percent(p.eo)}` : t(`Разбор игрока ${p.name}`, `Player impact for ${p.name}`)}>
       <span className="squad-contact-card__portrait">
         <SquadPlayerPhoto key={p.photoUrl ?? p.id} player={p} contactSheet />
         <span className="squad-contact-card__club" title={p.club}>{p.club}</span>
         <span className="squad-contact-card__position">{shortRole[p.role] ?? p.role}</span>
         {(p.captain || p.vice) && <span className="squad-contact-card__role">{p.captain ? "C" : "VC"}</span>}
-        {!preview && <span className="squad-contact-card__price">{p.base ?? "—"} {t("оч.", "pts")}</span>}
+        {mode === "live" && <span className="squad-contact-card__price">{p.base ?? "—"} {t("оч.", "pts")}</span>}
         <span className="squad-contact-card__name" title={p.name}>{compactPlayerDisplayName(p.name)}</span>
       </span>
       <span className={styles.cardMetrics}>
         <span>EO <b>{percent(preview ? p.outlook?.eo ?? null : p.eo)}</b></span>
-        <span className={styles.placeResult}>{t("За 1 очко", "For 1 pt")} <b className={tone(delta)}>{places(delta)}</b></span>
+        <span className={styles.placeResult}>{past ? roundPoints(p) : t("За 1 очко", "For 1 pt")}
+          <b className={tone(delta)}>{past && <span aria-hidden="true">→ </span>}{places(delta)}</b></span>
       </span>
     </button>;
   }
   function ranking(title: string, subtitle: string, rows: Player[], metric: "places" | "nextPointPlaces") {
     return <section className={styles.ranking}><h3>{title}</h3><p>{subtitle}</p>
       {rows.length ? <ol>{rows.slice(0, 5).map(p => <li key={p.id}>
-        <button type="button" onClick={() => setFocused(p.id)}><span>{p.name}<small>{p.club} · EO {percent(p.eo)}</small></span><b className={tone(p[metric])}>{places(p[metric])}</b></button>
+        <button type="button" onClick={() => setFocused(p.id)}><span>{p.name}<small>{past && <>{roundPoints(p)} · </>}{p.club} · EO {percent(p.eo)}</small></span><b className={tone(p[metric])}>{places(p[metric])}</b></button>
       </li>)}</ol> : <p>{sample ? t("Пока нет игроков.", "No players yet.") : t("Нет выборки.", "No sample available.")}</p>}
     </section>;
   }
@@ -175,7 +180,7 @@ function RoundView({ report, analysis, t, language, preview }: { preview: boolea
       <div><dt>{t("Мест среди соседей", "Places gained nearby")}</dt><dd className={tone(movement)}>{signed(movement)}</dd><small>{t("Сравнено команд", "Teams compared")} · {compared}</small></div>
     </dl></>}
     <div className={styles.columns}><section><h2>{t("Мой состав", "My lineup")}</h2>
-      <p>{preview ? t("Если игрок заработает 1 очко, карточка покажет, на сколько мест вы подниметесь (+) или опуститесь (−) среди соседей. При нуле ваше место сохранится. Нажмите на игрока, чтобы увидеть расчёт.", "If the player scores 1 point, the card shows how many places you gain (+) or lose (−) among nearby teams. Zero means your rank stays the same. Select a player to see the calculation.") : t("EO показывает владение у соседей с учётом капитанов. «За 1 очко» — сколько мест изменилось бы среди этих команд, если бы игрок набрал ещё одно очко. В разборе игрока виден его вклад в места за весь тур.", "EO is nearby ownership including captaincy. For 1 pt shows the change in places if the player had earned one more point. Select a player for the places gained or lost from their whole round.")}</p>
+      <p>{past ? t("На карточке — сколько ФО набрал футболист за тур и сколько мест эти очки вам дали (+) или стоили (−) среди соседей. При нуле ваше место сохранилось.", "Each card shows the player’s points for the round and how many places they gained (+) or cost (−) you among nearby teams. Zero means your rank stayed the same.") : preview ? t("Если игрок заработает 1 очко, карточка покажет, на сколько мест вы подниметесь (+) или опуститесь (−) среди соседей. При нуле ваше место сохранится. Нажмите на игрока, чтобы увидеть расчёт.", "If the player scores 1 point, the card shows how many places you gain (+) or lose (−) among nearby teams. Zero means your rank stays the same. Select a player to see the calculation.") : t("EO показывает владение у соседей с учётом капитанов. «За 1 очко» — сколько мест изменилось бы среди этих команд, если бы игрок набрал ещё одно очко. В разборе игрока виден его вклад в места за весь тур.", "EO is nearby ownership including captaincy. For 1 pt shows the change in places if the player had earned one more point. Select a player for the places gained or lost from their whole round.")}</p>
       <div className={styles.pitch}>{["GOALKEEPER","DEFENDER","MIDFIELDER","FORWARD"].map(role => {
         const row = own.filter(p => p.starting && p.role === role);
         return row.length > 0 && <div className={styles.row} key={role}>{row.map(card)}</div>;
@@ -200,19 +205,19 @@ function RoundView({ report, analysis, t, language, preview }: { preview: boolea
       <summary>{t("Все игроки тура в выборке", "All players in this sample")} · {players.length}</summary>
       {showAll && <div className={styles.tableScroll}><table className={styles.table}><thead><tr>
         <th>{t("Игрок", "Player")}</th><th>{t("Вся лига", "League")}</th><th>{t("Рядом", "Nearby")}</th><th>{t("EO рядом", "Nearby EO")}</th>
-        <th>{t("За 1 очко, места", "Places for 1 pt")}</th>
+        <th>{past ? t("ФО за тур", "Round points") : t("За 1 очко, места", "Places for 1 pt")}</th>
         {!preview && <th>{t("За весь тур, места", "Actual round places")}</th>}
         {preview && haul !== 1 && <th>{t(`За ${haul} очков, места`, `Places for ${haul} pts`)}</th>}
       </tr></thead><tbody>{[...players].sort((a,b) => preview ? (b.outlook?.eo ?? 0) - (a.outlook?.eo ?? 0) : Math.abs(b.places ?? 0) - Math.abs(a.places ?? 0)).map(p =>
         <tr key={p.id}><td><button type="button" onClick={() => setFocused(p.id)}>{p.name}</button></td>
           <td>{percent(p.leagueOwnership)}</td><td>{percent(p.ownership)}</td><td>{percent(preview ? p.outlook?.eo ?? null : p.eo)}</td>
-          <td>{signed(preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces)}</td>
+          <td>{past ? p.base ?? "—" : signed(preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces)}</td>
           {!preview && <td>{signed(p.places)}</td>}
           {preview && haul !== 1 && <td>{signed(p.outlook?.places?.[haul] ?? null)}</td>}</tr>
        )}</tbody></table></div>}
     </details>
-    {selected && <PlayerDetails key={selected.id} p={selected} preview={preview} t={t} signed={signed} percent={percent} close={() => setFocused(null)} />}
-    <details className={styles.method}><summary>{t("Как читать Live", "How to read Live")}</summary><p>{t(
+    {selected && <PlayerDetails key={selected.id} p={selected} mode={mode} roundMethod={roundMethod} t={t} signed={signed} percent={percent} close={() => setFocused(null)} />}
+    <details className={styles.method}><summary>{t("Как читать Live", "How to read Live")}</summary><p>{past ? roundMethod : t(
       "EO учитывает капитанов: если из 10 соседей четверо поставили игрока в основу и один из этих четырёх сделал его капитаном, EO равно 50%. Чтобы получить места за 1 очко, добавляем его всем зачётным составам, удваиваем у капитанов и пересчитываем таблицу. При равенстве команды делят место.",
       "EO counts captaincy: if four of ten nearby teams start a player and one of those four captains him, his EO is 50%. For places per point we award one extra point, double it for captains and rank the teams again. Tied teams share a place.")}</p></details>
   </>;
@@ -222,25 +227,25 @@ function tone(value: number | null) {
   return value === null || Math.abs(value) < 0.001 ? "" : value > 0 ? styles.gain : styles.loss;
 }
 
-function PlayerDetails({ p, preview, t, signed, percent, close }: { p: Player; preview: boolean; t: T; signed: (n: number | null) => string; percent: (n: number | null) => string; close: () => void }) {
+function PlayerDetails({ p, mode, roundMethod, t, signed, percent, close }: { p: Player; mode: ViewMode; roundMethod: string; t: T; signed: (n: number | null) => string; percent: (n: number | null) => string; close: () => void }) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   useEffect(() => { if (!dialog) return; dialog.showModal(); return () => dialog.close(); }, [dialog]);
   return <dialog ref={setDialog} className={styles.dialog} aria-labelledby="sports-live-player" onCancel={close}>
     <h2 id="sports-live-player">{p.name}</h2><p>{p.club}</p>
-    <dl>{(preview ? [
+    <dl>{(mode === "outlook" ? [
       [t("Владение во всей лиге", "Whole-league ownership"), percent(p.leagueOwnership)],
       [t("EO в последних стартовых составах соседей", "EO in last known nearby starting lineups"), percent(p.outlook?.eo ?? null)],
       ...([1,5,10] as const).map(n => [t(`За +${n} оч. игрока · места`, `For +${n} player pts · places`), signed(p.outlook?.places?.[n] ?? null)])
     ] : [
+      [t("ФО за тур", "Round points"), p.base ?? "—"],
+      [t("Мест за очки игрока в выборке", "Nearby places gained from this player"), signed(p.places)],
       [t("Вся лига · последний импорт Sports", "Whole league · latest Sports import"), percent(p.leagueOwnership)],
       [t("Владение рядом", "Nearby ownership"), percent(p.ownership)], [t("Рядом с учётом капитанов", "Nearby effective ownership"), percent(p.eo)],
-      [t("Очки игрока", "Base points"), p.base ?? "—"],
       [t("Матчей сыграно в туре", "Appearances this round"), p.played],
       ...(p.owned ? [[t("В зачёт моей команды", "Counted for my team"), p.counted ? p.score ?? "—" : 0]] : []),
-      [t("Мест за очки игрока в выборке", "Nearby places gained from this player"), signed(p.places)],
-      [t("За +1 очко игрока · места среди соседей", "If +1 player point · places among neighbours"), signed(p.nextPointPlaces)]
+      ...(mode === "live" ? [[t("За +1 очко игрока · места среди соседей", "If +1 player point · places among neighbours"), signed(p.nextPointPlaces)]] : [])
     ]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-    <p>{t("Для строки «За +1» прибавляем игроку одно базовое очко во всех сравнимых составах, учитываем капитанов и заново считаем места. Ноль означает, что порядок для вас сохранится. Следующее очко после этого может дать другой результат.",
+    <p>{mode === "past" ? roundMethod : t("Для строки «За +1» прибавляем игроку одно базовое очко во всех сравнимых составах, учитываем капитанов и заново считаем места. Ноль означает, что порядок для вас сохранится. Следующее очко после этого может дать другой результат.",
       "For the +1 scenario we add one base point in every comparable squad, apply captaincy and rank the teams again. Zero means your place stays the same. A later point can have a different effect.")}</p>
     <button type="button" onClick={close}>{t("Закрыть", "Close")}</button>
   </dialog>;
