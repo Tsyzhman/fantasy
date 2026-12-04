@@ -4,6 +4,7 @@
 
 - Stop retrying an unchanged FotMob request after HTTP 401 and identify the failed endpoint in the ingestion log.
 - Capture client player-pool state and planner readiness reasons when the production squad smoke times out.
+- Update the ExcelJS glob matcher to minimatch 11.0.10.
 
 ## 0.4.11 - 2026-12-01
 
