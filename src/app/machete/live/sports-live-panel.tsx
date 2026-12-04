@@ -3,11 +3,12 @@
 // @spec spec://modules/machete/FEAT-011-sports-live#view
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useLanguage } from "@/components/localized-option";
 import type { SportsLiveReport } from "@/server/sports-live/report";
 import { SquadPlayerPhoto } from "@/components/machete/SquadPlayerPhoto";
 import { compactPlayerDisplayName } from "@/lib/players/display-name";
+import { appointCaptain, canSwap, initialLineup, readLineup, swapLineup, type OutlookLineup } from "./outlook-lineup";
 import styles from "./live.module.css";
 
 type RoundAnalysis = NonNullable<SportsLiveReport["analysis"]>;
@@ -119,7 +120,32 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
   const [focused, setFocused] = useState<string | null>(null);
   const [showAllLosses, setShowAllLosses] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const { players, sample, compared, movement } = analysis;
+  const { sample, compared, movement } = analysis;
+  const published = analysis.players.filter(p => p.owned);
+  const original = initialLineup(published);
+  const basis = JSON.stringify([report.nextTour?.id, published.map(p => p.id).sort(), original]);
+  const storageKey = "sports-live:outlook:" + report.selected;
+  const [saved, setSaved] = useState(() => ({ basis, lineup: preview ? readLineup(storageKey, basis, published) : null }));
+  const draft = preview && saved.basis === basis ? saved.lineup : null;
+  const lineup = draft ?? original;
+  function saveLineup(value: OutlookLineup | null) {
+    const next = { basis, lineup: value && JSON.stringify(value) !== JSON.stringify(original) ? value : null };
+    setSaved(next);
+    try {
+      if (next.lineup) sessionStorage.setItem(storageKey, JSON.stringify(next));
+      else sessionStorage.removeItem(storageKey);
+    } catch { /* The forecast stays editable when browser storage is unavailable. */ }
+    setFocused(null);
+  }
+  const players = !draft ? analysis.players : analysis.players.map(p => {
+    if (!p.owned || !p.outlook?.byWeight) return p;
+    const benchSlot = draft.bench.indexOf(p.id);
+    const starting = benchSlot === -1;
+    const captain = draft.captain === p.id;
+    const weight = starting ? (captain ? 2 : 1) : 0;
+    return { ...p, starting, captain, vice: draft.vice === p.id, priority: starting ? null : benchSlot,
+      outlook: { ...p.outlook, ...p.outlook.byWeight[weight], perPoint: p.outlook.eo == null ? null : weight - p.outlook.eo } };
+  });
   const selected = players.find(p => p.id === focused);
   const signedFormat = new Intl.NumberFormat(language, { maximumFractionDigits: 2, signDisplay: "exceptZero" });
   const percentFormat = new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 1 });
@@ -136,7 +162,7 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
   function estimateText(n: number, withUnit: boolean) {
     const tiny = n !== 0 && Math.abs(n) < 0.005;
     const value = tiny ? (n > 0 ? "↑" : "↓") + " <" + fractionalFormat.format(0.01).replace("+", "") : fractionalFormat.format(n);
-    return `≈ ${value}${withUnit ? t(" места", " places") : ""}`;
+    return `${preview ? "" : "≈ "}${value}${withUnit ? t(" места", " places") : ""}`;
   }
   function nextExact(p: Player) { return preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces; }
   function nextEstimate(p: Player) { return (preview ? p.outlook?.estimatedPlaces : p.estimatedNextPointPlaces) ?? nextExact(p); }
@@ -160,6 +186,8 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
     .sort((a, b) => (nextEstimate(a) ?? Number.MAX_SAFE_INTEGER) - (nextEstimate(b) ?? Number.MAX_SAFE_INTEGER) || byNearbyEo(a, b))
     .slice(0, 10) : [];
   const own = players.filter(p => p.owned);
+  const editable = preview && own.length > 0 && own.every(p => p.outlook?.byWeight);
+  const swaps = editable && selected?.owned ? own.filter(p => canSwap(own, lineup, selected, p)) : [];
   const roundPoints = (p: Player) => `${p.base ?? "—"} ${t("ФО", "pts")}`;
   const roundMethod = t("Сравниваем ваше итоговое место среди соседей с тем, какое было бы без зачтённых очков этого футболиста у всех команд. Учитываем капитанов и замены. При равенстве очков команды делят место.", "We compare your final rank among nearby teams with your rank after removing this player’s credited points from every team. Captaincy and substitutions count. Tied teams share a place.");
   function card(p: Player) {
@@ -194,7 +222,11 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
         {report.rank !== null && report.officialDelta !== null && <small>{t("Динамика", "Change")} {signed(report.officialDelta)}</small>}</div>
       <div><dt>{t("Изменение места среди соседей", "Rank change among nearby teams")}</dt><dd className={tone(movement)}>{signed(movement)}</dd><small>{t("Сравнено команд", "Teams compared")} · {compared}</small></div>
     </dl></>}
-    <div className={styles.columns}><section><h2>{t("Мой состав", "My lineup")}</h2>
+    <div className={styles.columns}><section><div className={styles.lineupHeading}>
+      <h2>{t("Мой состав", "My lineup")}</h2>
+      {preview && draft && <button type="button" className={styles.lossToggle} onClick={() => saveLineup(null)}>{t("Сбросить прогноз", "Reset lineup")}</button>}
+    </div>
+      {editable && <p className={styles.editHint}>{t("Нажмите на игрока для замены или смены капитана в прогнозе.", "Select a player to substitute or change captain in the forecast.")}</p>}
       <div className={styles.pitch}>{["GOALKEEPER","DEFENDER","MIDFIELDER","FORWARD"].map(role => {
         const row = own.filter(p => p.starting && p.role === role);
         return row.length > 0 && <div className={styles.row} key={role}>{row.map(card)}</div>;
@@ -243,11 +275,26 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
         </tr>
        )}</tbody></table></div>}
     </details>
-    {selected && <PlayerDetails key={selected.id} p={selected} mode={mode} t={t} estimateText={n => estimateText(n, false)} signed={signed} percent={percent} close={() => setFocused(null)} />}
+    {selected && <PlayerDetails key={selected.id} p={selected} mode={mode} t={t} estimateText={n => estimateText(n, false)} signed={signed} percent={percent} close={() => setFocused(null)}>
+      {editable && selected.owned && <div className={styles.lineupActions}>
+        {selected.starting && !selected.captain && <button type="button" onClick={() => saveLineup(appointCaptain(lineup, selected.id))}>
+          {t("Назначить капитаном", "Make captain")}
+        </button>}
+        {swaps.length > 0 && <label>{selected.starting ? t("Выпустить вместо него", "Bring on instead") : t("Выпустить вместо", "Bring on for")}
+          <select value="" onChange={event => {
+            const other = swaps.find(p => p.id === event.target.value);
+            if (other) saveLineup(selected.starting ? swapLineup(lineup, other.id, selected.id) : swapLineup(lineup, selected.id, other.id));
+          }}>
+            <option value="" disabled>{t("Выбрать игрока", "Choose player")}</option>
+            {swaps.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>}
+      </div>}
+    </PlayerDetails>}
     <details className={styles.method}><summary>{t("Как считается", "How it works")}</summary>
       <p>{t("EO — владение среди соседей с учётом капитанов. Плюс означает подъём в рейтинге, минус — потерю мест.", "EO is nearby ownership including captaincy. Positive values mean places gained, negative values mean places lost.")}</p>
       <p>{past ? roundMethod : t("Прибавляем футболисту одно очко, учитываем капитанские множители и пересчитываем места. Разрывы в очках определяют эффект следующего очка.", "We add one player point, apply captain multipliers and recalculate ranks. The gaps between teams determine the effect of the next point.")}</p>
-      <p>{t("≈ показывает, какая часть разрыва пройдена до следующего изменения места. Команды, которые вы обгоните за одно и то же очко, учитываются вместе. Фактическое место в таблице всегда целое.", "≈ includes progress toward the next rank change. Teams crossed at the same player-point threshold count together. The actual standing is always a whole number.")}</p>
+      <p>{t("Дробные места показывают, какая часть разрыва пройдена до следующего изменения места. Команды, которые вы обгоните за одно и то же очко, учитываются вместе. Фактическое место в таблице всегда целое.", "Fractional places include progress toward the next rank change. Teams crossed at the same player-point threshold count together. The actual standing is always a whole number.")}</p>
       {preview && report.nextTour && <p>{t(
         `Прогноз использует последние известные составы и ${report.nextTour.finalBasis ? "итоговые" : "текущие"} разрывы в очках. Трансферы и замены могут изменить результат.`,
         `The forecast uses the last known lineups and ${report.nextTour.finalBasis ? "final" : "current"} points gaps. Transfers and substitutions can change the result.`)}</p>}
@@ -261,13 +308,14 @@ function tone(value: number | null) {
   return value === null || Math.abs(value) < 0.001 ? "" : value > 0 ? styles.gain : styles.loss;
 }
 
-function PlayerDetails({ p, mode, t, signed, estimateText, percent, close }: { p: Player; mode: ViewMode; t: T; estimateText: (n: number) => string; signed: (n: number | null) => string; percent: (n: number | null) => string; close: () => void }) {
+function PlayerDetails({ p, mode, t, signed, estimateText, percent, close, children }: { children?: ReactNode; p: Player; mode: ViewMode; t: T; estimateText: (n: number) => string; signed: (n: number | null) => string; percent: (n: number | null) => string; close: () => void }) {
   const estimate = mode === "outlook" ? p.outlook?.estimatedPlaces : mode === "live" ? p.estimatedNextPointPlaces : p.estimatedPlaces;
   const estimateRow = [t("С учётом разрыва, места", "Gap-adjusted estimate, places"), estimate == null ? "—" : estimateText(estimate)];
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   useEffect(() => { if (!dialog) return; dialog.showModal(); return () => dialog.close(); }, [dialog]);
   return <dialog ref={setDialog} className={styles.dialog} aria-labelledby="sports-live-player" onCancel={close}>
     <h2 id="sports-live-player">{p.name}</h2><p>{p.club}</p>
+    {children}
     <dl>{(mode === "outlook" ? [
       [t("Владение во всей лиге", "Whole-league ownership"), percent(p.leagueOwnership)],
       [t("EO в последних стартовых составах соседей", "EO in last known nearby starting lineups"), percent(p.outlook?.eo ?? null)],

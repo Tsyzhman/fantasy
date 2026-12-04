@@ -173,19 +173,28 @@ export function projectNextRound(own: RoundSquad, squads: RoundSquad[], finalSco
     if (score !== null && myTotal !== null) standings.push({ gap: score - myTotal, picks });
   }
   const ahead = standings.filter(s => s.gap > 0).length;
-  const players = new Map<string,{eo: number | null; perPoint: number | null; places: { 1: number } | null; estimatedPlaces: number | null}>();
-  for (const id of new Set([...ownWeights.keys(), ...weights.keys()])) {
-    const mine = ownWeights.get(id) ?? 0;
-    const eo = peers.length ? (weights.get(id) ?? 0) / peers.length : null;
+  function scenario(id: string, ownWeight: number) {
     let places = ahead;
     const progress = new RankProgress(1);
     for (const peer of standings) {
-      const difference = (peer.picks.get(id) ?? 0) - mine;
-      progress.observe(peer.gap, -difference);
-      if (peer.gap + difference > 0) places--;
+      const advantage = ownWeight - (peer.picks.get(id) ?? 0);
+      progress.observe(peer.gap, advantage);
+      if (peer.gap > advantage) places--;
     }
-    players.set(id, { eo, perPoint: eo === null ? null : mine - eo, places: standings.length ? { 1: places } : null,
-      estimatedPlaces: standings.length ? progress.estimate(places) : null });
+    return { places: standings.length ? { 1: places } : null,
+      estimatedPlaces: standings.length ? progress.estimate(places) : null };
+  }
+  type Scenario = ReturnType<typeof scenario>;
+  const players = new Map<string, Scenario & { eo: number | null; perPoint: number | null;
+    byWeight: [Scenario, Scenario, Scenario] | null }>();
+  for (const id of new Set([...ownWeights.keys(), ...weights.keys()])) {
+    const mine = ownWeights.get(id) ?? 0;
+    const eo = peers.length ? (weights.get(id) ?? 0) / peers.length : null;
+    // Only the owner's picks can change slots. Rivals keep their published lineups.
+    const byWeight: [Scenario, Scenario, Scenario] | null = ownWeights.has(id)
+      ? [scenario(id, 0), scenario(id, 1), scenario(id, 2)] : null;
+    players.set(id, { ...(byWeight ? byWeight[mine] : scenario(id, 0)), eo,
+      perPoint: eo === null ? null : mine - eo, byWeight });
   }
   return { players, compared: standings.length };
 }

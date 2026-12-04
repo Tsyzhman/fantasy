@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.22 - 2026-12-04
+
+- Edit the next-round forecast lineup and captain and see the updated fractional rank impacts immediately.
+
 ## 0.4.21 - 2026-12-04
 
 - Show fractional Sports Live rank impact from progress towards nearby teams, alongside actual whole-place round results.

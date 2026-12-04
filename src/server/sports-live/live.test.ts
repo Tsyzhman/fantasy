@@ -88,6 +88,23 @@ test("fractional ranks interpolate each direction while preserving real crossing
   assert.deepEqual([loss.places,loss.estimatedPlaces],[0,-0.25]);
 });
 
+test("forecast slot variants match a recalculated squad and keep opponents fixed", () => {
+  const own = squad("me",100,[pick("A"),pick("B",{starting:false})],0);
+  const ahead = squad("ahead",104,[pick("X"),pick("B")],0);
+  const behind = squad("behind",97,[pick("Y"),pick("A",{captain:true})],0);
+  const rivals = [ahead,behind];
+  const baseline = projectNextRound(own,rivals,true);
+  for(const [id, starter, captain] of [["A",false,false],["B",true,false],["B",true,true]] as const) {
+    const changed = {...own,picks:own.picks.map(p=>p.id===id?{...p,starting:starter,captain}:p)};
+    const adjusted = projectNextRound(changed,rivals,true).players.get(id)!;
+    const variant = baseline.players.get(id)!.byWeight![starter ? (captain ? 2 : 1) : 0];
+    assert.deepEqual(variant,{places:adjusted.places,estimatedPlaces:adjusted.estimatedPlaces});
+    assert.equal(baseline.players.get(id)?.eo,adjusted.eo);
+  }
+  assert.equal(baseline.players.get("X")?.byWeight,null);
+  assert.equal(projectNextRound(own,[],true).players.get("A")!.byWeight![2].estimatedPlaces,null);
+});
+
 test("two percent across both sides, including rank 30 and either end of a large field", async t => {
   assert.deepEqual([0,1,2,3,100,150,10000,19906].map(neighbourTarget),[0,0,1,2,2,3,200,398]);
   const total=10000;

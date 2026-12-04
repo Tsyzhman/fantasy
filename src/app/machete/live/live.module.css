@@ -84,3 +84,10 @@
 .viewPicker .modes button:not([aria-pressed="true"]) { color: var(--text-primary); background: transparent; }
 .viewPicker .modes button:disabled { color: var(--text-muted); }
 .viewPicker select { max-width: 100%; padding: .45rem .6rem; border: 1px solid var(--border); border-radius: .32rem; background: var(--surface-1); }
+
+.lineupHeading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.lineupHeading .lossToggle { margin: 0; }
+.editHint { margin: .2rem 0 .6rem; font-size: .83rem; color: var(--text-secondary); }
+.lineupActions { display: grid; gap: .5rem; margin-block: .7rem; }
+.lineupActions label { display: grid; gap: .25rem; font-size: .85rem; }
+.lineupActions select { min-height: 2.6rem; width: 100%; padding-inline: .5rem; border: 1px solid var(--border-strong); border-radius: .5rem; background: var(--surface-1); color: var(--text-primary); }

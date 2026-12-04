@@ -121,11 +121,62 @@ test("fractions are visible beside whole-round results and on one-point threats"
   const makeRival = (id:string, before:number) => ({ id, before, points:0, picks:[{...a,id,name:id,base:0,score:0}] });
   await openReport(page,makeReport({id:"me",before:100,points:1,picks:[a]},[makeRival("Ahead",105),makeRival("Behind",98)]));
   const card = page.getByRole("button",{name:"Разбор игрока Scorer"});
-  await expect(card).toContainText("≈ +0,25 места");
-  await expect(page.getByRole("listitem").filter({hasText:"Behind"})).toContainText("≈ -0,25 места");
+  await expect(card).toContainText("+0,25 места");
+  await expect(page.locator("main")).not.toContainText("≈");
+  await expect(page.getByRole("listitem").filter({hasText:"Behind"})).toContainText("-0,25 места");
   await page.getByRole("button",{name:"Прошлый тур",exact:true}).click();
   await expect(card).toContainText("0 мест");
   await expect(card).toContainText("≈ +0,20 места");
   await card.click();
   await expect(page.getByRole("dialog")).toContainText("≈ +0,20");
+});
+
+test("edit next-round captain and XI, keep the draft on refresh, and reset", async ({page}) => {
+  const roles = ["GOALKEEPER", ...Array(3).fill("DEFENDER"), ...Array(5).fill("MIDFIELDER"), ...Array(2).fill("FORWARD"),
+    "GOALKEEPER", "DEFENDER", "MIDFIELDER", "FORWARD"];
+  const picks: Pick[] = roles.map((role,i) => ({
+    id: String(i), name: "Player " + i, role, club: "FC", starting: i < 11,
+    counted: i < 11, captain: i === 9, vice: i === 4, played: 1, priority: i < 11 ? null : i - 11, base: 0, score: 0
+  }));
+  const own = {id:"own", before:100, points:0, picks};
+  const rival = {id:"rival", before:104, points:0, picks:picks.map(p=>({...p,id:"r"+p.id,name:"Rival "+p.id}))};
+  await openReport(page,makeReport(own,[rival]));
+  const card = (i:number) => page.getByRole("button",{name:"Разбор игрока Player "+i,exact:true});
+  const badge = (i:number) => card(i).locator(".squad-contact-card__role");
+  const dialog = page.getByRole("dialog");
+  await expect(card(9)).toContainText("+0,50 места");
+  await card(4).click();
+  await dialog.getByRole("button",{name:"Назначить капитаном"}).click();
+  await expect(badge(4)).toHaveText("C");
+  await expect(badge(9)).toHaveText("VC");
+  await expect(card(9)).toContainText("+0,25 места");
+  await expect(card(4)).toContainText("+0,50 места");
+
+  await card(14).click();
+  const candidates = dialog.getByRole("combobox");
+  await expect(candidates.locator('option[value="0"]')).toHaveCount(0);
+  await expect(candidates.locator('option[value="1"]')).toHaveCount(0);
+  await candidates.selectOption("4");
+  await expect(badge(14)).toHaveText("C");
+  await expect(card(14)).toContainText("+0,50 места");
+  await expect(card(4)).toContainText("0 мест");
+  await card(14).click();
+  await expect(dialog).toContainText("+0,50");
+  await dialog.getByRole("button",{name:"Закрыть"}).click();
+  await page.reload();
+  await expect(badge(14)).toHaveText("C");
+  await page.getByRole("button",{name:"Прошлый тур",exact:true}).click();
+  await expect(badge(9)).toHaveText("C");
+  await card(14).click();
+  await expect(dialog.getByRole("combobox")).toHaveCount(0);
+  await expect(dialog.getByRole("button",{name:"Назначить капитаном"})).toHaveCount(0);
+  await dialog.getByRole("button",{name:"Закрыть"}).click();
+  await page.getByRole("button",{name:"Следующий тур",exact:true}).click();
+  await expect(badge(14)).toHaveText("C");
+  await card(14).click();
+  await dialog.getByRole("combobox").selectOption("4");
+  await expect(badge(4)).toHaveText("C");
+  await page.getByRole("button",{name:"Сбросить прогноз"}).click();
+  await expect(badge(9)).toHaveText("C");
+  await expect(card(14)).toContainText("0 мест");
 });
