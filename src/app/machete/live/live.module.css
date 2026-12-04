@@ -34,6 +34,7 @@
 .gain { color: var(--success); }
 .loss { color: var(--danger); }
 .ranking { border-top: 1px solid var(--border, #d6e0da); margin: .8rem 0; }
+.lossToggle { margin-top: .5rem; min-height: 2.25rem; color: var(--text-primary); text-decoration: underline; text-underline-offset: .15rem; }
 .ranking li { border-bottom: 1px solid var(--border, #d6e0da); }
 .ranking li button { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: .48rem .2rem; text-align: left; }
 .riskUnit { margin-top: .5rem; text-align: right; font-size: .75rem; color: var(--text-secondary); }

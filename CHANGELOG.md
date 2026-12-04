@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.20 - 2026-12-04
+
+- Show the ten largest player rank losses in Sports Live with the option to expand the entire list. Gains remain on lineup cards.
+
 ## 0.4.19 - 2026-12-04
 
 - Rank up to ten unowned Sports Live threats per position by places lost per point. Sort the player table by nearby EO and simplify round summaries.

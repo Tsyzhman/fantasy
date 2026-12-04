@@ -90,3 +90,27 @@ test("threats are capped per position and each round table sorts by its displaye
   const movement = page.locator("dl > div").filter({ hasText: "Изменение места среди соседей" });
   await expect(movement.locator("dd")).toHaveText("-1");
 });
+
+test("past losses expand beyond ten and open the player's full-round result", async ({ page }) => {
+  const scorer: Pick = { id: "own", name: "Own", club: "FC", role: "FORWARD", starting: true,
+    played: 1, counted: true, captain: false, vice: false, base: 1, score: 1, priority: null };
+  const own = { id: "me", before: 100, points: 1, picks: [scorer] };
+  const rivals = Array.from({ length: 14 }, (_, i) => ({
+    id: String(i), before: 100, points: 3,
+    picks: [{ ...scorer, id: "r" + (i % 12), name: "Rival " + (i % 12), base: 3, score: 3 }]
+  }));
+  await openReport(page, makeReport(own, rivals));
+  await page.getByRole("button", { name: "Прошлый тур", exact: true }).click();
+  const aside = page.getByRole("complementary").filter({ has: page.getByRole("heading", { name: "Кто стоил вам мест" }) });
+  await expect(page.getByRole("heading", { name: "Кто поднял вас в таблице" })).toHaveCount(0);
+  const rows = aside.getByRole("listitem");
+  await expect(rows).toHaveCount(10);
+  await expect(rows.first()).toContainText("-2 места");
+  await aside.getByRole("button", { name: "Показать всех · 12" }).click();
+  await expect(rows).toHaveCount(12);
+  await rows.last().getByRole("button").click();
+  await expect(page.getByRole("dialog")).toContainText("-1");
+  await page.getByRole("button", { name: "Закрыть" }).click();
+  await aside.getByRole("button", { name: "Свернуть" }).click();
+  await expect(rows).toHaveCount(10);
+});

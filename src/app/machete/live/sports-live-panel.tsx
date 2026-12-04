@@ -117,6 +117,7 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
   const preview = mode === "outlook";
   const [riskRole, setRiskRole] = useState("FORWARD");
   const [focused, setFocused] = useState<string | null>(null);
+  const [showAllLosses, setShowAllLosses] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const { players, sample, compared, movement } = analysis;
   const selected = players.find(p => p.id === focused);
@@ -132,11 +133,12 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
     return `${signed(n)} ${unit}`;
   }
   const threatMetric = past ? "places" : "nextPointPlaces";
-  const threats = players.filter(p => (p[threatMetric] ?? 0) < 0).sort((a, b) => a[threatMetric]! - b[threatMetric]!);
-  const gains = players.filter(p => (p.places ?? 0) > 0).sort((a, b) => b.places! - a.places!);
   const nearbyEo = (p: Player) => preview ? p.outlook?.eo ?? null : p.eo;
   const byNearbyEo = (a: Player, b: Player) =>
     (nearbyEo(b) ?? -1) - (nearbyEo(a) ?? -1) || a.name.localeCompare(b.name, language);
+  const threats = preview ? [] : players.filter(p => (p[threatMetric] ?? 0) < 0)
+    .sort((a, b) => a[threatMetric]! - b[threatMetric]! || byNearbyEo(a, b));
+  const visibleThreats = past && showAllLosses ? threats : threats.slice(0, past ? 10 : 5);
   const risks = preview ? players.filter(p => !p.owned && p.role === riskRole && (nearbyEo(p) ?? 0) > 0)
     .sort((a, b) => (a.outlook?.places?.[1] ?? Number.MAX_SAFE_INTEGER) - (b.outlook?.places?.[1] ?? Number.MAX_SAFE_INTEGER) || byNearbyEo(a, b))
     .slice(0, 10) : [];
@@ -162,13 +164,6 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
       </span>
     </button>;
   }
-  function ranking(title: string, rows: Player[], metric: "places" | "nextPointPlaces") {
-    return <section className={styles.ranking}><h3>{title}</h3>
-      {rows.length ? <ol>{rows.slice(0, 5).map(p => <li key={p.id}>
-        <button type="button" onClick={() => setFocused(p.id)}><span>{p.name}<small>{past && <>{roundPoints(p)} · </>}{p.club} · EO {percent(p.eo)}</small></span><b className={tone(p[metric])}>{places(p[metric])}</b></button>
-      </li>)}</ol> : <p>{sample ? t("Пока нет игроков.", "No players yet.") : t("Нет выборки.", "No sample available.")}</p>}
-    </section>;
-  }
   return <>
     {preview && report.nextTour ? <section className={styles.outlookIntro}>
       <h2>{t("Ориентир", "Outlook")} · {report.nextTour.name}</h2>
@@ -188,8 +183,8 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
         return row.length > 0 && <div className={styles.row} key={role}>{row.map(card)}</div>;
       })}</div>
       <h3>{t("Скамейка", "Bench")}</h3><div className={styles.bench}>{own.filter(p => !p.starting).sort((a,b) => (a.priority ?? 99) - (b.priority ?? 99)).map(card)}</div>
-    </section><aside><h2>{t("Вокруг меня", "Around my rank")}</h2><p>{t("Опубликованные составы", "Published lineups")} · {sample} / {report.target}</p>
-      {preview ? <section className={styles.ranking}><h3>{t("Угрозы вне моего состава", "Threats outside my squad")}</h3>
+    </section><aside>
+      {preview ? <section className={styles.ranking}><h2>{t("Угрозы вне моего состава", "Threats outside my squad")}</h2>
         <div className={styles.modes} role="group" aria-label={t("Позиция игрока", "Player position")}>
           {[
             ["GOALKEEPER", t("Вратари", "GK")], ["DEFENDER", t("Защита", "DEF")],
@@ -202,9 +197,20 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
           <span>{p.name}<small>{p.club} · EO {percent(p.outlook?.eo ?? null)}</small></span>
           <b className={tone(p.outlook?.places?.[1] ?? null)}>{places(p.outlook?.places?.[1] ?? null)}</b>
         </button></li>)}</ol></> : <p>{t("На этой позиции угроз нет.", "No threats in this position.")}</p>}
-      </section> : <>{ranking(t("Кто поднял вас в таблице", "Places gained"), gains, "places")}
-      {ranking(threatMetric === "places" ? t("Кто стоил вам мест", "Places lost") : t("Угрозы за 1 ФО", "Threats per point"), threats, threatMetric)}</>}
-
+      </section> : <section className={styles.ranking}>
+        <h2>{past ? t("Кто стоил вам мест", "Places lost") : t("Угрозы за 1 ФО", "Threats per point")}</h2>
+        {visibleThreats.length ? <ol>{visibleThreats.map(p => <li key={p.id}>
+          <button type="button" onClick={() => setFocused(p.id)}>
+            <span>{p.name}<small>{past && <>{roundPoints(p)} · </>}{p.club} · EO {percent(p.eo)}</small></span>
+            <b className={tone(p[threatMetric])}>{places(p[threatMetric])}</b>
+          </button>
+        </li>)}</ol> : <p>{!compared ? t("Нет данных для сравнения.", "No comparable teams.")
+          : past ? t("Потерь мест не зафиксировано.", "No recorded rank losses.") : t("Пока нет угроз.", "No threats yet.")}</p>}
+        {past && threats.length > 10 && <button type="button" className={styles.lossToggle}
+          aria-expanded={showAllLosses} onClick={() => setShowAllLosses(!showAllLosses)}>
+          {showAllLosses ? t("Свернуть", "Show fewer") : t(`Показать всех · ${threats.length}`, `Show all · ${threats.length}`)}
+        </button>}
+      </section>}
     </aside></div>
     <details className={styles.method} onToggle={event => setShowAll(event.currentTarget.open)}>
       <summary>{t("Все игроки тура в выборке", "All players in this sample")} · {players.length}</summary>
@@ -227,6 +233,7 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
       {preview && report.nextTour && <p>{t(
         `Прогноз использует последние известные составы и ${report.nextTour.finalBasis ? "итоговые" : "текущие"} разрывы в очках. Трансферы и замены могут изменить результат.`,
         `The forecast uses the last known lineups and ${report.nextTour.finalBasis ? "final" : "current"} points gaps. Transfers and substitutions can change the result.`)}</p>}
+      <p>{t("Опубликованные составы", "Published lineups")} · {sample} / {report.target}</p>
       {report.windowTotal != null && <p>{t(`Выборка — около 2% из ${report.windowTotal.toLocaleString(language)} команд, по 1% выше и ниже вашего места. У края таблицы берём больше команд с другой стороны.`, `The sample covers about 2% of ${report.windowTotal.toLocaleString(language)} teams, 1% on each side of your rank. At the ends of the rankings, the other side fills the window.`)}</p>}
     </details>
   </>;
