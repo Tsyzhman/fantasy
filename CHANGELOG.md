@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.16 - 2026-12-04
+
+- Switch directly between the previous round and the next-round forecast. Focus player cards, threats and round results on nearby EO and rank changes per point.
+
 ## 0.4.15 - 2026-12-04
 
 - Improve Sports Live contrast in dark mode and explain one-point outcomes separately for your team, nearby teams and rank.

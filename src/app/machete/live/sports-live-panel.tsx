@@ -14,6 +14,7 @@ type RoundAnalysis = NonNullable<SportsLiveReport["analysis"]>;
 const shortRole: Record<string,string> = { GOALKEEPER: "GK", DEFENDER: "DEF", MIDFIELDER: "MID", FORWARD: "FWD" };
 type Player = RoundAnalysis["players"][number];
 type Result = { status: "unlinked" } | { status: "ok"; report: SportsLiveReport };
+type ViewMode = "past" | "live" | "outlook";
 type T = (ru: string, en: string) => string;
 
 export function SportsLivePanel() {
@@ -21,6 +22,7 @@ export function SportsLivePanel() {
   const language = useLanguage();
   const t: T = (ru, en) => language === "ru" ? ru : en;
   const [squad, setSquad] = useState("");
+  const [mode, setMode] = useState<ViewMode | null>(null);
   const [tour, setTour] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [failed, setFailed] = useState(false);
@@ -65,23 +67,40 @@ export function SportsLivePanel() {
   }, [squad, tour, attempt, router]);
 
   const last = result?.status === "ok" ? result.report : null;
-  const report = last && (!squad || squad === last.selected) && (!tour || tour === last.tourId) ? last : null;
+  const views = last?.views;
+  const available = { past: Boolean(views?.pastTours.length), live: views?.live, outlook: views?.upcoming };
+  const activeMode = mode && available[mode] ? mode : views?.live ? "live" : views?.upcoming ? "outlook" : "past";
+  const expectedTour = tour || views?.latestId;
+  const report = last && (!squad || squad === last.selected) && (!expectedTour || expectedTour === last.tourId) ? last : null;
+  function switchView(nextMode: ViewMode) {
+    setFailed(false);
+    setMode(nextMode);
+    const previous = views?.pastTours[0]?.tourId;
+    setTour(nextMode === "past" && previous ? previous : "");
+  }
   const selected = report?.options.find(o => o.id === report.selected);
   return <section className={styles.live}>
     <header className={styles.header}>
       <div><h1>Sports Live</h1>{selected && <p>{selected.team} · {selected.league}</p>}</div>
       <div className={styles.controls}>
         {!!last?.options.length && <select aria-label={t("Команда и турнир", "Team and competition")} value={squad || last.selected || ""}
-          onChange={event => { setFailed(false); setTour(""); setSquad(event.target.value); }}>
+          onChange={event => { setFailed(false); setTour(""); setMode(null); setSquad(event.target.value); }}>
           {last.options.map(o => <option key={o.id} value={o.id}>{o.league} · {o.team}</option>)}
-        </select>}
-        {last && last.history.length > 1 && <select aria-label={t("Тур", "Round")} value={tour} onChange={event => setTour(event.target.value)}>
-          <option value="">{t("Текущий тур", "Current round")}</option>
-          {last.history.map(h => <option key={h.tourId} value={h.tourId}>{h.tourName}</option>)}
         </select>}
         <button type="button" disabled={busy} onClick={() => setAttempt(n => n + 1)}>{busy ? t("Обновляем…", "Updating…") : t("Обновить", "Refresh")}</button>
       </div>
     </header>
+    {views && last?.selected && (!squad || squad === last.selected) && <div className={styles.viewPicker}>
+      <div className={styles.modes} role="group" aria-label={t("Режим тура", "Round view")}>
+        <button type="button" disabled={!views.pastTours.length} aria-pressed={activeMode === "past"} onClick={() => switchView("past")}>{t("Прошлый тур", "Previous round")}</button>
+        {views.live && <button type="button" aria-pressed={activeMode === "live"} onClick={() => switchView("live")}>{t("Тур в Live", "Live round")}</button>}
+        <button type="button" disabled={!views.upcoming} aria-pressed={activeMode === "outlook"} onClick={() => switchView("outlook")}>{t("Следующий тур", "Next round")}</button>
+      </div>
+      {activeMode === "past" && views.pastTours.length > 1 && <select aria-label={t("Завершённый тур", "Finished round")} value={tour || views.pastTours[0].tourId}
+        onChange={event => { setFailed(false); setTour(event.target.value); }}>
+        {views.pastTours.map(h => <option key={h.tourId} value={h.tourId}>{h.tourName}</option>)}
+      </select>}
+    </div>}
     {failed && <p role="alert">{t("Sports не ответил. Повторите обновление.", "Sports did not respond. Try refreshing.")}</p>}
     {report?.sourceDelayed && <p role="status">{t("Sports задержал обновление. Показываем последний доступный срез.", "Sports refresh delayed. Showing the latest available snapshot.")}</p>}
     {result?.status === "unlinked" ? <p>{t("Чтобы увидеть свои лиги, ", "To see your leagues, ")}<Link href="/profile">{t("привяжите профиль Sports", "link your Sports profile")}</Link>.</p>
@@ -89,14 +108,12 @@ export function SportsLivePanel() {
       : report.preparing ? <p role="status">{t("Собираем команды привязанного профиля Sports. Страница обновится автоматически.", "Collecting teams for your linked Sports profile. This page refreshes automatically.")}</p>
       : !report.options.length ? <p>{t("В профиле Sports пока нет активных футбольных команд.", "No active football teams in this Sports profile.")}</p>
       : !report.analysis ? <p>{t("Ждём публикации полного состава тура на Sports.", "Waiting for Sports to publish the complete round lineup.")}</p>
-      : <RoundView key={report.selected + ":" + report.tour} report={report} analysis={report.analysis} t={t} language={language} />}
+      : <RoundView key={report.selected + ":" + report.tourId + ":" + activeMode} preview={activeMode === "outlook" && !!report.nextTour} report={report} analysis={report.analysis} t={t} language={language} />}
   </section>;
 }
 
-function RoundView({ report, analysis, t, language }: { report: SportsLiveReport; analysis: RoundAnalysis; t: T; language: string }) {
-  const [mode, setMode] = useState<"round" | "outlook">(report.nextTour?.finalBasis ? "outlook" : "round");
-  const [haul, setHaul] = useState<1 | 5 | 10>(5);
-  const preview = mode === "outlook" && !!report.nextTour;
+function RoundView({ report, analysis, t, language, preview }: { preview: boolean; report: SportsLiveReport; analysis: RoundAnalysis; t: T; language: string }) {
+  const [haul, setHaul] = useState<1 | 5 | 10>(1);
   const [focused, setFocused] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const { players, sample, compared, movement } = analysis;
@@ -112,9 +129,9 @@ function RoundView({ report, analysis, t, language }: { report: SportsLiveReport
     const unit = language === "ru" ? (form === "one" ? "место" : form === "few" ? "места" : "мест") : (form === "one" ? "place" : "places");
     return `${signed(n)} ${unit}`;
   }
-  const threatMetric = report.finished ? "impact" : "perPoint";
+  const threatMetric = report.finished || report.reconciling ? "places" : "nextPointPlaces";
   const threats = players.filter(p => (p[threatMetric] ?? 0) < 0).sort((a, b) => a[threatMetric]! - b[threatMetric]!);
-  const gains = players.filter(p => (p.impact ?? 0) > 0).sort((a, b) => b.impact! - a.impact!);
+  const gains = players.filter(p => (p.places ?? 0) > 0).sort((a, b) => b.places! - a.places!);
   const risks = players.filter(p => !p.owned && (p.outlook?.eo ?? 0) > 0)
     .sort((a,b) => (a.outlook?.places?.[haul] ?? 0) - (b.outlook?.places?.[haul] ?? 0) || b.outlook!.eo! - a.outlook!.eo!);
   const own = players.filter(p => p.owned);
@@ -132,25 +149,18 @@ function RoundView({ report, analysis, t, language }: { report: SportsLiveReport
       </span>
       <span className={styles.cardMetrics}>
         <span>EO <b>{percent(preview ? p.outlook?.eo ?? null : p.eo)}</b></span>
-        {!preview && <span>{t("Перевес за тур", "Round advantage")} <b className={tone(p.impact)}>{signed(p.impact)} {t("оч.", "pts")}</b></span>}
         <span className={styles.placeResult}>{t("За 1 очко", "For 1 pt")} <b className={tone(delta)}>{places(delta)}</b></span>
       </span>
     </button>;
   }
-  function ranking(title: string, subtitle: string, rows: Player[], metric: "impact" | "perPoint") {
+  function ranking(title: string, subtitle: string, rows: Player[], metric: "places" | "nextPointPlaces") {
     return <section className={styles.ranking}><h3>{title}</h3><p>{subtitle}</p>
       {rows.length ? <ol>{rows.slice(0, 5).map(p => <li key={p.id}>
-        <button type="button" onClick={() => setFocused(p.id)}><span>{p.name}<small>{p.club} · EO {percent(p.eo)}</small></span><b className={tone(p[metric])}>{signed(p[metric])} {t("оч.", "pts")}</b></button>
+        <button type="button" onClick={() => setFocused(p.id)}><span>{p.name}<small>{p.club} · EO {percent(p.eo)}</small></span><b className={tone(p[metric])}>{places(p[metric])}</b></button>
       </li>)}</ol> : <p>{sample ? t("Пока нет игроков.", "No players yet.") : t("Нет выборки.", "No sample available.")}</p>}
     </section>;
   }
   return <>
-    {report.nextTour && <div className={styles.modes} role="group" aria-label={t("Режим тура", "Round view")}>
-      <button type="button" aria-pressed={!preview} onClick={() => {setMode("round");setFocused(null);}}>
-        {report.nextTour.finalBasis ? t("Итоги тура", "Round results") : t("Тур в Live", "Live round")}</button>
-      <button type="button" aria-pressed={preview} onClick={() => {setMode("outlook");setFocused(null);}}>
-        {t("Следующий тур", "Next round")}</button>
-    </div>}
     {preview && report.nextTour ? <section className={styles.outlookIntro}>
       <h2>{t("Ориентир", "Outlook")} · {report.nextTour.name}</h2>
       <p>{t(`Берём составы и капитанов из «${report.tour}» и ${report.nextTour.finalBasis ? "итоговые" : "текущие"} разрывы в очках. Сравнимых соседей: ${analysis.outlookCompared} из ${sample}. Трансферы и замены следующего тура пока неизвестны.`,
@@ -165,7 +175,7 @@ function RoundView({ report, analysis, t, language }: { report: SportsLiveReport
       <div><dt>{t("Мест среди соседей", "Places gained nearby")}</dt><dd className={tone(movement)}>{signed(movement)}</dd><small>{t("Сравнено команд", "Teams compared")} · {compared}</small></div>
     </dl></>}
     <div className={styles.columns}><section><h2>{t("Мой состав", "My lineup")}</h2>
-      <p>{preview ? t("Если игрок заработает 1 очко, карточка покажет, на сколько мест вы подниметесь (+) или опуститесь (−) среди соседей. При нуле ваше место сохранится. Нажмите на игрока, чтобы увидеть расчёт.", "If the player scores 1 point, the card shows how many places you gain (+) or lose (−) among nearby teams. Zero means your rank stays the same. Select a player to see the calculation.") : t("Перевес за тур — сколько очков от игрока ваша команда получила сверх того, что в среднем получил один сосед. В строке «За 1 очко» показано изменение вашего места среди соседей при ещё одном очке игрока.", "Round advantage is the extra points this player earned your team compared with one nearby team on average. For 1 pt shows your change in places if the player scores once more.")}</p>
+      <p>{preview ? t("Если игрок заработает 1 очко, карточка покажет, на сколько мест вы подниметесь (+) или опуститесь (−) среди соседей. При нуле ваше место сохранится. Нажмите на игрока, чтобы увидеть расчёт.", "If the player scores 1 point, the card shows how many places you gain (+) or lose (−) among nearby teams. Zero means your rank stays the same. Select a player to see the calculation.") : t("EO показывает владение у соседей с учётом капитанов. «За 1 очко» — сколько мест изменилось бы среди этих команд, если бы игрок набрал ещё одно очко. В разборе игрока виден его вклад в места за весь тур.", "EO is nearby ownership including captaincy. For 1 pt shows the change in places if the player had earned one more point. Select a player for the places gained or lost from their whole round.")}</p>
       <div className={styles.pitch}>{["GOALKEEPER","DEFENDER","MIDFIELDER","FORWARD"].map(role => {
         const row = own.filter(p => p.starting && p.role === role);
         return row.length > 0 && <div className={styles.row} key={role}>{row.map(card)}</div>;
@@ -181,24 +191,30 @@ function RoundView({ report, analysis, t, language }: { report: SportsLiveReport
           <span>{p.name}<small>{p.club} · EO {percent(p.outlook?.eo ?? null)}</small></span>
           <b className={tone(p.outlook?.places?.[haul] ?? null)}>{places(p.outlook?.places?.[haul] ?? null)}</b>
         </button></li>)}</ol> : <p>{t("В выборке пока нет соперников с такими игроками.", "No such opponent picks in this sample yet.")}</p>}
-      </section> : <>{ranking(t("Кто принёс очки", "Biggest gains"), t("Очки сверх среднего у соседей за тур", "Points above the nearby average this round"), gains, "impact")}
-      {report.finished
-        ? ranking(t("Кто отнял очки", "Biggest losses"), t("Потери относительно соседей за тур", "Points lost against nearby teams this round"), threats, threatMetric)
-        : ranking(t("Главные угрозы", "Biggest threats"), t("Сколько теряю на каждом следующем очке игрока", "Points lost per extra point the player scores"), threats, threatMetric)}</>}
+      </section> : <>{ranking(t("Кто поднял вас в таблице", "Places gained"), t("Места среди соседей за все очки игрока в туре", "Nearby places gained from all of the player’s points"), gains, "places")}
+      {ranking(threatMetric === "places" ? t("Кто стоил вам мест", "Places lost") : t("Главные угрозы", "Biggest threats"),
+        threatMetric === "places" ? t("Места, потерянные среди соседей за тур", "Nearby places lost this round") : t("Места при ещё одном очке футболиста", "Places if this player earns one more point"), threats, threatMetric)}</>}
+
     </aside></div>
     <details className={styles.method} onToggle={event => setShowAll(event.currentTarget.open)}>
       <summary>{t("Все игроки тура в выборке", "All players in this sample")} · {players.length}</summary>
       {showAll && <div className={styles.tableScroll}><table className={styles.table}><thead><tr>
-        <th>{t("Игрок", "Player")}</th><th>{t("Вся лига", "League")}</th><th>{t("Рядом", "Nearby")}</th><th>{t("EO рядом", "Nearby EO")}</th><th>{preview ? t("Перевес за 1 очко, оч.", "Pts vs average for +1") : t("Вклад, очки", "Gain, pts")}</th><th>{preview ? t(`За +${haul}, места`, `Places for +${haul}`) : t("Места", "Places")}</th>
-      </tr></thead><tbody>{[...players].sort((a,b) => preview ? (b.outlook?.eo ?? 0) - (a.outlook?.eo ?? 0) : Math.abs(b.impact ?? 0) - Math.abs(a.impact ?? 0)).map(p =>
+        <th>{t("Игрок", "Player")}</th><th>{t("Вся лига", "League")}</th><th>{t("Рядом", "Nearby")}</th><th>{t("EO рядом", "Nearby EO")}</th>
+        <th>{t("За 1 очко, места", "Places for 1 pt")}</th>
+        {!preview && <th>{t("За весь тур, места", "Actual round places")}</th>}
+        {preview && haul !== 1 && <th>{t(`За ${haul} очков, места`, `Places for ${haul} pts`)}</th>}
+      </tr></thead><tbody>{[...players].sort((a,b) => preview ? (b.outlook?.eo ?? 0) - (a.outlook?.eo ?? 0) : Math.abs(b.places ?? 0) - Math.abs(a.places ?? 0)).map(p =>
         <tr key={p.id}><td><button type="button" onClick={() => setFocused(p.id)}>{p.name}</button></td>
-          <td>{percent(p.leagueOwnership)}</td><td>{percent(p.ownership)}</td><td>{percent(preview ? p.outlook?.eo ?? null : p.eo)}</td><td>{signed(preview ? p.outlook?.perPoint ?? null : p.impact)}</td><td>{signed(preview ? p.outlook?.places?.[haul] ?? null : p.places)}</td></tr>
+          <td>{percent(p.leagueOwnership)}</td><td>{percent(p.ownership)}</td><td>{percent(preview ? p.outlook?.eo ?? null : p.eo)}</td>
+          <td>{signed(preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces)}</td>
+          {!preview && <td>{signed(p.places)}</td>}
+          {preview && haul !== 1 && <td>{signed(p.outlook?.places?.[haul] ?? null)}</td>}</tr>
        )}</tbody></table></div>}
     </details>
     {selected && <PlayerDetails key={selected.id} p={selected} preview={preview} t={t} signed={signed} percent={percent} close={() => setFocused(null)} />}
     <details className={styles.method}><summary>{t("Как читать Live", "How to read Live")}</summary><p>{t(
-      "Владение — доля соседей с игроком. EO учитывает, засчитываются ли его очки и кто поставил капитана. Если у вашего игрока EO 70%, его гол на 5 очков даст вам +1,5 очка против среднего соседа. Места в выборке сравниваются по сумме очков до и после тура. При равенстве команды делят место.",
-      "Ownership is the share of nearby squads holding the player. EO accounts for counting picks and captaincy. If your starter has 70% EO, a five-point goal earns you 1.5 points against the average neighbour. Nearby places compare season scores before and during the round. Equal scores share a place.")}</p></details>
+      "EO учитывает капитанов: если из 10 соседей четверо поставили игрока в основу и один из этих четырёх сделал его капитаном, EO равно 50%. Чтобы получить места за 1 очко, добавляем его всем зачётным составам, удваиваем у капитанов и пересчитываем таблицу. При равенстве команды делят место.",
+      "EO counts captaincy: if four of ten nearby teams start a player and one of those four captains him, his EO is 50%. For places per point we award one extra point, double it for captains and rank the teams again. Tied teams share a place.")}</p></details>
   </>;
 }
 
@@ -209,19 +225,8 @@ function tone(value: number | null) {
 function PlayerDetails({ p, preview, t, signed, percent, close }: { p: Player; preview: boolean; t: T; signed: (n: number | null) => string; percent: (n: number | null) => string; close: () => void }) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   useEffect(() => { if (!dialog) return; dialog.showModal(); return () => dialog.close(); }, [dialog]);
-  const average = preview ? p.outlook?.eo ?? null : p.eo;
-  const difference = preview ? p.outlook?.perPoint ?? null : p.perPoint;
-  const yourPoints = preview ? (p.owned && p.starting ? (p.captain ? 2 : 1) : 0)
-    : average !== null && difference !== null ? average + difference : null;
   return <dialog ref={setDialog} className={styles.dialog} aria-labelledby="sports-live-player" onCancel={close}>
     <h2 id="sports-live-player">{p.name}</h2><p>{p.club}</p>
-    <section className={styles.pointBreakdown}><h3>{t("Если игрок наберёт 1 очко", "If the player scores 1 point")}</h3>
-      <dl>
-        <div><dt>{t("Ваша команда получит", "Your team earns")}</dt><dd>{signed(yourPoints)} {t("оч.", "pts")}</dd></div>
-        <div><dt>{t("Один сосед в среднем получит", "One nearby team earns on average")}</dt><dd>{signed(average)} {t("оч.", "pts")}</dd></div>
-        <div><dt>{t("Ваш перевес в очках", "Your points advantage")}</dt><dd className={tone(difference)}>{signed(difference)} {t("оч.", "pts")}</dd></div>
-      </dl>
-    </section>
     <dl>{(preview ? [
       [t("Владение во всей лиге", "Whole-league ownership"), percent(p.leagueOwnership)],
       [t("EO в последних стартовых составах соседей", "EO in last known nearby starting lineups"), percent(p.outlook?.eo ?? null)],
@@ -232,7 +237,6 @@ function PlayerDetails({ p, preview, t, signed, percent, close }: { p: Player; p
       [t("Очки игрока", "Base points"), p.base ?? "—"],
       [t("Матчей сыграно в туре", "Appearances this round"), p.played],
       ...(p.owned ? [[t("В зачёт моей команды", "Counted for my team"), p.counted ? p.score ?? "—" : 0]] : []),
-      [t("Ваш перевес за тур, очки", "Your round advantage, pts"), signed(p.impact)],
       [t("Мест за очки игрока в выборке", "Nearby places gained from this player"), signed(p.places)],
       [t("За +1 очко игрока · места среди соседей", "If +1 player point · places among neighbours"), signed(p.nextPointPlaces)]
     ]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>

@@ -13,7 +13,7 @@ export async function readSportsLive(db: PrismaClient, profileId: string, select
   const current = team && selectRounds(team.season.tours, Date.now());
   const history = team ? await db.sportsLiveCohort.findMany({
     where: { profileId, seasonId: team.season.id, squadId: team.id }, orderBy: { startsAt: "desc" },
-    select: { tourId: true, tourName: true }
+    select: { tourId: true, tourName: true, settled: true }
   }) : [];
   // Keep the latest published basis accessible during the next lineup publication delay.
   const latestId = current && history.some(h => h.tourId === current.tour.id) ? current.tour.id : history[0]?.tourId;
@@ -24,11 +24,16 @@ export async function readSportsLive(db: PrismaClient, profileId: string, select
   const finished = !!cohort && cohort.settled;
   const reconciling = !finished && team?.season.tours.find(t => t.id === tourId)?.status === "FINISHED";
   const historicalRank = cohort && (cohort.settled || team?.archived || (requestedTour && requestedTour !== current?.tour.id));
-  const basis = team?.season.tours.find(t => t.id === tourId);
-  const next = basis && !team?.archived && tourId === latestId
-    ? team?.season.tours.filter(t => t.status !== "FINISHED" && Date.parse(t.startedAt) > Date.parse(basis.startedAt))
-      .sort((a,b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))[0] : null;
-  const context = { nextTour: next ? { id: next.id, name: next.name, startsAt: next.startedAt, finalBasis: basis?.status === "FINISHED" } : null, options, history, reconciling, sourceDelayed: !!profile?.lastErrorAt, preparing: !profile?.checkedAt, selected: team?.id ?? null,
+  const schedule = team?.season.tours ?? [];
+  const statuses = new Map(schedule.map(t => [t.id, t.status]));
+  const pastTours = history.filter(h => h.settled || statuses.get(h.tourId) === "FINISHED");
+  const latest = schedule.find(t => t.id === latestId);
+  const upcoming = latest && !team?.archived ? schedule.filter(t => t.status !== "FINISHED" && Date.parse(t.startedAt) > Date.parse(latest.startedAt))
+    .sort((a,b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))[0] : null;
+  const next = tourId === latestId ? upcoming : null;
+  const basis = schedule.find(t => t.id === tourId);
+  const views = { latestId: latestId ?? null, pastTours, live: latest?.status === "IN_PROGRESS", upcoming: !!upcoming };
+  const context = { views, nextTour: next ? { id: next.id, name: next.name, startsAt: next.startedAt, finalBasis: basis?.status === "FINISHED" } : null, options, history, reconciling, sourceDelayed: !!profile?.lastErrorAt, preparing: !profile?.checkedAt, selected: team?.id ?? null,
     tour: cohort ? cohort.tourName : current?.tour.name ?? null, tourId: tourId ?? null, finished,
     rank: (historicalRank ? cohort.rank : team?.seasonScoreInfo?.place) ?? null,
     officialDelta: (historicalRank ? cohort.delta : team?.seasonScoreInfo?.placeDiff) ?? null,

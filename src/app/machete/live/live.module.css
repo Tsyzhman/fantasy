@@ -69,10 +69,15 @@
 
 .cardMetrics .placeResult { display: grid; justify-content: center; padding-top: 2px; border-top: 1px solid var(--border); text-align: center; }
 .placeResult b { font-size: .79rem; }
-.pointBreakdown { margin-top: .8rem; padding: .6rem .75rem; border-radius: var(--radius-xs); background: var(--surface-2); }
-.pointBreakdown h3, .pointBreakdown dl { margin: 0; }
 .dialog dl div { gap: .75rem; }
 .dialog dd { white-space: nowrap; }
 :global(html[data-theme="dark"]) .pitch { background: repeating-linear-gradient(0deg,#112721 0 12.5%,#19352d 12.5% 25%); }
 :global(html[data-theme="dark"]) .card { border-color: var(--border-strong); }
 :global(html[data-theme="dark"]) .card:global(.squad-contact-card--captain) { border-color: var(--warning); }
+
+.viewPicker { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block: 1rem; }
+.viewPicker .modes { display: inline-flex; gap: 2px; margin: 0; padding: 3px; border: 1px solid var(--border-strong); border-radius: .55rem; background: var(--surface-2); }
+.viewPicker .modes button { border: 0; border-radius: .32rem; min-height: 2.5rem; padding-inline: .85rem; font-weight: 650; }
+.viewPicker .modes button:not([aria-pressed="true"]) { color: var(--text-primary); background: transparent; }
+.viewPicker .modes button:disabled { color: var(--text-muted); }
+.viewPicker select { max-width: 100%; padding: .45rem .6rem; border: 1px solid var(--border); border-radius: .32rem; background: var(--surface-1); }

@@ -63,6 +63,9 @@ test("persist overlapping neighbours, share match scores, resolve ownership by s
       sourceKind:"test",sourceRowIndex:0,price:5,selectedByPercent:37}});
     await link(profiles[0]);
     const first = await readSportsLive(db,profiles[0],null);
+    assert.equal(first.views.live,true);
+    assert.equal(first.views.pastTours.length,0);
+    assert.equal(first.views.upcoming,true);
     assert.equal(first.analysis?.sample,2);
     assert.equal(first.analysis.points,10);
     assert.equal(first.analysis.players[0].leagueOwnership,.37);
@@ -93,6 +96,9 @@ test("persist overlapping neighbours, share match scores, resolve ownership by s
     const final = await readSportsLive(db,profiles[0],null,round.id);
     assert.equal(final.analysis?.points,12);
     assert.equal(final.finished,true);
+    assert.equal(final.views.pastTours[0].tourId,round.id);
+    assert.equal(final.views.upcoming,true);
+    assert.equal(final.views.live,false);
     assert.equal(final.nextTour?.id,"992");
     assert.equal(final.nextTour?.finalBasis,true);
     assert.equal(final.analysis?.outlookCompared,2);
