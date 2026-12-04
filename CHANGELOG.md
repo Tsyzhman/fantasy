@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.12 - 2026-12-04
+
+- Stop retrying an unchanged FotMob request after HTTP 401 and identify the failed endpoint in the ingestion log.
+- Capture client player-pool state and planner readiness reasons when the production squad smoke times out.
+
 ## 0.4.11 - 2026-12-01
 
 - Continue KHL protocol refreshes when an individual match has contradictory player statistics, and prioritize incomplete and recent matches.

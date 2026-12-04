@@ -2014,6 +2014,12 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     <div
       className="relative mt-4"
       data-fantasy-squad-planner
+      data-player-pool-state={playerPoolReady ? "ready" : playerPoolFailed ? "failed" : "loading"}
+      data-readiness-reasons={readiness.reasons.join(",")}
+      data-forecast-actions-blocked={forecastActionsBlockedByReadiness}
+      data-has-round-projections={hasRealRoundProjections}
+      data-interaction-pending={interactionPending}
+      data-auto-pick-pending={autoPickPending}
       data-league-id={leagueId}
       data-season={season}
       aria-busy={leagueNavigationPending}

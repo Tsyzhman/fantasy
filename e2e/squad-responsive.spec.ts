@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { expectAutoPickEnabled } from "./squad-readiness";
 
 const productionSmokeLeagueId = "63";
 
@@ -11,11 +12,11 @@ test("squad controls stay usable without page-level horizontal clipping", async 
   await expect(page.locator("[data-fantasy-squad-planner]")).toHaveAttribute("data-league-id", productionSmokeLeagueId);
   const autoPickButton = page.getByRole("button", { name: /Auto-pick squad/i });
   if (testInfo.project.name === "desktop-chromium") {
-    await expect(autoPickButton).toBeEnabled({ timeout: 30_000 });
+    await expectAutoPickEnabled(page, autoPickButton, testInfo);
   } else {
     await expect(page.getByTestId("squad-touch-roster")).toBeVisible();
     await expect(page.getByTestId("player-pool-mobile")).toBeAttached({ timeout: 30_000 });
-    await expect(autoPickButton).toBeEnabled({ timeout: 30_000 });
+    await expectAutoPickEnabled(page, autoPickButton, testInfo);
     await autoPickButton.click();
     await expect(page.getByText("Valid squad", { exact: true })).toBeVisible();
     await expect(page.getByTestId("squad-touch-roster").getByRole("button", { name: /Actions for/i }).first()).toBeVisible();

@@ -281,6 +281,23 @@ test("unofficial client fetches matchDetails via the playbyplay next-data endpoi
   });
 });
 
+test("fixture discovery reports a provider authorization failure after one request", async () => {
+  await withEnv({ MACHETE_FOTMOB_API_ATTEMPTS: "3", MACHETE_FOTMOB_REQUEST_INTERVAL_MS: "0" }, async () => {
+    const originalFetch = globalThis.fetch;
+    let attempts = 0;
+    globalThis.fetch = async () => {
+      attempts += 1;
+      return new Response(null, { status: 401 });
+    };
+    try {
+      await assert.rejects(new UnofficialFotMobClient().getFixtures("63", "2026/2027"), /401 Unauthorized for \/data\/leagues/);
+      assert.equal(attempts, 1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 test("unofficial client retries transient FotMob API failures", async () => {
   await withEnv(
     {

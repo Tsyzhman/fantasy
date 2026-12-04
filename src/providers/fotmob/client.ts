@@ -317,6 +317,7 @@ export class UnofficialFotMobClient implements FotMobClient {
         await this.throttle();
         const response = await fetch(url, { headers, signal: AbortSignal.timeout(this.requestTimeoutMs) });
 
+        if (response.status === 401) throw new FotMobUnauthorizedError(path);
         if (response.status === 403 || response.status === 429) {
           // Could be either rate-limit OR missing Turnstile cookie. Body
           // tells us which.
@@ -348,7 +349,7 @@ export class UnofficialFotMobClient implements FotMobClient {
         // Turnstile failures are permanent for this session — no point
         // retrying. Surface immediately so the operator can refresh the
         // cookie.
-        if (error instanceof TurnstileRequiredError) throw error;
+        if (error instanceof TurnstileRequiredError || error instanceof FotMobUnauthorizedError) throw error;
         if (attempt === maxAttempts - 1) break;
         const isRateLimit = error instanceof RateLimitedError;
         logger.warn("Retrying FotMob API request.", { path, attempt: attempt + 1, maxAttempts, rateLimited: isRateLimit, error });
@@ -368,6 +369,13 @@ export class UnofficialFotMobClient implements FotMobClient {
       await wait(earliestNext - now + jitter);
     }
     this.lastRequestAt = Date.now();
+  }
+}
+
+class FotMobUnauthorizedError extends Error {
+  constructor(path: string) {
+    super(`FotMob request failed with 401 Unauthorized for ${path}. Check the configured provider access.`);
+    this.name = "FotMobUnauthorizedError";
   }
 }
 

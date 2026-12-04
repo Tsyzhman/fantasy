@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectAutoPickEnabled } from "./squad-readiness";
 
 type PlayerPoolPayload = {
   players?: Array<{
@@ -51,7 +52,7 @@ test("search a forecast, auto-pick the current squad, and save it", async ({ pag
 
   await page.goto(`/machete/squad?${new URLSearchParams({ leagueId, season })}`);
   const autoPickButton = page.getByRole("button", { name: /Auto-pick squad/i });
-  await expect(autoPickButton).toBeEnabled({ timeout: 30_000 });
+  await expectAutoPickEnabled(page, autoPickButton, testInfo);
   await expect(page.getByLabel(/Saved variant|Variant name/i)).toHaveCount(0);
   await autoPickButton.click();
 
