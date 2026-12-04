@@ -89,10 +89,12 @@ jobs:
           mapfile -t integration_tests < <(git ls-files 'src/**/*.db-test.ts')
           common_tests=()
           auth_tests=()
+          live_tests=()
           khl_tests=()
           for test_file in "${integration_tests[@]}"; do
             case "$test_file" in
               src/lib/auth-concurrency.db-test.ts) auth_tests+=("$test_file") ;;
+              src/server/sports-live/*.db-test.ts) live_tests+=("$test_file") ;;
               src/khl/*|src/server/khl/*) khl_tests+=("$test_file") ;;
               *) common_tests+=("$test_file") ;;
             esac
@@ -116,6 +118,7 @@ jobs:
 
           run_database_tests fantasy_scout_test_ci common_tests false
           run_database_tests fantasy_auth_test_ci auth_tests false
+          run_database_tests sports_live_test_ci live_tests false
           run_database_tests khl_test_ci khl_tests true
 
       - name: Run checks

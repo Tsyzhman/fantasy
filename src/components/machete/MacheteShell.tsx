@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, Layers3, Loader2, Users, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, Layers3, Loader2, Users, type LucideIcon } from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -13,6 +13,8 @@ const mobileItems = [
   { href: "/machete/leagues", icon: Layers3, label: <I18nText en="Leagues" ru="Лиги" /> },
   { href: "/machete/players", icon: BarChart3, label: <I18nText en="Players" ru="Игроки" /> },
   { href: "/machete/squad", icon: Users, label: <I18nText en="Squad" ru="Состав" /> },
+  // @spec spec://modules/machete/FEAT-011-sports-live#view
+  { href: "/machete/live", icon: Activity, label: "Live" },
   { href: "/machete/fpl/squad", icon: Users, label: <I18nText en="FPL" ru="FPL" /> }
 ] as const;
 
@@ -55,7 +57,7 @@ export function MacheteShell({
       {compact ? (
         <nav aria-labelledby="machete-mobile-nav-label" className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden">
           <span id="machete-mobile-nav-label" className="sr-only"><I18nText en="Main Machete sections" ru="Основные разделы Machete" /></span>
-          <div className="mx-auto grid max-w-lg grid-cols-4 px-1.5 py-1">
+          <div className="mx-auto grid max-w-lg grid-cols-5 px-1.5 py-1">
             {mobileItems.map((item) => {
               const Icon = item.icon;
               const active = macheteNavItemIsActive(pathname, item.href);

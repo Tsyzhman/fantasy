@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.13 - 2026-12-04
+
+- Add Sports Live for linked football squads, with matchday scores, ownership around the manager’s rank, and player impact across leagues and cups.
+
 ## 0.4.12 - 2026-12-04
 
 - Stop retrying an unchanged FotMob request after HTTP 401 and identify the failed endpoint in the ingestion log.

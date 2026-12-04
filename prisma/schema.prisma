@@ -3157,3 +3157,59 @@ model TelegramOutbox {
   @@index([state, nextAttemptAt], map: "telegram_outbox_state_next_idx")
   @@map("telegram_outbox")
 }
+
+/// @spec spec://modules/machete/FEAT-011-sports-live#data
+model SportsLiveProfile {
+  id String @id
+  teams Json?
+  checkedAt DateTime?
+  lastErrorAt DateTime?
+  dueAt DateTime @default(now())
+  lease String?
+  @@index([dueAt])
+  @@map("sports_live_profiles")
+}
+
+/// @spec spec://modules/machete/FEAT-011-sports-live#data
+model SportsLiveCohort {
+  seasonId String
+  tourId String
+  squadId String
+  profileId String
+  tourName String
+  startsAt DateTime
+  previousId String?
+  squadSize Int
+  peers String[]
+  target Int
+  rank Int?
+  delta Int?
+  settled Boolean @default(false)
+  retryAt DateTime?
+  @@id([seasonId, tourId, squadId])
+  @@index([profileId, settled])
+  @@map("sports_live_cohorts")
+}
+
+/// @spec spec://modules/machete/FEAT-011-sports-live#data
+model SportsLiveLineup {
+  seasonId String
+  tourId String
+  squadId String
+  data Json
+  observedAt DateTime
+  final Boolean
+  @@id([seasonId, tourId, squadId])
+  @@map("sports_live_lineups")
+}
+
+/// @spec spec://modules/machete/FEAT-011-sports-live#data
+model SportsLiveRoundScore {
+  seasonId String
+  tourId String
+  matches Json
+  leaseUntil DateTime?
+  observedAt DateTime
+  @@id([seasonId, tourId])
+  @@map("sports_live_round_scores")
+}

@@ -34,11 +34,12 @@ export const PUT = withApiHandler(async (request: Request) => {
   const profileId = normalizeSportsRuProfileId(typeof body.profile === "string" ? body.profile : "");
   if (!profileId) return jsonError("BAD_REQUEST", "Enter a numeric Sports.ru profile ID or a sports.ru/profile/<id> URL.", 400);
   const profileUrl = `https://www.sports.ru/profile/${profileId}/`;
-  const profile = await prisma.userExternalProfile.upsert({
+  // @spec spec://modules/machete/FEAT-011-sports-live#source
+  const [profile] = await prisma.$transaction([prisma.userExternalProfile.upsert({
     where: { userId_provider: { userId: auth.user.id, provider } },
     update: { providerUserId: profileId, profileUrl, lastError: null },
     create: { userId: auth.user.id, provider, providerUserId: profileId, profileUrl }
-  });
+  }), prisma.sportsLiveProfile.upsert({ where: { id: profileId }, create: { id: profileId, dueAt: new Date(0) }, update: {} })]);
   return NextResponse.json({ profile: { providerUserId: profile.providerUserId, profileUrl: profile.profileUrl } });
 });
 

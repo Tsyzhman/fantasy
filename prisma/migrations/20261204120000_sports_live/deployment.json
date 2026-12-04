@@ -1,0 +1,5 @@
+{
+  "mode": "online",
+  "sqlSha256": "ba1b97517099d27dd40585bd48dda7a54c4b65537d57fa155084c727d9f3a379",
+  "compatibility": "Creates four empty Sports Live tables and their indexes. The preceding web and worker versions continue using the existing schema during migration and rollback."
+}

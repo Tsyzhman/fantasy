@@ -65,6 +65,9 @@ export async function register() {
     startDataQualityAuditScheduler();
     startSportsRuFantasySyncScheduler();
     startSportsRuSquadSnapshotScheduler();
+    // @spec spec://modules/machete/FEAT-011-sports-live#source
+    const { startSportsLiveScheduler } = await import("./server/sports-live/scheduler");
+    startSportsLiveScheduler();
     startFixtureOddsScheduler();
     startSquadPlanningSnapshotScheduler();
     startFoontasyForecastScheduler();

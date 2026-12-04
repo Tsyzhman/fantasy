@@ -146,6 +146,7 @@ const defaultBudget = 100;
 const defaultSquadSize = 15;
 const sportsRuFantasyGraphqlEndpoint = "https://www.sports.ru/gql/graphql/";
 const sportsRuFantasyRequestTimeoutMs = 15_000;
+export const SPORTS_RU_SQUAD_PUBLICATION_DELAY_MS = 30 * 60 * 1_000;
 const sportsRuFantasyRoles = [
   ["GOALKEEPER", "GK"],
   ["DEFENDER", "DEF"],
@@ -300,8 +301,7 @@ export async function fetchSportsRuFantasyGraphqlSnapshot(
 }
 
 function sportsRuSelectedByPercent(value: number | null | undefined) {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) && numeric >= 0 && numeric <= 100 ? numeric : null;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
 }
 
 function sportsRuDateOnly(value: string | null | undefined) {

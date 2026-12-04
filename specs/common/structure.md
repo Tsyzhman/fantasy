@@ -157,3 +157,7 @@ for retrieval. Release exports omit archived documentation and work evidence.
   artifacts and credentials excluded from Git (WI-039).
 
 - 2026-10-21: WI-079 — serialize memory-heavy worker jobs and restore only missing franchise payloads; retain collection cadence.
+
+## Sports Live
+
+`src/server/sports-live/`, `src/app/machete/live/` and `src/app/api/machete/live/` own the linked-profile collector, shared match scores, stored round cohorts and the database-backed matchday view. The Sports Live scheduler runs on the ingestion worker. Contract in `spec://modules/machete/FEAT-011-sports-live#root`.

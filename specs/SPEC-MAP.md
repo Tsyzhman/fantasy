@@ -8,6 +8,7 @@ to find work status in the workflow configured for the checkout.
 
 | Document | Responsibility |
 |---|---|
+| [FEAT-011 Sports Live](modules/machete/FEAT-011-sports-live.md) | Personal round scores and rank-neighbour ownership across Sports football tournaments |
 | [FEAT-016 Personal agent access](modules/agents/FEAT-016-personal-agent-api.md) | Active: personal keys, profile management, authorization and HTTP/MCP operations |
 | [FEAT-017 Personal squad workflows](modules/agents/FEAT-017-squad-workflows.md) | Active: versioned personal workflows, transfer previews and idempotent execution |
 | [FEAT-015-league-strength.md](modules/machete/FEAT-015-league-strength.md) | Active: league-season Massey team strength, xG coverage and played schedule difficulty |

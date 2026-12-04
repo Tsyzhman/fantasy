@@ -114,6 +114,8 @@ function HeaderNavigationItems({ pathname, user, logout }: {
       <HeaderLink href="/machete/squad" active={pathname.startsWith("/machete/squad")}>
         <I18nText en="Squad" ru="Состав" />
       </HeaderLink>
+      {/* @spec spec://modules/machete/FEAT-011-sports-live#view */}
+      <HeaderLink href="/machete/live" active={pathname === "/machete/live"}>Live</HeaderLink>
       <HeaderLink href="/machete/khl/squad" active={pathname.startsWith("/machete/khl/")}>
         <I18nText en="KHL" ru="КХЛ" />
       </HeaderLink>
