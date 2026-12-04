@@ -31,8 +31,8 @@
 .cardMetrics { display: grid; gap: 3px; padding: .24rem; font-size: .63rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .cardMetrics > span { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 .15rem; }
 .cardMetrics b { white-space: nowrap; }
-.gain { color: #147047; }
-.loss { color: #ae4237; }
+.gain { color: var(--success); }
+.loss { color: var(--danger); }
 .ranking { border-top: 1px solid var(--border, #d6e0da); margin: .8rem 0; }
 .ranking li { border-bottom: 1px solid var(--border, #d6e0da); }
 .ranking button { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: .48rem .2rem; text-align: left; }
@@ -66,3 +66,13 @@
 .modes button[aria-pressed="true"] { color: var(--button-primary-text); background: var(--accent-primary-strong); }
 .outlookIntro { padding: .7rem 0 1rem; border-bottom: 1px solid var(--border); }
 .outlookIntro p { max-width: 62rem; }
+
+.cardMetrics .placeResult { display: grid; justify-content: center; padding-top: 2px; border-top: 1px solid var(--border); text-align: center; }
+.placeResult b { font-size: .79rem; }
+.pointBreakdown { margin-top: .8rem; padding: .6rem .75rem; border-radius: var(--radius-xs); background: var(--surface-2); }
+.pointBreakdown h3, .pointBreakdown dl { margin: 0; }
+.dialog dl div { gap: .75rem; }
+.dialog dd { white-space: nowrap; }
+:global(html[data-theme="dark"]) .pitch { background: repeating-linear-gradient(0deg,#112721 0 12.5%,#19352d 12.5% 25%); }
+:global(html[data-theme="dark"]) .card { border-color: var(--border-strong); }
+:global(html[data-theme="dark"]) .card:global(.squad-contact-card--captain) { border-color: var(--warning); }

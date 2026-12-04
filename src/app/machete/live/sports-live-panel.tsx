@@ -120,7 +120,6 @@ function RoundView({ report, analysis, t, language }: { report: SportsLiveReport
   const own = players.filter(p => p.owned);
   function card(p: Player) {
     const delta = preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces;
-    const gain = preview ? p.outlook?.perPoint ?? null : p.impact;
     return <button type="button" key={p.id} className={`squad-contact-card ${styles.card} ${p.captain ? "squad-contact-card--captain" : ""}`}
       aria-pressed={focused === p.id} onClick={() => setFocused(p.id)} aria-label={t(`Разбор игрока ${p.name}`, `Player impact for ${p.name}`)}>
       <span className="squad-contact-card__portrait">
@@ -133,8 +132,8 @@ function RoundView({ report, analysis, t, language }: { report: SportsLiveReport
       </span>
       <span className={styles.cardMetrics}>
         <span>EO <b>{percent(preview ? p.outlook?.eo ?? null : p.eo)}</b></span>
-        <span>{preview ? t("К среднему", "vs avg") : t("Вклад, оч.", "Gain, pts")} <b className={tone(gain)}>{signed(gain)} {t("оч.", "pts")}</b></span>
-        <span>{t("За +1 оч.", "If +1 pt")} <b className={tone(delta)}>{places(delta)}</b></span>
+        {!preview && <span>{t("Перевес за тур", "Round advantage")} <b className={tone(p.impact)}>{signed(p.impact)} {t("оч.", "pts")}</b></span>}
+        <span className={styles.placeResult}>{t("За 1 очко", "For 1 pt")} <b className={tone(delta)}>{places(delta)}</b></span>
       </span>
     </button>;
   }
@@ -166,7 +165,7 @@ function RoundView({ report, analysis, t, language }: { report: SportsLiveReport
       <div><dt>{t("Мест среди соседей", "Places gained nearby")}</dt><dd className={tone(movement)}>{signed(movement)}</dd><small>{t("Сравнено команд", "Teams compared")} · {compared}</small></div>
     </dl></>}
     <div className={styles.columns}><section><h2>{t("Мой состав", "My lineup")}</h2>
-      <p>{preview ? t("За +1 базовое очко футболиста показываем две величины: преимущество в очках над средним соседом и изменение места в группе. В строке мест плюс означает подъём, минус — падение. При нуле вы остаётесь на месте.", "For one extra base point, each card shows points gained against the nearby average and places gained or lost within this group. Zero places means no gap was crossed.") : t("«Вклад» показывает очки относительно среднего соперника рядом. «За +1 оч.» показывает, сколько мест вы выиграете (+) или потеряете (−) в этой группе, если только этот игрок получит ещё одно очко.", "Gain is your points advantage over the average nearby team. If +1 pt shows places gained (+) or lost (−) in this group if only this player scores one more point.")}</p>
+      <p>{preview ? t("Если игрок заработает 1 очко, карточка покажет, на сколько мест вы подниметесь (+) или опуститесь (−) среди соседей. При нуле ваше место сохранится. Нажмите на игрока, чтобы увидеть расчёт.", "If the player scores 1 point, the card shows how many places you gain (+) or lose (−) among nearby teams. Zero means your rank stays the same. Select a player to see the calculation.") : t("Перевес за тур — сколько очков от игрока ваша команда получила сверх того, что в среднем получил один сосед. В строке «За 1 очко» показано изменение вашего места среди соседей при ещё одном очке игрока.", "Round advantage is the extra points this player earned your team compared with one nearby team on average. For 1 pt shows your change in places if the player scores once more.")}</p>
       <div className={styles.pitch}>{["GOALKEEPER","DEFENDER","MIDFIELDER","FORWARD"].map(role => {
         const row = own.filter(p => p.starting && p.role === role);
         return row.length > 0 && <div className={styles.row} key={role}>{row.map(card)}</div>;
@@ -190,7 +189,7 @@ function RoundView({ report, analysis, t, language }: { report: SportsLiveReport
     <details className={styles.method} onToggle={event => setShowAll(event.currentTarget.open)}>
       <summary>{t("Все игроки тура в выборке", "All players in this sample")} · {players.length}</summary>
       {showAll && <div className={styles.tableScroll}><table className={styles.table}><thead><tr>
-        <th>{t("Игрок", "Player")}</th><th>{t("Вся лига", "League")}</th><th>{t("Рядом", "Nearby")}</th><th>{t("EO рядом", "Nearby EO")}</th><th>{preview ? t("За +1, очки к среднему", "Pts vs average for +1") : t("Вклад, очки", "Gain, pts")}</th><th>{preview ? t(`За +${haul}, места`, `Places for +${haul}`) : t("Места", "Places")}</th>
+        <th>{t("Игрок", "Player")}</th><th>{t("Вся лига", "League")}</th><th>{t("Рядом", "Nearby")}</th><th>{t("EO рядом", "Nearby EO")}</th><th>{preview ? t("Перевес за 1 очко, оч.", "Pts vs average for +1") : t("Вклад, очки", "Gain, pts")}</th><th>{preview ? t(`За +${haul}, места`, `Places for +${haul}`) : t("Места", "Places")}</th>
       </tr></thead><tbody>{[...players].sort((a,b) => preview ? (b.outlook?.eo ?? 0) - (a.outlook?.eo ?? 0) : Math.abs(b.impact ?? 0) - Math.abs(a.impact ?? 0)).map(p =>
         <tr key={p.id}><td><button type="button" onClick={() => setFocused(p.id)}>{p.name}</button></td>
           <td>{percent(p.leagueOwnership)}</td><td>{percent(p.ownership)}</td><td>{percent(preview ? p.outlook?.eo ?? null : p.eo)}</td><td>{signed(preview ? p.outlook?.perPoint ?? null : p.impact)}</td><td>{signed(preview ? p.outlook?.places?.[haul] ?? null : p.places)}</td></tr>
@@ -210,12 +209,22 @@ function tone(value: number | null) {
 function PlayerDetails({ p, preview, t, signed, percent, close }: { p: Player; preview: boolean; t: T; signed: (n: number | null) => string; percent: (n: number | null) => string; close: () => void }) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   useEffect(() => { if (!dialog) return; dialog.showModal(); return () => dialog.close(); }, [dialog]);
+  const average = preview ? p.outlook?.eo ?? null : p.eo;
+  const difference = preview ? p.outlook?.perPoint ?? null : p.perPoint;
+  const yourPoints = preview ? (p.owned && p.starting ? (p.captain ? 2 : 1) : 0)
+    : average !== null && difference !== null ? average + difference : null;
   return <dialog ref={setDialog} className={styles.dialog} aria-labelledby="sports-live-player" onCancel={close}>
     <h2 id="sports-live-player">{p.name}</h2><p>{p.club}</p>
+    <section className={styles.pointBreakdown}><h3>{t("Если игрок наберёт 1 очко", "If the player scores 1 point")}</h3>
+      <dl>
+        <div><dt>{t("Ваша команда получит", "Your team earns")}</dt><dd>{signed(yourPoints)} {t("оч.", "pts")}</dd></div>
+        <div><dt>{t("Один сосед в среднем получит", "One nearby team earns on average")}</dt><dd>{signed(average)} {t("оч.", "pts")}</dd></div>
+        <div><dt>{t("Ваш перевес в очках", "Your points advantage")}</dt><dd className={tone(difference)}>{signed(difference)} {t("оч.", "pts")}</dd></div>
+      </dl>
+    </section>
     <dl>{(preview ? [
       [t("Владение во всей лиге", "Whole-league ownership"), percent(p.leagueOwnership)],
       [t("EO в последних стартовых составах соседей", "EO in last known nearby starting lineups"), percent(p.outlook?.eo ?? null)],
-      [t("За +1 · очки против среднего соседа", "For +1 · points vs nearby average"), signed(p.outlook?.perPoint ?? null)],
       ...([1,5,10] as const).map(n => [t(`За +${n} оч. игрока · места`, `For +${n} player pts · places`), signed(p.outlook?.places?.[n] ?? null)])
     ] : [
       [t("Вся лига · последний импорт Sports", "Whole league · latest Sports import"), percent(p.leagueOwnership)],
@@ -223,9 +232,8 @@ function PlayerDetails({ p, preview, t, signed, percent, close }: { p: Player; p
       [t("Очки игрока", "Base points"), p.base ?? "—"],
       [t("Матчей сыграно в туре", "Appearances this round"), p.played],
       ...(p.owned ? [[t("В зачёт моей команды", "Counted for my team"), p.counted ? p.score ?? "—" : 0]] : []),
-      [t("Вклад за тур к среднему соседу, очки", "Round gain vs nearby average, pts"), signed(p.impact)],
+      [t("Ваш перевес за тур, очки", "Your round advantage, pts"), signed(p.impact)],
       [t("Мест за очки игрока в выборке", "Nearby places gained from this player"), signed(p.places)],
-      [t("За +1 очко игрока · очки к среднему соседу", "If +1 player point · pts vs nearby average"), signed(p.perPoint)],
       [t("За +1 очко игрока · места среди соседей", "If +1 player point · places among neighbours"), signed(p.nextPointPlaces)]
     ]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <p>{t("Для строки «За +1» прибавляем игроку одно базовое очко во всех сравнимых составах, учитываем капитанов и заново считаем места. Ноль означает, что порядок для вас сохранится. Следующее очко после этого может дать другой результат.",

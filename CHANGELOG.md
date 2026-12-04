@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.15 - 2026-12-04
+
+- Improve Sports Live contrast in dark mode and explain one-point outcomes separately for your team, nearby teams and rank.
+
 ## 0.4.14 - 2026-12-04
 
 - Show Squad player portraits and distinguish points gained from places gained if a player scores one more point in Sports Live. Add a separate next-round outlook for one-point gains and unowned player hauls of 1, 5 or 10 points. Sample roughly 2% around each manager across both sides of their tournament rank.
