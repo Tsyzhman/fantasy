@@ -1,0 +1,5 @@
+{
+  "mode": "online",
+  "sqlSha256": "13475dfca5890f4338ffae58b4f04c4312a04c92195aef35344840fd4141c27c",
+  "compatibility": "Adds a nullable tournament size and a constant-default collection cursor, without rewriting existing rows in PostgreSQL 16. The previous application can read and write cohorts."
+}

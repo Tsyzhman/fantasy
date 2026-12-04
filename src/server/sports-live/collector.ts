@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { PrismaClient, SportsLiveCohort } from "@prisma/client";
 import { SportsRuGraphqlHttpError } from "@/lib/providers/sports-ru-fantasy";
 import { createLogger } from "@/lib/logger";
-import { neighbours, query, readBatch, readTeams, selectRounds, type Team } from "./provider";
+import { neighbourTarget, neighbours, query, readBatch, readTeams, selectRounds, type Team } from "./provider";
 import { collectMatchScores } from "./match-scores";
 import type { RoundSquad } from "./impact";
 
@@ -14,15 +14,24 @@ async function freezeNeighbours(db: PrismaClient, team: Team, profileId: string,
   const { tour, previous } = rounds;
   const key = { squadId: team.id, seasonId: team.season.id, tourId: tour.id };
   const existing = await db.sportsLiveCohort.findUnique({ where: { seasonId_tourId_squadId: key } });
-  if (existing?.settled || (existing && existing.target > 0 && existing.peers.length === existing.target)) return;
-  const target = existing?.target || Math.min(20, Math.max(0, (team.seasonScoreInfo?.totalPlaces ?? 0) - 1));
-  const peers = [...new Set([...(existing?.peers ?? []), ...await neighbours(team)])].slice(0, target);
-  const values = { peers, target, rank: team.seasonScoreInfo?.place || null, delta: team.seasonScoreInfo?.placeDiff ?? null };
+  const info = team.seasonScoreInfo;
+  const hasRank = info && info.place >= 1 && info.place <= info.totalPlaces;
+  const frozen = existing?.windowTotal != null;
+  if (frozen && (existing.settled || existing.peers.length === existing.target)) return;
+  if (!hasRank && existing) return;
+  const windowTotal = existing?.windowTotal ?? (hasRank ? info.totalPlaces : null);
+  const rank = (frozen && existing.rank) || (hasRank ? info.place : null);
+  const target = neighbourTarget(windowTotal ?? 0);
+  const found = rank && windowTotal ? await neighbours(team, rank, windowTotal) : [];
+  if (target && !found.length && existing) return;
+  const peers = [...new Set([...(frozen ? existing.peers : []), ...found])].slice(0, target);
+  const values = { peers, target, windowTotal, rank, delta: info?.placeDiff ?? null };
   if (!existing) {
     await db.sportsLiveCohort.createMany({ data: [{ ...key, ...values, profileId, startsAt: new Date(tour.startedAt),
       previousId: previous?.id ?? null, tourName: tour.name, squadSize: team.season.info.constraints.totalPlayersCount }], skipDuplicates: true });
-  } else if (peers.length > existing.peers.length || (existing.rank === null && values.rank !== null)) {
-    await db.sportsLiveCohort.updateMany({ where: { ...key, peers: { equals: existing.peers }, settled: false }, data: values });
+  } else if (!frozen || peers.length > existing.peers.length) {
+    await db.sportsLiveCohort.updateMany({ where: { ...key, peers: { equals: existing.peers }, windowTotal: existing.windowTotal },
+      data: { ...values, settled: false, retryAt: null, lineupCursor: 0 } });
   }
 }
 
@@ -33,7 +42,16 @@ async function collectLineups(db: PrismaClient, cohort: SportsLiveCohort, finish
   const saved = await db.sportsLiveLineup.findMany({ where: { ...scope, squadId: { in: ids } },
     select: { squadId: true, final: true, observedAt: true } });
   const fresh = new Set(saved.filter(s => s.final || (!finished && +now - +s.observedAt < 10 * minute)).map(s => s.squadId));
-  const due = ids.filter(id => !fresh.has(id));
+  const observed = new Map(saved.map(row => [row.squadId, +row.observedAt]));
+  const start = cohort.lineupCursor % ids.length;
+  const rotated = ids.slice(start).concat(ids.slice(0, start));
+  const stale = rotated.filter(id => !fresh.has(id)).sort((a,b) => (observed.get(a) ?? 0) - (observed.get(b) ?? 0));
+  const due = stale.slice(0, 50);
+  if (stale.length > due.length) {
+    // Advance before the network call so an unavailable batch cannot starve the rest.
+    const lineupCursor = (ids.indexOf(due[due.length - 1]) + 1) % ids.length;
+    await db.sportsLiveCohort.updateMany({ where: { ...scope, squadId, lineupCursor: cohort.lineupCursor }, data: { lineupCursor } });
+  }
   for (let offset = 0; offset < due.length; offset += 5) {
     const batch = await readBatch(seasonId, squadSize, { id: tourId, status: finished ? "FINISHED" : "IN_PROGRESS" }, previousId, due.slice(offset, offset + 5));
     const rows = batch.filter((s): s is RoundSquad => !!s).map(data => ({
@@ -55,7 +73,7 @@ async function collectLineups(db: PrismaClient, cohort: SportsLiveCohort, finish
     await db.sportsLiveCohort.update({ where: { seasonId_tourId_squadId: { ...scope, squadId } },
       data: { settled: true, retryAt: null, rank: data.finalRank ?? cohort.rank, delta: data.finalDelta ?? cohort.delta } });
   } else {
-    await db.sportsLiveCohort.updateMany({ where: { ...scope, squadId, settled: false }, data: { retryAt: new Date(+now + 60 * minute) } });
+    await db.sportsLiveCohort.updateMany({ where: { ...scope, squadId, settled: false }, data: { retryAt: new Date(+now + (stale.length > due.length ? minute : 60 * minute)) } });
   }
 }
 

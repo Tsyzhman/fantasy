@@ -15,7 +15,7 @@ type Info = { tour: { id: string }; squad: { id: string }; players: PlayerRow[];
 
 const ttl = 60_000;
 const width = 10;
-const limit = 20;
+const concurrentRatingPages = 3;
 function cache<T>(maxEntries: number, maxBytes: number) {
   return new ExpiringPromiseCache<string, T>({ maxEntries, maxBytes, estimateBytes: value => Buffer.byteLength(JSON.stringify(value)) });
 }
@@ -45,30 +45,49 @@ export function readTeams(profileId: string) {
   });
 }
 
+// Keep the total near 2% even when one side runs out of managers.
+export function neighbourTarget(total: number) {
+  if (!Number.isSafeInteger(total) || total < 2) return 0;
+  return Math.min(total - 1, Math.max(2, Math.round(total / 50)));
+}
+
 export function rankPages(place: number, total: number) {
-  if (!Number.isSafeInteger(place) || !Number.isSafeInteger(total) || place < 1 || place > total) return [];
-  const first = Math.max(1, Math.min(place - width, total - limit));
-  const last = Math.min(total, first + limit);
+  const target = neighbourTarget(total);
+  if (!target || !Number.isSafeInteger(place) || place < 1 || place > total) return [];
+  const first = Math.max(1, Math.min(place - Math.floor(target / 2), total - target));
+  const last = first + target;
   const pages = [];
   for (let page = Math.ceil(first / width); page <= Math.ceil(last / width); page++) pages.push(page);
   return pages;
 }
 
-export async function neighbours(team: Team) {
-  const info = team.seasonScoreInfo;
-  if (!info) return [];
-  const pages = rankPages(info.place, info.totalPlaces);
-  const rows = await Promise.all(pages.map(page => ratings.getOrCreate(`${team.season.id}:${page}`, ttl, async () => {
-    const data = await query<{ rating: { squads: { list: RatingRow[] } } }>(`rating{squads(input:{entityID:${quote(team.season.id)},
-      entityType:SEASON,sortOrder:DESC,pageSize:${width},pageNum:${page}}){list{squad{id} scoreInfo{place}}}}`);
-    return data.rating.squads.list;
-  })));
-  const unique = new Set(rows.flat().filter(r => r.squad.id !== team.id && r.scoreInfo.place > 0)
-    .sort((a, b) => Math.abs(a.scoreInfo.place - info.place) - Math.abs(b.scoreInfo.place - info.place)).map(r => r.squad.id));
-  return [...unique].slice(0, limit);
+export async function neighbours(team: Team, place = team.seasonScoreInfo?.place ?? 0, total = team.seasonScoreInfo?.totalPlaces ?? 0) {
+  const pages = rankPages(place, total);
+  const target = neighbourTarget(total);
+  const rows: RatingRow[] = [];
+  for (let offset = 0; offset < pages.length; offset += concurrentRatingPages) {
+    const group = await Promise.all(pages.slice(offset, offset + concurrentRatingPages).map(page =>
+      ratings.getOrCreate(`${team.season.id}:${page}`, ttl, async () => {
+        const data = await query<{ rating: { squads: { list: RatingRow[] } } }>(`rating{squads(input:{entityID:${quote(team.season.id)},
+          entityType:SEASON,sortOrder:DESC,pageSize:${width},pageNum:${page}}){list{squad{id} scoreInfo{place}}}}`);
+        return data.rating.squads.list;
+      })));
+    rows.push(...group.flat());
+  }
+  const seen = new Set([team.id]);
+  const ranked = rows.filter(r => {
+    if (!r.squad.id || r.scoreInfo.place < 1 || seen.has(r.squad.id)) return false;
+    seen.add(r.squad.id);
+    return true;
+  });
+  // Use provider order to break tied ranks. Give an odd extra seat to the lower side.
+  const above = ranked.filter(r => r.scoreInfo.place < place).sort((a,b) => b.scoreInfo.place - a.scoreInfo.place);
+  const below = ranked.filter(r => r.scoreInfo.place >= place).sort((a,b) => a.scoreInfo.place - b.scoreInfo.place);
+  const upperCount = Math.min(above.length, Math.max(Math.floor(target / 2), target - below.length));
+  return [...above.slice(0, upperCount), ...below.slice(0, target - upperCount)].map(r => r.squad.id);
 }
 
-const fields = `squad{id} tour{id} scoreInfo{score placeAfterTour placeAfterTourDiff} players{seasonPlayer{id name role statObject{id} team{name}}
+const fields = `squad{id} tour{id} scoreInfo{score pointsAfterTour placeAfterTour placeAfterTourDiff} players{seasonPlayer{id name role statObject{id} team{name}}
   score tourScore{score} isCaptain isViceCaptain isStarting isPointsCount substitutePriority playedMatchesTour}`;
 
 export function normalizeSquad(id: string, tour: string, size: number, info: Info | null, before: number | null, finished = true): RoundSquad | null {
@@ -82,7 +101,7 @@ export function normalizeSquad(id: string, tour: string, size: number, info: Inf
       priority: row.substitutePriority, base: numberOrNull(row.tourScore?.score), score: numberOrNull(row.score) });
   }
   if (new Set(picks.map(p => p.id)).size !== size) return null;
-  return { id, before, finalRank: numberOrNull(info.scoreInfo?.placeAfterTour), finalDelta: numberOrNull(info.scoreInfo?.placeAfterTourDiff), officialPoints: numberOrNull(info.scoreInfo?.score), points: roundPoints(picks, numberOrNull(info.scoreInfo?.score), finished), picks };
+  return { id, before, seasonTotal: numberOrNull(info.scoreInfo?.pointsAfterTour), finalRank: numberOrNull(info.scoreInfo?.placeAfterTour), finalDelta: numberOrNull(info.scoreInfo?.placeAfterTourDiff), officialPoints: numberOrNull(info.scoreInfo?.score), points: roundPoints(picks, numberOrNull(info.scoreInfo?.score), finished), picks };
 }
 
 export async function readBatch(seasonId: string, size: number, tour: { id: string; status: string }, previousId: string | null, ids: string[]) {

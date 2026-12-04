@@ -3181,6 +3181,8 @@ model SportsLiveCohort {
   previousId String?
   squadSize Int
   peers String[]
+  windowTotal Int?
+  lineupCursor Int @default(0)
   target Int
   rank Int?
   delta Int?

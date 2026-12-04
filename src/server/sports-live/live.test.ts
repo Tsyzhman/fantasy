@@ -1,8 +1,8 @@
 // @spec spec://modules/machete/FEAT-011-sports-live#impact
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeRound, roundPoints, type Pick, type RoundSquad } from "./impact";
-import { neighbours, readBatch, readTeams, normalizeSquad, rankPages, selectRounds } from "./provider";
+import { analyzeRound, projectNextRound, roundPoints, type Pick, type RoundSquad } from "./impact";
+import { neighbourTarget, neighbours, readBatch, readTeams, normalizeSquad, rankPages, selectRounds } from "./provider";
 
 function pick(id: string, extra: Partial<Pick> = {}): Pick {
   return { id, name: id, role: "FORWARD", club: "", starting: true, counted: true, captain: false, vice: false,
@@ -27,6 +27,57 @@ test("captain and bench weights, ties and ranks attributable to a haul", () => {
   const chased = analyzeRound(own, [squad("rival", 102, [pick("B", { base:0, score:0 }), pick("C", { base:0, score:0 })])], true);
   assert.equal(chased.movement, 1);
   assert.equal(chased.players.find(p => p.id === "A")!.places, 1);
+});
+
+test("one extra player point uses current gaps, equal ranks and both captain multipliers", () => {
+  const own = squad("me", 100, [pick("A"), pick("B", {counted:false})], 0);
+  const ahead = squad("a",101,[pick("X"),pick("Y")],0);
+  const tied = squad("b",100,[pick("A",{captain:true,score:8}),pick("Z")],0);
+  const behind = squad("c",99,[pick("B",{captain:true,score:8}),pick("Z")],0);
+  const view = analyzeRound(own,[ahead,tied,behind],false);
+  // A catches the manager one point ahead but the tied captain moves ahead. B loses one place.
+  assert.equal(view.players.find(p=>p.id==="A")?.nextPointPlaces,0);
+  assert.equal(view.players.find(p=>p.id==="B")?.nextPointPlaces,-1);
+  assert.equal(analyzeRound(own,[ahead],false).players.find(p=>p.id==="A")?.nextPointPlaces,1);
+  assert.equal(analyzeRound(own,[{...ahead,before:null}],false).players[0].nextPointPlaces,null);
+});
+
+test("next round uses season gaps, starting captains and separate unowned haul scenarios", () => {
+  const me = {...squad("me",95,[pick("A",{captain:true}),pick("B",{starting:false,counted:true})]),seasonTotal:100};
+  const rivals = [
+    {...squad("one",100,[pick("D",{captain:true}),pick("B")]),seasonTotal:101},
+    {...squad("two",90,[pick("D",{captain:true}),pick("A")]),seasonTotal:96},
+    {...squad("three",80,[pick("D"),pick("B",{starting:false,counted:true})]),seasonTotal:90}
+  ];
+  const outlook = projectNextRound(me,[me,...rivals,rivals[1]],true);
+  assert.equal(outlook.compared,3);
+  assert.deepEqual(outlook.players.get("A")?.places,{1:1,5:1,10:1});
+  assert.deepEqual(outlook.players.get("D")?.places,{1:0,5:-1,10:-1});
+  assert.equal(outlook.players.get("D")?.eo,5/3);
+  assert.equal(outlook.players.get("B")?.perPoint,-1/3);
+  assert.equal(projectNextRound({...me,seasonTotal:null,before:null},rivals,true).players.get("D")?.places,null);
+});
+
+test("two percent across both sides, including rank 30 and either end of a large field", async t => {
+  assert.deepEqual([0,1,2,3,100,150,10000,19906].map(neighbourTarget),[0,0,1,2,2,3,200,398]);
+  const total=10000;
+  let active=0, peak=0;
+  t.mock.method(global,"fetch",async (_url:unknown,init:RequestInit) => {
+    const query=JSON.parse(String(init.body)).query as string;
+    const page=Number(query.match(/pageNum:(\d+)/)?.[1]);
+    active++; peak=Math.max(peak,active);
+    await new Promise(resolve=>setTimeout(resolve,1)); active--;
+    const list=Array.from({length:10},(_,i)=>{const place=(page-1)*10+i+1;return {squad:{id:String(place)},scoreInfo:{place}};});
+    return Response.json({data:{fantasyQueries:{rating:{squads:{list}}}}});
+  });
+  for (const [rank,upper,lower] of [[30,29,171],[5000,100,100],[9998,198,2],[1,0,200]]) {
+    const peers=await neighbours({id:String(rank),name:"Test",seasonScoreInfo:{place:rank,totalPlaces:total,placeDiff:0},
+      season:{id:"window-qa",tournament:{name:"Cup"},info:{constraints:{totalPlayersCount:15}},tours:[]}});
+    assert.equal(new Set(peers).size,200);
+    assert.equal(peers.filter(p=>Number(p)<rank).length,upper);
+    assert.equal(peers.filter(p=>Number(p)>rank).length,lower);
+  }
+  assert.ok(peak <= 3);
 });
 
 test("negative doubled score, promoted vice, pending and uncounted subs", () => {
@@ -61,9 +112,9 @@ test("round publication and page bounds for leaders, midfield and tail", () => {
   assert.equal(selectRounds([t],now+29*60_000),null);
   assert.equal(selectRounds([{...t,status:"OPENED"}],now+40*60_000),null);
   assert.equal(selectRounds([t],now+30*60_000)?.tour.id,"2");
-  assert.deepEqual(rankPages(1,100),[1,2,3]);
-  assert.deepEqual(rankPages(51,100),[5,6,7]);
-  assert.deepEqual(rankPages(99,100),[8,9,10]);
+  assert.deepEqual(rankPages(1,100),[1]);
+  assert.deepEqual(rankPages(51,100),[5,6]);
+  assert.deepEqual(rankPages(99,100),[10]);
   assert.deepEqual(rankPages(2,3),[1]);
   assert.deepEqual(rankPages(0,0),[]);
 });

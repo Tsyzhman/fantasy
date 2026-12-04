@@ -31,7 +31,7 @@ test("persist overlapping neighbours, share match scores, resolve ownership by s
       const owner = q.includes(profiles[0]) ? 0 : 1;
       response = { squads: retired ? [] : [{id:labels[owner], name:"Team",seasonScoreInfo:{place:owner+1,placeDiff:0,totalPlaces:3},
         season:{id:season,tournament:{name:"Cup"}, info:{constraints:{totalPlayersCount:1}},
-          tours:[{...round,status:finished?"FINISHED":"IN_PROGRESS"}]}}] };
+          tours:[{...round,status:finished?"FINISHED":"IN_PROGRESS"},{id:"992",name:"Round 2",status:"OPENED",startedAt:new Date(now+86_400_000).toISOString()}]}}] };
     } else if (q.includes("rating{")) {
       response = { rating:{squads:{list:labels.map((id,i)=>({squad:{id},scoreInfo:{place:i+1}}))}} };
     } else if (q.includes("squadTourInfo")) {
@@ -81,10 +81,22 @@ test("persist overlapping neighbours, share match scores, resolve ownership by s
     await collectNextProfile(db,new Date(now));
     await collectNextProfile(db,new Date(now));
     assert.equal(await db.sportsLiveCohort.count({where:{seasonId:season,settled:true}}),2);
+    // A settled cohort from the twenty-neighbour release upgrades in place and reuses final lineups.
+    await db.sportsLiveCohort.updateMany({where:{seasonId:season},data:{windowTotal:null,target:20}});
+    now += 360_000;
+    const batchCount = calls.filter(q=>q.includes("squadTourInfo")).length;
+    await collectNextProfile(db,new Date(now));
+    await collectNextProfile(db,new Date(now));
+    assert.equal(await db.sportsLiveCohort.count({where:{seasonId:season,windowTotal:3,target:2,settled:true}}),2);
+    assert.equal(calls.filter(q=>q.includes("squadTourInfo")).length,batchCount);
     const before = calls.length;
     const final = await readSportsLive(db,profiles[0],null,round.id);
     assert.equal(final.analysis?.points,12);
     assert.equal(final.finished,true);
+    assert.equal(final.nextTour?.id,"992");
+    assert.equal(final.nextTour?.finalBasis,true);
+    assert.equal(final.analysis?.outlookCompared,2);
+    assert.equal(final.analysis?.players[0].outlook?.eo,1);
     assert.equal(final.rank,2);
     assert.equal(calls.length,before);
     retired = true; now += 360_000;

@@ -29,7 +29,7 @@ function squadSelection(playerId: string, isStarter: boolean, slotIndex: number)
   return { playerId, isStarter, slotIndex, isLocked: false, isCaptain: false, isViceCaptain: false, purchasePrice: 5 };
 }
 
-const squadPlannerSource = ["FantasySquadPlanner.tsx", "PlayerPool.tsx", "planner-explanations.tsx", "ColumnResizeHandle.tsx", "planner-squad-commands.ts", "planner-data.ts"]
+const squadPlannerSource = ["FantasySquadPlanner.tsx", "PlayerPool.tsx", "SquadPlayerPhoto.tsx", "planner-explanations.tsx", "ColumnResizeHandle.tsx", "planner-squad-commands.ts", "planner-data.ts"]
   .map(file => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
 const squadPlannerBackendSource = ["squad_planner.ts", "squad-team-strength.ts", "squad-projection.ts"]
   .map(file => readFileSync(new URL(`../../machete/${file}`, import.meta.url), "utf8")).join("\n");

@@ -15,7 +15,7 @@ export type Pick = {
   score: number | null;
 };
 
-export type RoundSquad = { id: string; finalRank?: number | null; finalDelta?: number | null; officialPoints?: number | null; picks: Pick[]; before: number | null; points: number | null };
+export type RoundSquad = { id: string; seasonTotal?: number | null; finalRank?: number | null; finalDelta?: number | null; officialPoints?: number | null; picks: Pick[]; before: number | null; points: number | null };
 
 export function multiplier(pick: Pick, squad: RoundSquad, finished: boolean) {
   // Sports publishes the awarded score after captaincy, even when it is negative.
@@ -44,7 +44,7 @@ export function analyzeRound(own: RoundSquad, candidates: RoundSquad[], finished
   const comparable = peers.filter(p => p.before !== null && p.points !== null);
   const myTotal = own.before === null || own.points === null ? null : own.before + own.points;
   const standings = comparable.map(peer => ({ before: peer.before!, total: peer.before! + peer.points!,
-    picks: new Map(peer.picks.map(p => [p.id, p])) }));
+    picks: new Map(peer.picks.map(p => [p.id, { pick: p, weight: multiplier(p, peer, finished) }])) }));
   const ahead = myTotal === null ? null : standings.filter(peer => peer.total > myTotal).length;
   const movement = own.before === null || ahead === null || !standings.length ? null :
     standings.filter(peer => peer.before > own.before!).length - ahead;
@@ -65,27 +65,70 @@ export function analyzeRound(own: RoundSquad, candidates: RoundSquad[], finished
   const players = [...field.values()].map(({ pick, held, weight, points }) => {
     const myPick = mine.get(pick.id);
     const eo = peers.length ? weight / peers.length : null;
-    const perPoint = eo === null ? null : (myPick ? multiplier(myPick, own, finished) : 0) - eo;
-    // Two batches can straddle a Sports correction. Suppress conflicting totals for this refresh.
+    const myWeight = myPick ? multiplier(myPick, own, finished) : 0;
+    const perPoint = eo === null ? null : myWeight - eo;
     const base = points.size === 1 ? [...points][0] : null;
     let places: number | null = null;
-    if (myTotal !== null && ahead !== null && standings.length && base !== null) {
+    let nextPointPlaces: number | null = null;
+    if (myTotal !== null && ahead !== null && standings.length && points.size <= 1) {
       const awarded = (p?: Pick) => p?.counted ? p.score ?? (p.played ? null : 0) : 0;
       const myAward = awarded(myPick);
-      if (myAward !== null) {
-        let without = 0;
-        let complete = true;
-        for (const peer of standings) {
-          const theirAward = awarded(peer.picks.get(pick.id));
-          if (theirAward === null) { complete = false; break; }
-          if (peer.total - theirAward > myTotal - myAward) without++;
-        }
-        if (complete) places = without - ahead;
+      let without = 0;
+      let withExtraPoint = 0;
+      let complete = base !== null && myAward !== null;
+      for (const peer of standings) {
+        const entry = peer.picks.get(pick.id);
+        if (peer.total + (entry?.weight ?? 0) > myTotal + myWeight) withExtraPoint++;
+        const theirAward = awarded(entry?.pick);
+        if (theirAward === null) complete = false;
+        else if (complete && peer.total - theirAward > myTotal - myAward!) without++;
       }
+      nextPointPlaces = ahead - withExtraPoint;
+      if (complete) places = without - ahead;
     }
     return { ...pick, base, leagueOwnership: leagueOwnership.get(pick.id) ?? null, owned: !!myPick, eo, ownership: peers.length ? held / peers.length : null,
-      perPoint, places, impact: base !== null && perPoint !== null ? base * perPoint : null };
+      perPoint, places, nextPointPlaces, impact: base !== null && perPoint !== null ? base * perPoint : null };
   });
   return { players, sample: peers.length, compared: myTotal === null ? 0 : comparable.length, movement, points: own.points };
 }
 export type RoundAnalysis = ReturnType<typeof analyzeRound>;
+
+// @spec spec://modules/machete/FEAT-011-sports-live#outlook
+export const outlookPoints = [1, 5, 10] as const;
+type OutlookPoints = typeof outlookPoints[number];
+export function projectNextRound(own: RoundSquad, squads: RoundSquad[], finalScores: boolean) {
+  function total(s: RoundSquad) {
+    if (finalScores && s.seasonTotal != null) return s.seasonTotal;
+    return s.before === null || s.points === null ? null : s.before + s.points;
+  }
+  function startingWeight(p: Pick) { return p.starting ? (p.captain ? 2 : 1) : 0; }
+  const seen = new Set([own.id]);
+  const peers = squads.filter(s => {
+    if (seen.has(s.id) || s.picks.length !== own.picks.length) return false;
+    seen.add(s.id);
+    return true;
+  });
+  const myTotal = total(own);
+  const ownWeights = new Map(own.picks.map(p => [p.id, startingWeight(p)]));
+  const weights = new Map<string, number>();
+  const standings: { gap: number; picks: Map<string, number> }[] = [];
+  for (const peer of peers) {
+    const picks = new Map(peer.picks.map(p => [p.id, startingWeight(p)]));
+    for (const [id, weight] of picks) weights.set(id, (weights.get(id) ?? 0) + weight);
+    const score = total(peer);
+    if (score !== null && myTotal !== null) standings.push({ gap: score - myTotal, picks });
+  }
+  const ahead = standings.filter(s => s.gap > 0).length;
+  const players = new Map<string,{eo: number | null; perPoint: number | null; places: Record<OutlookPoints, number> | null}>();
+  for (const id of new Set([...ownWeights.keys(), ...weights.keys()])) {
+    const mine = ownWeights.get(id) ?? 0;
+    const eo = peers.length ? (weights.get(id) ?? 0) / peers.length : null;
+    const places = {1:ahead, 5:ahead, 10:ahead};
+    for (const peer of standings) {
+      const difference = (peer.picks.get(id) ?? 0) - mine;
+      for (const points of outlookPoints) if (peer.gap + points * difference > 0) places[points]--;
+    }
+    players.set(id, { eo, perPoint: eo === null ? null : mine - eo, places: standings.length ? places : null });
+  }
+  return { players, compared: standings.length };
+}

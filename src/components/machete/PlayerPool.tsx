@@ -1,4 +1,6 @@
 "use client";
+import { SquadPlayerPhoto } from "./SquadPlayerPhoto";
+export { SquadPlayerPhoto };
 import { type UiLanguage, fantasyForecastTitle, minuteHistoryProvenanceLines, forecastEfficiencyTitle, foontasyForecastTitle, playerPrimaryNextForecastTitle, playerPrimaryHorizonForecastTitle, alternativePlayerForecastTitle, alternativePlayerHorizonForecastTitle, playerPoolColumnTitles, localizeForecastNote } from "./planner-explanations";
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
@@ -1552,29 +1554,6 @@ export function MobilePlayerAnalytics({ player, columns, horizon, language, prov
       })}
     </div> : null}
   </details>;
-}
-
-export function SquadPlayerPhoto({ player, large = false, contactSheet = false }: { player: FantasyPlannerPlayer; large?: boolean; contactSheet?: boolean }) {
-  const [failed, setFailed] = useState(false);
-  if (!player.photoUrl || failed) {
-    return (
-      <div aria-hidden="true" className={contactSheet ? "squad-contact-card__photo squad-contact-card__photo--fallback" : cn("flex shrink-0 items-center justify-center rounded-full bg-slate-200 font-black text-slate-500 ring-1 ring-white", large ? "h-12 w-12 text-sm" : "mx-auto mt-0.5 h-7 w-7 text-[9px]")}>
-        {player.name.trim().slice(0, 1).toUpperCase()}
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={player.photoUrl}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      draggable={false}
-      onError={() => setFailed(true)}
-      className={contactSheet ? "squad-contact-card__photo" : cn("shrink-0 rounded-full bg-slate-100 object-cover object-top ring-1 ring-white", large ? "h-12 w-12" : "mx-auto mt-0.5 h-7 w-7")}
-    />
-  );
 }
 
 export function localizeAddBlockReason(reason: string, language: UiLanguage) {
