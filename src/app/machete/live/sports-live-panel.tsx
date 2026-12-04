@@ -132,23 +132,40 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
     const unit = language === "ru" ? (form === "one" ? "место" : form === "few" ? "места" : "мест") : (form === "one" ? "place" : "places");
     return `${signed(n)} ${unit}`;
   }
-  const threatMetric = past ? "places" : "nextPointPlaces";
+  const fractionalFormat = new Intl.NumberFormat(language, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" });
+  function estimateText(n: number, withUnit: boolean) {
+    const tiny = n !== 0 && Math.abs(n) < 0.005;
+    const value = tiny ? (n > 0 ? "↑" : "↓") + " <" + fractionalFormat.format(0.01).replace("+", "") : fractionalFormat.format(n);
+    return `≈ ${value}${withUnit ? t(" места", " places") : ""}`;
+  }
+  function nextExact(p: Player) { return preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces; }
+  function nextEstimate(p: Player) { return (preview ? p.outlook?.estimatedPlaces : p.estimatedNextPointPlaces) ?? nextExact(p); }
+  function rankValue(p: Player, wholeRound: boolean, withUnit = true) {
+    const exact = wholeRound ? p.places : nextExact(p);
+    const estimate = wholeRound ? p.estimatedPlaces : nextEstimate(p);
+    const whole = withUnit ? places(exact) : signed(exact);
+    if (estimate == null || exact == null || estimate === exact ||
+        (exact !== 0 && Math.abs(estimate - exact) < 0.005)) return whole;
+    const label = estimateText(estimate, withUnit);
+    return wholeRound ? <>{whole}<small className={styles.fraction}>{label}</small></> : label;
+  }
   const nearbyEo = (p: Player) => preview ? p.outlook?.eo ?? null : p.eo;
   const byNearbyEo = (a: Player, b: Player) =>
     (nearbyEo(b) ?? -1) - (nearbyEo(a) ?? -1) || a.name.localeCompare(b.name, language);
-  const threats = preview ? [] : players.filter(p => (p[threatMetric] ?? 0) < 0)
-    .sort((a, b) => a[threatMetric]! - b[threatMetric]! || byNearbyEo(a, b));
+  const threatImpact = (p: Player) => past ? p.places : nextEstimate(p);
+  const threats = preview ? [] : players.filter(p => (threatImpact(p) ?? 0) < 0)
+    .sort((a, b) => threatImpact(a)! - threatImpact(b)! || byNearbyEo(a, b));
   const visibleThreats = past && showAllLosses ? threats : threats.slice(0, past ? 10 : 5);
   const risks = preview ? players.filter(p => !p.owned && p.role === riskRole && (nearbyEo(p) ?? 0) > 0)
-    .sort((a, b) => (a.outlook?.places?.[1] ?? Number.MAX_SAFE_INTEGER) - (b.outlook?.places?.[1] ?? Number.MAX_SAFE_INTEGER) || byNearbyEo(a, b))
+    .sort((a, b) => (nextEstimate(a) ?? Number.MAX_SAFE_INTEGER) - (nextEstimate(b) ?? Number.MAX_SAFE_INTEGER) || byNearbyEo(a, b))
     .slice(0, 10) : [];
   const own = players.filter(p => p.owned);
   const roundPoints = (p: Player) => `${p.base ?? "—"} ${t("ФО", "pts")}`;
   const roundMethod = t("Сравниваем ваше итоговое место среди соседей с тем, какое было бы без зачтённых очков этого футболиста у всех команд. Учитываем капитанов и замены. При равенстве очков команды делят место.", "We compare your final rank among nearby teams with your rank after removing this player’s credited points from every team. Captaincy and substitutions count. Tied teams share a place.");
   function card(p: Player) {
-    const delta = past ? p.places : preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces;
+    const delta = past ? p.places : nextEstimate(p);
     return <button type="button" key={p.id} className={`squad-contact-card ${styles.card} ${p.captain ? "squad-contact-card--captain" : ""}`}
-      aria-pressed={focused === p.id} onClick={() => setFocused(p.id)} aria-label={past ? `${p.name}, ${roundPoints(p)}, ${places(delta)}, EO ${percent(p.eo)}` : t(`Разбор игрока ${p.name}`, `Player impact for ${p.name}`)}>
+      aria-pressed={focused === p.id} onClick={() => setFocused(p.id)} aria-label={t(`Разбор игрока ${p.name}`, `Player impact for ${p.name}`)} aria-describedby={`impact-${p.id}`}>
       <span className="squad-contact-card__portrait">
         <SquadPlayerPhoto key={p.photoUrl ?? p.id} player={p} contactSheet />
         <span className="squad-contact-card__club" title={p.club}>{p.club}</span>
@@ -157,10 +174,10 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
         {mode === "live" && <span className="squad-contact-card__price">{p.base ?? "—"} {t("оч.", "pts")}</span>}
         <span className="squad-contact-card__name" title={p.name}>{compactPlayerDisplayName(p.name)}</span>
       </span>
-      <span className={styles.cardMetrics}>
+      <span className={styles.cardMetrics} id={`impact-${p.id}`}>
         <span>EO <b>{percent(nearbyEo(p))}</b></span>
         <span className={styles.placeResult}>{past ? roundPoints(p) : t("За 1 очко", "For 1 pt")}
-          <b className={tone(delta)}>{past && <span aria-hidden="true">→ </span>}{places(delta)}</b></span>
+          <b className={tone(delta)}>{past && <span aria-hidden="true">→ </span>}{rankValue(p, past)}</b></span>
       </span>
     </button>;
   }
@@ -195,14 +212,14 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
         {risks.length ? <><div className={styles.riskUnit}>{t("Места за 1 ФО", "Places per point")}</div>
           <ol>{risks.map(p => <li key={p.id}><button type="button" onClick={() => setFocused(p.id)}>
           <span>{p.name}<small>{p.club} · EO {percent(p.outlook?.eo ?? null)}</small></span>
-          <b className={tone(p.outlook?.places?.[1] ?? null)}>{places(p.outlook?.places?.[1] ?? null)}</b>
+          <b className={tone(nextEstimate(p))}>{rankValue(p, false)}</b>
         </button></li>)}</ol></> : <p>{t("На этой позиции угроз нет.", "No threats in this position.")}</p>}
       </section> : <section className={styles.ranking}>
         <h2>{past ? t("Кто стоил вам мест", "Places lost") : t("Угрозы за 1 ФО", "Threats per point")}</h2>
         {visibleThreats.length ? <ol>{visibleThreats.map(p => <li key={p.id}>
           <button type="button" onClick={() => setFocused(p.id)}>
             <span>{p.name}<small>{past && <>{roundPoints(p)} · </>}{p.club} · EO {percent(p.eo)}</small></span>
-            <b className={tone(p[threatMetric])}>{places(p[threatMetric])}</b>
+            <b className={tone(threatImpact(p))}>{rankValue(p, past)}</b>
           </button>
         </li>)}</ol> : <p>{!compared ? t("Нет данных для сравнения.", "No comparable teams.")
           : past ? t("Потерь мест не зафиксировано.", "No recorded rank losses.") : t("Пока нет угроз.", "No threats yet.")}</p>}
@@ -221,15 +238,16 @@ function RoundView({ report, analysis, t, language, mode }: { mode: ViewMode; re
       </tr></thead><tbody>{[...players].sort(byNearbyEo).map(p =>
         <tr key={p.id}><td><button type="button" onClick={() => setFocused(p.id)}>{p.name}</button></td>
           <td>{percent(p.leagueOwnership)}</td><td>{percent(p.ownership)}</td><td>{percent(nearbyEo(p))}</td>
-          <td>{past ? p.base ?? "—" : signed(preview ? p.outlook?.places?.[1] ?? null : p.nextPointPlaces)}</td>
-          {!preview && <td>{signed(p.places)}</td>}
+          <td>{past ? p.base ?? "—" : rankValue(p, false, false)}</td>
+          {!preview && <td>{rankValue(p, true, false)}</td>}
         </tr>
        )}</tbody></table></div>}
     </details>
-    {selected && <PlayerDetails key={selected.id} p={selected} mode={mode} t={t} signed={signed} percent={percent} close={() => setFocused(null)} />}
+    {selected && <PlayerDetails key={selected.id} p={selected} mode={mode} t={t} estimateText={n => estimateText(n, false)} signed={signed} percent={percent} close={() => setFocused(null)} />}
     <details className={styles.method}><summary>{t("Как считается", "How it works")}</summary>
       <p>{t("EO — владение среди соседей с учётом капитанов. Плюс означает подъём в рейтинге, минус — потерю мест.", "EO is nearby ownership including captaincy. Positive values mean places gained, negative values mean places lost.")}</p>
       <p>{past ? roundMethod : t("Прибавляем футболисту одно очко, учитываем капитанские множители и пересчитываем места. Разрывы в очках определяют эффект следующего очка.", "We add one player point, apply captain multipliers and recalculate ranks. The gaps between teams determine the effect of the next point.")}</p>
+      <p>{t("≈ показывает, какая часть разрыва пройдена до следующего изменения места. Команды, которые вы обгоните за одно и то же очко, учитываются вместе. Фактическое место в таблице всегда целое.", "≈ includes progress toward the next rank change. Teams crossed at the same player-point threshold count together. The actual standing is always a whole number.")}</p>
       {preview && report.nextTour && <p>{t(
         `Прогноз использует последние известные составы и ${report.nextTour.finalBasis ? "итоговые" : "текущие"} разрывы в очках. Трансферы и замены могут изменить результат.`,
         `The forecast uses the last known lineups and ${report.nextTour.finalBasis ? "final" : "current"} points gaps. Transfers and substitutions can change the result.`)}</p>}
@@ -243,7 +261,9 @@ function tone(value: number | null) {
   return value === null || Math.abs(value) < 0.001 ? "" : value > 0 ? styles.gain : styles.loss;
 }
 
-function PlayerDetails({ p, mode, t, signed, percent, close }: { p: Player; mode: ViewMode; t: T; signed: (n: number | null) => string; percent: (n: number | null) => string; close: () => void }) {
+function PlayerDetails({ p, mode, t, signed, estimateText, percent, close }: { p: Player; mode: ViewMode; t: T; estimateText: (n: number) => string; signed: (n: number | null) => string; percent: (n: number | null) => string; close: () => void }) {
+  const estimate = mode === "outlook" ? p.outlook?.estimatedPlaces : mode === "live" ? p.estimatedNextPointPlaces : p.estimatedPlaces;
+  const estimateRow = [t("С учётом разрыва, места", "Gap-adjusted estimate, places"), estimate == null ? "—" : estimateText(estimate)];
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   useEffect(() => { if (!dialog) return; dialog.showModal(); return () => dialog.close(); }, [dialog]);
   return <dialog ref={setDialog} className={styles.dialog} aria-labelledby="sports-live-player" onCancel={close}>
@@ -251,15 +271,16 @@ function PlayerDetails({ p, mode, t, signed, percent, close }: { p: Player; mode
     <dl>{(mode === "outlook" ? [
       [t("Владение во всей лиге", "Whole-league ownership"), percent(p.leagueOwnership)],
       [t("EO в последних стартовых составах соседей", "EO in last known nearby starting lineups"), percent(p.outlook?.eo ?? null)],
-      [t("Места за 1 ФО", "Places per point"), signed(p.outlook?.places?.[1] ?? null)]
+      [t("Целых мест за 1 ФО", "Whole places per point"), signed(p.outlook?.places?.[1] ?? null)], estimateRow
     ] : [
       [t("ФО за тур", "Round points"), p.base ?? "—"],
       [t("Мест за очки игрока в выборке", "Nearby places gained from this player"), signed(p.places)],
+      ...(mode === "past" ? [estimateRow] : []),
       [t("Вся лига · последний импорт Sports", "Whole league · latest Sports import"), percent(p.leagueOwnership)],
       [t("Владение рядом", "Nearby ownership"), percent(p.ownership)], [t("Рядом с учётом капитанов", "Nearby effective ownership"), percent(p.eo)],
       [t("Матчей сыграно в туре", "Appearances this round"), p.played],
       ...(p.owned ? [[t("В зачёт моей команды", "Counted for my team"), p.counted ? p.score ?? "—" : 0]] : []),
-      ...(mode === "live" ? [[t("За +1 очко игрока · места среди соседей", "If +1 player point · places among neighbours"), signed(p.nextPointPlaces)]] : [])
+      ...(mode === "live" ? [[t("За +1 очко игрока · места среди соседей", "If +1 player point · places among neighbours"), signed(p.nextPointPlaces)], estimateRow] : [])
     ]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <button type="button" onClick={close}>{t("Закрыть", "Close")}</button>
   </dialog>;

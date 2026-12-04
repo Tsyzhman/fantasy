@@ -70,7 +70,8 @@
 .outlookIntro p { max-width: 62rem; }
 
 .cardMetrics .placeResult { display: grid; justify-content: center; padding-top: 2px; border-top: 1px solid var(--border); text-align: center; }
-.placeResult b { font-size: .79rem; }
+.fraction { display: block; font-size: .73rem; font-weight: 500; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.placeResult b { white-space: normal; font-size: .79rem; }
 .dialog dl div { gap: .75rem; }
 .dialog dd { white-space: nowrap; }
 :global(html[data-theme="dark"]) .pitch { background: repeating-linear-gradient(0deg,#112721 0 12.5%,#19352d 12.5% 25%); }

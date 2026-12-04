@@ -34,6 +34,46 @@ export function roundPoints(picks: Pick[], published: number | null, finished = 
   return counted.reduce((sum, p) => sum + (p.score ?? 0), 0);
 }
 
+// @spec spec://modules/machete/FEAT-011-sports-live#impact
+// Interpolate the rank change between consecutive player-point thresholds.
+// Gains and losses can coexist (for example, when a rival captains your player).
+class CrossingInterval {
+  private last = 0;
+  private next = Infinity;
+  private tiedAtNext = 0;
+
+  observe(threshold: number, points: number) {
+    if (threshold <= points) this.last = Math.max(this.last, threshold);
+    else if (threshold < this.next) {
+      this.next = threshold;
+      this.tiedAtNext = 1;
+    } else if (threshold === this.next) this.tiedAtNext++;
+  }
+
+  progress(points: number) {
+    return this.tiedAtNext * (points - this.last) / (this.next - this.last);
+  }
+}
+
+class RankProgress {
+  private gains = new CrossingInterval();
+  private losses = new CrossingInterval();
+  constructor(private readonly points: number) {}
+
+  observe(startGap: number, relativePointsPerPoint: number) {
+    if (relativePointsPerPoint > 0 && startGap > 0) {
+      this.gains.observe(Math.ceil(startGap / relativePointsPerPoint), this.points);
+    } else if (relativePointsPerPoint < 0 && startGap <= 0) {
+      // A rival must finish strictly ahead to cost the manager a place.
+      this.losses.observe(Math.floor(startGap / relativePointsPerPoint) + 1, this.points);
+    }
+  }
+
+  estimate(wholePlaces: number) {
+    return wholePlaces + this.gains.progress(this.points) - this.losses.progress(this.points);
+  }
+}
+
 export function analyzeRound(own: RoundSquad, candidates: RoundSquad[], finished: boolean, leagueOwnership = new Map<string, number | null>()) {
   const seen = new Set([own.id]);
   const peers = candidates.filter(s => {
@@ -70,24 +110,40 @@ export function analyzeRound(own: RoundSquad, candidates: RoundSquad[], finished
     const base = points.size === 1 ? [...points][0] : null;
     let places: number | null = null;
     let nextPointPlaces: number | null = null;
+    let estimatedPlaces: number | null = null;
+    let estimatedNextPointPlaces: number | null = null;
     if (myTotal !== null && ahead !== null && standings.length && points.size <= 1) {
       const awarded = (p?: Pick) => p?.counted ? p.score ?? (p.played ? null : 0) : 0;
       const myAward = awarded(myPick);
       let without = 0;
       let withExtraPoint = 0;
+      const extraPoint = new RankProgress(1);
+      const haul = new RankProgress(Math.abs(base ?? 0));
       let complete = base !== null && myAward !== null;
       for (const peer of standings) {
         const entry = peer.picks.get(pick.id);
-        if (peer.total + (entry?.weight ?? 0) > myTotal + myWeight) withExtraPoint++;
+        const relativeWeight = myWeight - (entry?.weight ?? 0);
+        const gap = peer.total - myTotal;
+        extraPoint.observe(gap, relativeWeight);
+        if (gap > relativeWeight) withExtraPoint++;
         const theirAward = awarded(entry?.pick);
         if (theirAward === null) complete = false;
-        else if (complete && peer.total - theirAward > myTotal - myAward!) without++;
+        else if (complete) {
+          const pointsDifference = myAward! - theirAward;
+          const gapWithoutPlayer = gap + pointsDifference;
+          if (gapWithoutPlayer > 0) without++;
+          if (base) haul.observe(gapWithoutPlayer, pointsDifference / Math.abs(base));
+        }
       }
       nextPointPlaces = ahead - withExtraPoint;
-      if (complete) places = without - ahead;
+      estimatedNextPointPlaces = extraPoint.estimate(nextPointPlaces);
+      if (complete) {
+        places = without - ahead;
+        estimatedPlaces = haul.estimate(places);
+      }
     }
     return { ...pick, base, leagueOwnership: leagueOwnership.get(pick.id) ?? null, owned: !!myPick, eo, ownership: peers.length ? held / peers.length : null,
-      perPoint, places, nextPointPlaces, impact: base !== null && perPoint !== null ? base * perPoint : null };
+      perPoint, places, estimatedPlaces, nextPointPlaces, estimatedNextPointPlaces, impact: base !== null && perPoint !== null ? base * perPoint : null };
   });
   return { players, sample: peers.length, compared: myTotal === null ? 0 : comparable.length, movement, points: own.points };
 }
@@ -117,16 +173,19 @@ export function projectNextRound(own: RoundSquad, squads: RoundSquad[], finalSco
     if (score !== null && myTotal !== null) standings.push({ gap: score - myTotal, picks });
   }
   const ahead = standings.filter(s => s.gap > 0).length;
-  const players = new Map<string,{eo: number | null; perPoint: number | null; places: { 1: number } | null}>();
+  const players = new Map<string,{eo: number | null; perPoint: number | null; places: { 1: number } | null; estimatedPlaces: number | null}>();
   for (const id of new Set([...ownWeights.keys(), ...weights.keys()])) {
     const mine = ownWeights.get(id) ?? 0;
     const eo = peers.length ? (weights.get(id) ?? 0) / peers.length : null;
     let places = ahead;
+    const progress = new RankProgress(1);
     for (const peer of standings) {
       const difference = (peer.picks.get(id) ?? 0) - mine;
+      progress.observe(peer.gap, -difference);
       if (peer.gap + difference > 0) places--;
     }
-    players.set(id, { eo, perPoint: eo === null ? null : mine - eo, places: standings.length ? { 1: places } : null });
+    players.set(id, { eo, perPoint: eo === null ? null : mine - eo, places: standings.length ? { 1: places } : null,
+      estimatedPlaces: standings.length ? progress.estimate(places) : null });
   }
   return { players, compared: standings.length };
 }

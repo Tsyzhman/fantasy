@@ -114,3 +114,18 @@ test("past losses expand beyond ten and open the player's full-round result", as
   await aside.getByRole("button", { name: "Свернуть" }).click();
   await expect(rows).toHaveCount(10);
 });
+
+test("fractions are visible beside whole-round results and on one-point threats", async ({ page }) => {
+  const a: Pick = { id:"a", name:"Scorer", role:"FORWARD", club:"FC", starting:true, counted:true,
+    captain:false, vice:false, played:1, priority:null, base:1, score:1 };
+  const makeRival = (id:string, before:number) => ({ id, before, points:0, picks:[{...a,id,name:id,base:0,score:0}] });
+  await openReport(page,makeReport({id:"me",before:100,points:1,picks:[a]},[makeRival("Ahead",105),makeRival("Behind",98)]));
+  const card = page.getByRole("button",{name:"Разбор игрока Scorer"});
+  await expect(card).toContainText("≈ +0,25 места");
+  await expect(page.getByRole("listitem").filter({hasText:"Behind"})).toContainText("≈ -0,25 места");
+  await page.getByRole("button",{name:"Прошлый тур",exact:true}).click();
+  await expect(card).toContainText("0 мест");
+  await expect(card).toContainText("≈ +0,20 места");
+  await card.click();
+  await expect(page.getByRole("dialog")).toContainText("≈ +0,20");
+});

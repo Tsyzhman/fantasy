@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.21 - 2026-12-04
+
+- Show fractional Sports Live rank impact from progress towards nearby teams, alongside actual whole-place round results.
+
 ## 0.4.20 - 2026-12-04
 
 - Show the ten largest player rank losses in Sports Live with the option to expand the entire list. Gains remain on lineup cards.

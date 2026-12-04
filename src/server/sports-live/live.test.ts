@@ -58,6 +58,36 @@ test("next round uses season gaps, starting captains and separate unowned haul s
   assert.equal(projectNextRound({...me,seasonTotal:null,before:null},rivals,true).players.get("D")?.places,null);
 });
 
+test("fractional ranks interpolate each direction while preserving real crossings", () => {
+  const own = squad("me", 100, [pick("A", {base:1, score:1})]);
+  const zero = (id: string) => pick(id, {base:0, score:0});
+  const ahead = squad("ahead",105,[zero("X")]);
+  const behind = squad("behind",98,[zero("B")]);
+  const rows = analyzeRound(own, [ahead,behind], true).players;
+  const a = rows.find(p => p.id === "A")!;
+  assert.deepEqual([a.places,a.estimatedPlaces,a.nextPointPlaces,a.estimatedNextPointPlaces],[0,0.2,0,0.25]);
+  const projected = projectNextRound(own, [ahead,behind], true).players;
+  assert.equal(projected.get("A")?.estimatedPlaces,0.25);
+  assert.equal(projected.get("B")?.estimatedPlaces,-0.25);
+  assert.equal(projected.get("X")?.estimatedPlaces,0);
+  assert.equal(projectNextRound(own, [], true).players.get("A")?.estimatedPlaces,null);
+  assert.equal(analyzeRound(own, [], true).players[0].estimatedPlaces,null);
+
+  const tied = {...ahead,id:"another"};
+  assert.equal(projectNextRound(own,[ahead,tied],true).players.get("A")?.estimatedPlaces,0.5);
+  const captain = squad("me",100,[pick("A",{base:1,score:2,captain:true})]);
+  assert.equal(projectNextRound(captain,[ahead],true).players.get("A")?.estimatedPlaces,0.5);
+  const identical = {...own,id:"same",before:104};
+  assert.equal(projectNextRound(own,[identical],true).players.get("A")?.estimatedPlaces,0);
+
+  const haul = squad("me",100,[pick("A",{base:4,score:4})]);
+  const midway = analyzeRound(haul,[{...ahead,before:102}, {...tied,before:106}],true).players[0];
+  assert.deepEqual([midway.places,midway.estimatedPlaces],[1,1.5]);
+  const negative = squad("me",100,[pick("A",{base:-1,score:-1})]);
+  const loss = analyzeRound(negative,[{...behind,before:97}],true).players[0];
+  assert.deepEqual([loss.places,loss.estimatedPlaces],[0,-0.25]);
+});
+
 test("two percent across both sides, including rank 30 and either end of a large field", async t => {
   assert.deepEqual([0,1,2,3,100,150,10000,19906].map(neighbourTarget),[0,0,1,2,2,3,200,398]);
   const total=10000;
