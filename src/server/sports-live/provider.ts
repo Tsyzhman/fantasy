@@ -1,6 +1,6 @@
 // @spec spec://modules/machete/FEAT-011-sports-live#source
 import { ExpiringPromiseCache } from "@/lib/expiring-promise-cache";
-import { SPORTS_RU_SQUAD_PUBLICATION_DELAY_MS, sportsRuGraphqlRequest } from "@/lib/providers/sports-ru-fantasy";
+import { MissingSquadStatPlayer, SPORTS_RU_SQUAD_PUBLICATION_DELAY_MS, sportsRuGraphqlRequest } from "@/lib/providers/sports-ru-fantasy";
 import { roundPoints, type Pick, type RoundSquad } from "./impact";
 
 export type Tour = { id: string; name: string; status: string; startedAt: string };
@@ -87,8 +87,10 @@ export async function neighbours(team: Team, place = team.seasonScoreInfo?.place
   return [...above.slice(0, upperCount), ...below.slice(0, target - upperCount)].map(r => r.squad.id);
 }
 
-const fields = `squad{id} tour{id} scoreInfo{score pointsAfterTour placeAfterTour placeAfterTourDiff} players{seasonPlayer{id name role statObject{id} team{name}}
+function lineupFields(includeMatchStats: boolean) {
+  return `squad{id} tour{id} scoreInfo{score pointsAfterTour placeAfterTour placeAfterTourDiff} players{seasonPlayer{id name role ${includeMatchStats ? "statObject{id}" : ""} team{name}}
   score tourScore{score} isCaptain isViceCaptain isStarting isPointsCount substitutePriority playedMatchesTour}`;
+}
 
 export function normalizeSquad(id: string, tour: string, size: number, info: Info | null, before: number | null, finished = true): RoundSquad | null {
   if (info?.squad.id !== id || info.tour.id !== tour || !size || info.players?.length !== size) return null;
@@ -108,11 +110,19 @@ export async function readBatch(seasonId: string, size: number, tour: { id: stri
   const missing: string[] = [];
   let pending: Promise<Map<string, RoundSquad | null>> | undefined;
   async function fetchMissing() {
-    const body = missing.map((id, i) => {
-      const current = `c${i}:squadTourInfo(input:{squadID:${quote(id)},tourID:${quote(tour.id)}}){${fields}}`;
-      return previousId ? `${current} b${i}:squadTourInfo(input:{squadID:${quote(id)},tourID:${quote(previousId)}}){squad{id} tour{id} scoreInfo{pointsAfterTour}}` : current;
-    }).join(" ");
-    const data = await query<Record<string, Info | null>>(body);
+    function request(omitMatchStats = new Set<string>()) {
+      const body = missing.map((id, i) => {
+        const alias = `c${i}`;
+        const fields = lineupFields(tour.status !== "FINISHED" && !omitMatchStats.has(alias));
+        const current = `${alias}:squadTourInfo(input:{squadID:${quote(id)},tourID:${quote(tour.id)}}){${fields}}`;
+        return previousId ? `${current} b${i}:squadTourInfo(input:{squadID:${quote(id)},tourID:${quote(previousId)}}){squad{id} tour{id} scoreInfo{pointsAfterTour}}` : current;
+      }).join(" ");
+      return query<Record<string, Info | null>>(body);
+    }
+    const data = await request().catch(error => {
+      if (!(error instanceof MissingSquadStatPlayer) || tour.status === "FINISHED") throw error;
+      return request(new Set(error.aliases));
+    });
     return new Map(missing.map((id, i) => {
       const b = data[`b${i}`];
       const before = !previousId ? 0 : b?.squad.id === id && b.tour.id === previousId ? numberOrNull(b.scoreInfo?.pointsAfterTour) : null;

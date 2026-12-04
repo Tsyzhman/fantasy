@@ -189,3 +189,21 @@ test("in-progress cup reads only published rounds and reuses shared squads acros
     assert.ok(calls.every(q=>!q.includes('tourID:"next"')));
   } finally {global.fetch = original;}
 });
+
+test("finished lineups omit match IDs and live retries omit them only for the affected squad", async t => {
+  const calls:string[] = [];
+  t.mock.method(global,"fetch",async (_url:unknown,init:RequestInit) => {
+    const q=JSON.parse(String(init.body)).query as string; calls.push(q);
+    if (calls.length===1) return Response.json({errors:[{message:'graphql: got nil for non-null "statPlayer"',path:["fantasyQueries","c1","players",0,"seasonPlayer","statObject"]}]});
+    return Response.json({data:{fantasyQueries:{c0:null,c1:null}}});
+  });
+  await readBatch("missing-stat-qa",15,{id:"r1",status:"IN_PROGRESS"},null,["1001","1002"]);
+  assert.equal(calls.length,2);
+  assert.match(calls[0].split("c1:")[1],/statObject/);
+  assert.match(calls[1].split("c1:")[0],/statObject/);
+  assert.doesNotMatch(calls[1].split("c1:")[1],/statObject/);
+  await readBatch("missing-stat-qa",15,{id:"r1",status:"FINISHED"},null,["1001","1002"]);
+  assert.equal(calls.length,3);
+  assert.doesNotMatch(calls[2],/statObject/);
+  assert.match(calls[2],/pointsAfterTour/);
+});

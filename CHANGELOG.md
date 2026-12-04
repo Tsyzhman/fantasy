@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.17 - 2026-12-04
+
+- Recover published Sports lineups when the provider lacks a match-statistics identity. Final scores do not require match-statistics IDs.
+
 ## 0.4.16 - 2026-12-04
 
 - Switch directly between the previous round and the next-round forecast. Focus player cards, threats and round results on nearby EO and rank changes per point.

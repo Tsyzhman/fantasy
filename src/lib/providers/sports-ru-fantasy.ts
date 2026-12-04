@@ -53,6 +53,11 @@ type FantasyPricePlayer = {
 
 class MissingSportsStatPlayer extends Error {}
 
+// @spec spec://modules/machete/FEAT-011-sports-live#source
+export class MissingSquadStatPlayer extends Error {
+  constructor(message: string, readonly aliases: ReadonlySet<string>) { super(message); }
+}
+
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#player-identity */
 async function loadFantasyPricePage(
   source: { endpoint: string; fetchImpl: typeof fetch; seasonId: string; role: string },
@@ -575,6 +580,14 @@ export async function sportsRuGraphqlRequest<T>(endpoint: string, query: string,
       && error.path[2] === "list" && typeof error.path[3] === "number" && error.path[4] === "statObject")) {
       throw new MissingSportsStatPlayer(message);
     }
+    const lineupAliases = payload.errors.map(error => {
+      const path = error.path;
+      if (error.message?.trim() !== 'graphql: got nil for non-null "statPlayer"' || path?.length !== 6) return null;
+      const [root, alias, players, index, seasonPlayer, field] = path;
+      return root === "fantasyQueries" && typeof alias === "string" && /^c\d+$/.test(alias) &&
+        players === "players" && Number.isInteger(index) && seasonPlayer === "seasonPlayer" && field === "statObject" ? alias : null;
+    });
+    if (lineupAliases.every(alias => alias !== null)) throw new MissingSquadStatPlayer(message, new Set(lineupAliases));
     throw new Error(message);
   }
   if (!payload.data) throw new Error("Sports.ru GraphQL response contains no data.");
