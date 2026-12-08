@@ -451,7 +451,8 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   const captainStorageKey = `fantasy-squad-captains:${leagueId}:${season}:${activeSquadId ?? "new"}:${activeRoundOffset}`;
   const [requestedHorizon, setHorizon] = useState(initialHorizon);
   // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon
-  const availableRounds = Math.max(0, rounds.length - activeRoundOffset);
+  const forecastRounds = rounds.slice(activeRoundOffset);
+  const availableRounds = forecastRounds.length;
   const horizon = calendarForecastHorizon(requestedHorizon, availableRounds);
   const activeFplChip: FantasyActiveChip = null;
   const [transferSuggestionForecastSource, setTransferSuggestionForecastSource] = useState<TransferSuggestionForecastSource>("FO");
@@ -2743,7 +2744,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         </div>
       </section>
 
-      {rounds.length > 0 ? (
+      {availableRounds > 0 ? (
         <section className="order-6 overflow-hidden rounded border border-slate-200 bg-white shadow-soft">
           <div className="border-b border-slate-200 px-4 py-3">
             <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
@@ -2755,7 +2756,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
               <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3"><I18nText en="Round" ru="Тур" /></th>
-                  {rounds.map((round) => (
+                  {forecastRounds.map((round) => (
                     <th key={round.id} className="min-w-28 px-4 py-3 text-right">
                       {round.label}
                     </th>
@@ -2767,7 +2768,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                   <td className="px-4 py-3 font-semibold text-ink">
                     <I18nText en="Starting XI FP" ru="FP старта" />
                   </td>
-                  {rounds.map((round, index) => (
+                  {forecastRounds.map((round, index) => (
                     <td key={round.id} className="px-4 py-3 text-right font-semibold text-emerald-700 num-tabular">
                       {formatPoints(provider === "FPL"
                         ? fantasyRoundPointsWithActiveChip(summary.starterPlayers, summary.benchPlayers, index, captainId, activeFplChip)
@@ -2779,7 +2780,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                   <td className="px-4 py-3 font-semibold text-ink">
                     <I18nText en="Starting XI Alt FP" ru="Альт FP старта" />
                   </td>
-                  {rounds.map((round, index) => (
+                  {forecastRounds.map((round, index) => (
                     <td key={round.id} className="px-4 py-3 text-right font-semibold text-amber-700 num-tabular">
                       {formatPoints(provider === "FPL"
                         ? fantasyAlternativeRoundPointsWithActiveChip(summary.starterPlayers, summary.benchPlayers, index, captainId, activeFplChip)
@@ -2791,7 +2792,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                   <td className="px-4 py-3 text-slate-500">
                     <I18nText en="Fixtures" ru="Матчи" />
                   </td>
-                  {rounds.map((round) => (
+                  {forecastRounds.map((round) => (
                     <td key={round.id} className="px-4 py-3 text-right text-slate-500 num-tabular">
                       {round.fixtureCount}
                     </td>

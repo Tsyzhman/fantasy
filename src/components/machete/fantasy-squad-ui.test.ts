@@ -556,7 +556,9 @@ test("each account can resize player-pool columns and persist the widths", () =>
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon */
 test("the Squad calendar bounds the selected table horizon and the mobile five-round summary", () => {
-  assert.match(squadPlannerSource, /availableRounds = Math\.max\(0, rounds\.length - activeRoundOffset\)/);
+  assert.match(squadPlannerSource, /forecastRounds = rounds\.slice\(activeRoundOffset\)/);
+  assert.match(squadPlannerSource, /availableRounds = forecastRounds\.length/);
+  assert.match(squadPlannerSource, /forecastRounds\.map\(\(round, index\)/);
   assert.match(squadPlannerSource, /tableHorizon = calendarForecastHorizon\(requestedTableHorizon, availableRounds\)/);
   assert.match(squadPlannerSource, /downloadPlayerPoolXlsx\(exportPlayers, tableHorizon,/);
   assert.match(squadPlannerSource, /horizon: requestedTableHorizon,/);
