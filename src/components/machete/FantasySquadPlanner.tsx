@@ -79,6 +79,7 @@ import {
   normalizeFantasyHorizon,
   optimizeFantasySquad,
   optimizeFantasyStarters,
+  calendarForecastHorizon,
   playerAlternativeHorizonPoints,
   playerHorizonPoints,
   selectionForPlayer,
@@ -448,10 +449,14 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   const savedSelections = useMemo(() => savedRoundPlans[activeRoundOffset]?.selections ?? [], [activeRoundOffset, savedRoundPlans]);
   const [activeSquadId, setActiveSquadId] = useState<string | null>(initialSquad.id);
   const captainStorageKey = `fantasy-squad-captains:${leagueId}:${season}:${activeSquadId ?? "new"}:${activeRoundOffset}`;
-  const [horizon, setHorizon] = useState(initialHorizon);
+  const [requestedHorizon, setHorizon] = useState(initialHorizon);
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon
+  const availableRounds = Math.max(0, rounds.length - activeRoundOffset);
+  const horizon = calendarForecastHorizon(requestedHorizon, availableRounds);
   const activeFplChip: FantasyActiveChip = null;
   const [transferSuggestionForecastSource, setTransferSuggestionForecastSource] = useState<TransferSuggestionForecastSource>("FO");
-  const [tableHorizon, setTableHorizon] = useState<3 | 5>(5);
+  const [requestedTableHorizon, setTableHorizon] = useState<3 | 5>(5);
+  const tableHorizon = calendarForecastHorizon(requestedTableHorizon, availableRounds);
   const [exportColumnKeys, setExportColumnKeys] = useState(initialVisiblePlayerPoolColumns);
   const [playerNameQuery, setPlayerNameQuery] = useState("");
   const deferredPlayerNameQuery = useDeferredValue(playerNameQuery);
@@ -578,7 +583,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   const [publicationTour, setPublicationTour] = useState(initialSquad.sportsPublicationTour);
   const [publicationId, setPublicationId] = useState(initialSquad.sportsPublicationId ?? null);
   const draftRoundIds = useMemo(() => rounds.map(round => round.id), [rounds]);
-  usePlannerDraft({ draftKey, roundIds: draftRoundIds, previousRoundIds: initialSquad.sportsPreviousRoundIds, publicationId, language, savedRoundPlans, roundPlans, horizon, activeRoundOffset, transferBaselinePlayerIds, openingFreeTransfers,
+  usePlannerDraft({ draftKey, roundIds: draftRoundIds, previousRoundIds: initialSquad.sportsPreviousRoundIds, publicationId, language, savedRoundPlans, roundPlans, horizon: requestedHorizon, activeRoundOffset, transferBaselinePlayerIds, openingFreeTransfers,
     setRoundPlans, setHorizon, setActiveRoundOffset, setTransferBaselinePlayerIds, setOpeningFreeTransfers, setMessage });
   const transferBaselineSelections = useMemo(
     () => transferBaselinePlayerIds.map((playerId) => ({ playerId })),
@@ -1155,7 +1160,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       position: positionFilter as SquadFilterPresetFilters["position"],
       minimumPrice,
       maximumPrice,
-      horizon: tableHorizon,
+      horizon: requestedTableHorizon,
       onlyAffordable,
       historyScope: appliedHistorySettings.scope === "ALL_PLAYER_MATCHES" ? "ALL_PLAYER_MATCHES" : "ALL_LOADED",
       advancedFilters: Object.fromEntries(advancedFilterColumns.flatMap(({ key, numeric }) => {
@@ -1772,7 +1777,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
             season,
             squadId: activeSquadId,
             sportsPublicationId: publicationId,
-            horizonRounds: horizon,
+            horizonRounds: requestedHorizon,
             historyScope: appliedHistorySettings.scope,
             historyWindow: appliedHistorySettings.window,
             historySeasons: appliedHistorySettings.selectedSeasons,
@@ -1904,7 +1909,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       }
       const savedPlayers = payload.squad?.savedPlayers ?? importedSelections.length;
       const placeholderPlayersCount = payload.squad?.placeholderPlayers?.length ?? 0;
-      const importedHorizon = normalizeFantasyHorizon(payload.squad?.horizonRounds ?? horizon, rules.horizonOptions);
+      const importedHorizon = normalizeFantasyHorizon(payload.squad?.horizonRounds ?? requestedHorizon, rules.horizonOptions);
       setActiveRoundOffset(0);
       sourcePlayersRef.current = importedPlayerPool;
       setSourcePlayers(importedPlayerPool);
@@ -1951,7 +1956,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       const response = await fetch("/api/machete/squads/import-fpl", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ leagueId, season, squadId: activeSquadId, horizonRounds: horizon })
+        body: JSON.stringify({ leagueId, season, squadId: activeSquadId, horizonRounds: requestedHorizon })
       });
       const payload = await response.json().catch(() => ({})) as {
         result?: {
@@ -2367,9 +2372,9 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
               />
               <Metric
                 label={<I18nText en={`Horizon ${horizon}R`} ru={`Горизонт ${horizon}т`} />}
-                value={formatPoints(previewHorizon)}
+                value={formatPoints(horizon > 0 ? previewHorizon : null)}
                 secondaryLabel={<I18nText en="Alt" ru="Альт" />}
-                secondaryValue={formatPoints(previewHorizonAlternative)}
+                secondaryValue={formatPoints(horizon > 0 ? previewHorizonAlternative : null)}
                 tone="accent"
               />
               <Metric label={<I18nText en="Budget" ru="Бюджет" />} value={`${formatNumber(summary.spent, 1)} / ${formatNumber(rules.budgetLimit, 1)}`} tone={summary.spent > rules.budgetLimit || summary.bank < 0 ? "bad" : "default"} />
@@ -2683,6 +2688,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                   players={displayedPoolPlayers}
                   availableColumns={playerPoolColumns}
                   horizon={tableHorizon}
+                  availableRounds={availableRounds}
                   language={language}
                   provider={provider}
                   addBlockReason={playerPoolActionBlockReason}
@@ -2710,9 +2716,9 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                         <option value="ALL">{localizedText(language, "All positions", "Все позиции")}</option>
                         {fantasyPositionOrder.map((position) => <option key={position} value={position}>{position}</option>)}
                       </select>
-                      <select value={tableHorizon} onChange={(event) => setTableHorizon(event.target.value === "3" ? 3 : 5)} aria-label={localizedText(language, "Player table forecast horizon", "Горизонт таблицы игроков")} className="min-h-12 min-w-0 rounded border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 [@media(pointer:coarse)]:text-base">
-                        <option value="3">{localizedText(language, "3 rounds", "3 тура")}</option>
-                        <option value="5">{localizedText(language, "5 rounds", "5 туров")}</option>
+                      <select value={requestedTableHorizon} onChange={(event) => setTableHorizon(event.target.value === "3" ? 3 : 5)} aria-label={localizedText(language, "Player table forecast horizon", "Горизонт таблицы игроков")} className="min-h-12 min-w-0 rounded border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 [@media(pointer:coarse)]:text-base">
+                        <option value="3">{localizedText(language, "Up to 3 rounds", "До 3 туров")}</option>
+                        <option value="5">{localizedText(language, "Up to 5 rounds", "До 5 туров")}</option>
                       </select>
                       {provider === "SPORTS_RU" ? (
                         <select value={showFivePlus ? "chance" : "points"} onChange={(event) => setFivePlusMode(event.target.value === "chance")} aria-label={localizedText(language, "FIT, MIX, GAS, REF and TIK forecast display", "Вид прогноза FIT, MIX, GAS, REF и TIK")} className="min-h-12 min-w-0 rounded border border-slate-200 px-3 py-2 text-xs [@media(pointer:coarse)]:text-base">
@@ -3535,9 +3541,10 @@ function SquadPlayerTile({
       ? localizedText(language, `Clear ${player.name} selection`, `Снять выбор с ${player.name}`)
       : localizedText(language, `Swap with ${player.name}`, `Заменить на ${player.name}`);
   const cardPrimaryNextForecast = nextFantasyPoints(player);
-  const cardPrimaryHorizonForecast = playerHorizonPoints(player, 3);
+  const cardHorizon = calendarForecastHorizon(3, player.roundPoints.length);
+  const cardPrimaryHorizonForecast = playerHorizonPoints(player, cardHorizon);
   const cardAlternativeNextForecast = nextAlternativeFantasyPoints(player);
-  const cardAlternativeHorizonForecast = playerAlternativeHorizonPoints(player, 3);
+  const cardAlternativeHorizonForecast = playerAlternativeHorizonPoints(player, cardHorizon);
   const cardPrimaryNextTitle = squadCardForecastTitle(
     playerPrimaryNextForecastTitle(player, language, cardPrimaryNextForecast),
     cardPrimaryNextForecast,
@@ -3545,7 +3552,7 @@ function SquadPlayerTile({
     language
   );
   const cardPrimaryHorizonTitle = squadCardForecastTitle(
-    playerPrimaryHorizonForecastTitle(player, language, cardPrimaryHorizonForecast, 3),
+    playerPrimaryHorizonForecastTitle(player, language, cardPrimaryHorizonForecast, cardHorizon),
     cardPrimaryHorizonForecast,
     isCaptain,
     language
@@ -3557,7 +3564,7 @@ function SquadPlayerTile({
     language
   );
   const cardAlternativeHorizonTitle = squadCardForecastTitle(
-    alternativePlayerHorizonForecastTitle(player, language, 3),
+    alternativePlayerHorizonForecastTitle(player, language, cardHorizon),
     cardAlternativeHorizonForecast,
     isCaptain,
     language
@@ -3643,8 +3650,8 @@ function SquadPlayerTile({
             <dd className="squad-contact-card__metric-value" title={cardPrimaryNextTitle}>{formatCompactScore(cardPrimaryNextForecast * (isCaptain ? 2 : 1))}</dd>
           </div>
           <div className="min-w-0">
-            <dt className="squad-contact-card__metric-label"><I18nText en="FP3" ru="ФО3" /></dt>
-            <dd className="squad-contact-card__metric-value" title={cardPrimaryHorizonTitle}>{formatCompactScore(cardPrimaryHorizonForecast * (isCaptain ? 2 : 1))}</dd>
+            <dt className="squad-contact-card__metric-label"><I18nText en={cardHorizon ? "FP" + cardHorizon : "FP"} ru={cardHorizon ? "ФО" + cardHorizon : "ФО"} /></dt>
+            <dd className="squad-contact-card__metric-value" title={cardPrimaryHorizonTitle}>{formatCompactScore(cardHorizon ? cardPrimaryHorizonForecast * (isCaptain ? 2 : 1) : null)}</dd>
           </div>
           <div className="min-w-0" title={cardFoontasyTitle}>
             <dt className="squad-contact-card__metric-label">FFO</dt>
@@ -3657,8 +3664,8 @@ function SquadPlayerTile({
             <dd className="squad-contact-card__metric-value" title={cardAlternativeNextTitle}>{formatCompactScore(scaleCaptainForecast(cardAlternativeNextForecast, isCaptain), "0")}</dd>
           </div>
           <div className="min-w-0">
-            <dt className="squad-contact-card__metric-label">ALT3</dt>
-            <dd className="squad-contact-card__metric-value" title={cardAlternativeHorizonTitle}>{formatCompactScore(scaleCaptainForecast(cardAlternativeHorizonForecast, isCaptain), "0")}</dd>
+            <dt className="squad-contact-card__metric-label">ALT{cardHorizon || ""}</dt>
+            <dd className="squad-contact-card__metric-value" title={cardAlternativeHorizonTitle}>{formatCompactScore(scaleCaptainForecast(cardAlternativeHorizonForecast, isCaptain))}</dd>
           </div>
         </div>
       </dl>}
@@ -3777,10 +3784,11 @@ function TransferSuggestionPlayerCard({
   isStartingGoalkeeperZero?: boolean;
 }) {
   const selectedNext = transferSuggestionForecastNextPoints(player, source);
-  const selectedThreeRounds = transferSuggestionForecastHorizonPoints(player, source, 3);
+  const shortHorizon = calendarForecastHorizon(3, player.roundPoints.length);
+  const selectedHorizon = shortHorizon > 1 ? transferSuggestionForecastHorizonPoints(player, source, shortHorizon) : null;
   const fixtures = fixtureChipPresentations(player.fixtures, player.fixtureDifficulties ?? [], 2, player.fixtureFullNames).slice(0, 2);
   const selectedNextLabel = transferSuggestionRoundLabel(source, 1, language);
-  const selectedThreeRoundsLabel = transferSuggestionRoundLabel(source, 3, language);
+  const selectedHorizonLabel = transferSuggestionRoundLabel(source, shortHorizon, language);
   const directionLabel = direction === "out"
     ? localizedText(language, "Out", "Убрать")
     : localizedText(language, "In", "Взять");
@@ -3793,7 +3801,7 @@ function TransferSuggestionPlayerCard({
         <span className={cn("inline-flex shrink-0 rounded px-1 py-px text-[8px] font-bold", positionPillClass(player.positionGroup))}>{player.positionGroup}</span>
       </div>
       <p className="mt-0.5 truncate text-[9px] text-slate-600 num-tabular" title={player.teamName}>
-        {player.teamShortName ?? player.teamName} · {player.priceSource === "ESTIMATED" ? "~" : ""}{formatNumber(player.price, 1)} · {selectedNextLabel} <strong className="text-ink">{formatScore(selectedNext)}</strong>{selectedThreeRounds === null ? "" : <> · {selectedThreeRoundsLabel} <strong className="text-ink">{formatScore(selectedThreeRounds)}</strong></>}
+        {player.teamShortName ?? player.teamName} · {player.priceSource === "ESTIMATED" ? "~" : ""}{formatNumber(player.price, 1)} · {selectedNextLabel} <strong className="text-ink">{formatScore(selectedNext)}</strong>{selectedHorizon === null ? "" : <> · {selectedHorizonLabel} <strong className="text-ink">{formatScore(selectedHorizon)}</strong></>}
       </p>
       {isPriorityReplacement || isStartingGoalkeeperZero ? (
         <p className={cn("mt-0.5 truncate rounded px-1 py-px text-[8px] font-bold", isPriorityReplacement ? "bg-amber-100 text-amber-900" : "bg-slate-200 text-slate-700")}>

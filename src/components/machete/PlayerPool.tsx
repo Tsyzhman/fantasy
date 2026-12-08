@@ -24,7 +24,7 @@ import { fantasyPlayerMatchesNameQuery } from "@/machete/player-identity";
 import { compareFantasyPositions, isFantasyPositionSortKey } from "@/lib/players/fantasy-position-order";
 import { squadFivePlusColumnIndex, squadFivePlusColumnKeys, squadResearchColumnIndex, squadResearchColumnKeys, squadResearchForecasts, squadResearchPreferenceColumn } from "@/machete/squad-research-columns";
 import { squadFivePlusThresholds } from "@/machete/squad-research-five-plus-thresholds";
-import { nextAlternativeFantasyPoints, nextFantasyPoints, playerAlternativeHorizonPoints, playerHorizonPoints, sumCompleteRoundForecasts, type FantasyPlannerPlayer, type FantasyPositionGroup, type FantasySquadSelection } from "@/machete/squad_logic";
+import { calendarForecastHorizon, nextAlternativeFantasyPoints, nextFantasyPoints, playerAlternativeHorizonPoints, playerHorizonPoints, sumCompleteRoundForecasts, type FantasyPlannerPlayer, type FantasyPositionGroup, type FantasySquadSelection } from "@/machete/squad_logic";
 import { forecastPointsPerPrice } from "@/machete/fantasy-value-efficiency";
 import type { SquadFilterPreset } from "@/machete/squad-filter-presets";
 import { defaultSquadTableColumns, emptySquadTableValueFilter, moveSquadTableColumn, type SquadTableValueFilter } from "@/machete/squad-table-columns";
@@ -32,6 +32,7 @@ import { defaultSquadTableColumns, emptySquadTableValueFilter, moveSquadTableCol
 export type PlayerPoolTableProps = {
   players: FantasyPlannerPlayer[];
   horizon: number;
+  availableRounds?: number;
   language: UiLanguage;
   provider?: string;
   projectionDetailsSourceHref?: string;
@@ -568,6 +569,7 @@ export function CustomPlayerPoolRow({ player, columns, horizon, language, provid
 
 /**
  * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#historical-opponent-forecast
+ * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon
  * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#research-forecasts
  * @spec spec://modules/machete/FEAT-004-rotation-risk#scenarios
  */
@@ -853,7 +855,9 @@ export function finiteMetric(value: unknown) {
 }
 
 export function horizonModelStatus(player: FantasyPlannerPlayer, label: string) {
-  return label.includes("3") ? player.modelT3Status ?? null : player.modelT5Status ?? null;
+  if (/^3[RTТ] /.test(label)) return player.modelT3Status ?? null;
+  if (/^5[RTТ] /.test(label)) return player.modelT5Status ?? null;
+  return null;
 }
 
 export function appendForecastNotes(lines: string[], player: FantasyPlannerPlayer, language: UiLanguage) {
@@ -1060,10 +1064,10 @@ export function customPlayerPoolColumnValue(key: string, player: FantasyPlannerP
   switch (key) {
     case "nextFp": return nextFantasyPoints(player);
     case "nextFpPerPrice": return forecastPointsPerPrice(nextFantasyPoints(player), player.price);
-    case "horizonFp": return playerHorizonPoints(player, horizon);
+    case "horizonFp": return sumCompleteRoundForecasts(player.roundPoints, horizon);
     case "foontasy": return player.foontasyPoints ?? null;
     case "foontasyPerPrice": return forecastPointsPerPrice(player.foontasyPoints, player.price);
-    case "modelHorizon": return horizon === 3 ? player.modelT3Points ?? null : player.modelT5Points ?? null;
+    case "modelHorizon": return sumCompleteRoundForecasts(player.modelRoundPoints, horizon);
     case "alternative": return nextAlternativeFantasyPoints(player);
     case "opponentAdjustedFp": return sumCompleteRoundForecasts(player.opponentAdjustedRoundPoints, 1);
     case "opponentAdjustedHorizon": return sumCompleteRoundForecasts(player.opponentAdjustedRoundPoints, horizon);
@@ -1367,6 +1371,7 @@ export function PlayerPoolTable({
 export function PlayerPoolMobileList({
   players,
   horizon,
+  availableRounds,
   language,
   provider = "SPORTS_RU",
   addBlockReason,
@@ -1386,6 +1391,7 @@ export function PlayerPoolMobileList({
   onRemove: (playerId: string) => void;
   replacementSource?: FantasyPlannerPlayer | null;
   columns?: PlayerPoolOptionalColumn[];
+  availableRounds?: number;
 }) {
   const pageSize = 18;
   const [visibleCount, setVisibleCount] = useState(pageSize);
@@ -1405,6 +1411,7 @@ export function PlayerPoolMobileList({
         const isSelected = selectionsByPlayerId.has(player.playerId);
         const disabled = !isSelected && reason !== null;
         const localizedReason = reason ? localizeAddBlockReason(reason, language) : null;
+        const alternativeHorizon = calendarForecastHorizon(5, availableRounds ?? player.roundPoints.length);
         const fixtureChips = fixtureChipPresentations(player.fixtures, player.fixtureDifficulties ?? [], horizon, player.fixtureFullNames);
         const addLabel = disabled
           ? localizedText(language, `Cannot add ${player.name}: ${localizedReason ?? reason ?? ""}`, `Нельзя добавить ${player.name}: ${localizedReason ?? reason ?? ""}`)
@@ -1473,7 +1480,7 @@ export function PlayerPoolMobileList({
               </div>
               <div className="min-w-0 px-1">
                 <dt className="text-[10px] font-semibold uppercase text-slate-500">{horizon}R</dt>
-                <dd className="truncate text-sm font-bold text-sky-700 num-tabular">{formatPoints(playerHorizonPoints(player, horizon))}</dd>
+                <dd className="truncate text-sm font-bold text-sky-700 num-tabular">{formatPoints(sumCompleteRoundForecasts(player.roundPoints, horizon))}</dd>
               </div>
               <div className="min-w-0 px-1">
                 <dt className="text-[10px] font-semibold uppercase text-slate-500"><I18nText en="Price" ru="Цена" /></dt>
@@ -1504,7 +1511,7 @@ export function PlayerPoolMobileList({
                 {fixtureChips.length > 0 ? <FdrRow fixtures={fixtureChips} /> : <span className="text-[11px] text-slate-500"><I18nText en="No fixture loaded" ru="Матч не загружен" /></span>}
               </div>
               <span className="shrink-0 text-[11px] font-semibold text-violet-700 num-tabular">
-                <I18nText en="Alt 5R" ru="Альт 5Т" /> {formatPoints(playerAlternativeHorizonPoints(player, 5) ?? 0)}
+                <I18nText en={alternativeHorizon ? "Alt " + alternativeHorizon + "R" : "Alt"} ru={alternativeHorizon ? "Альт " + alternativeHorizon + "Т" : "Альт"} /> {formatPoints(playerAlternativeHorizonPoints(player, alternativeHorizon))}
               </span>
             </div>
 

@@ -94,6 +94,28 @@ export type ComponentProjectionIndex = {
 
 export type ComponentProjectionMode = "PRIMARY" | "FRIEND_ALT";
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon */
+export function modelForecastPointsByRound(
+  fixturesByRound: ReadonlyArray<ReadonlyArray<Pick<PlannerFixture, "coreMatchId">>>,
+  breakdown: unknown
+): Array<number | null> {
+  const pointsByMatchId = new Map<string, number>();
+  for (const entry of Array.isArray(breakdown) ? breakdown : []) {
+    if (typeof entry?.fixtureId === "string" && typeof entry.points === "number" && Number.isFinite(entry.points)) {
+      pointsByMatchId.set(entry.fixtureId, entry.points);
+    }
+  }
+  return fixturesByRound.map((fixtures) => {
+    let points = 0;
+    for (const { coreMatchId } of fixtures) {
+      const matchPoints = coreMatchId ? pointsByMatchId.get(coreMatchId) : undefined;
+      if (matchPoints === undefined) return null;
+      points += matchPoints;
+    }
+    return points;
+  });
+}
+
 export function buildComponentProjectionIndex(
   rows: Array<SharedMachetePlayerRow & { teamId: string; playerId: string }>,
   roundsAndFixtures: PlannerRoundFixtures,
@@ -156,7 +178,7 @@ export const starterPer90FullReliabilityMinutes = 450;
 export const starterPer90MinimumReliability = 0.25;
 
 // Increment when changes require rebuilding the materialized forecast pool.
-export const COMPONENT_PROJECTION_VERSION = 6 as const;
+export const COMPONENT_PROJECTION_VERSION = 7 as const;
 const foStarterEventMinutesFloor = 55;
 
 export const completeTeamPlayerMinutes = 11 * 90;

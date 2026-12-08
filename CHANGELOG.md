@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.23 - 2026-12-08
+
+- Use the remaining scheduled rounds for Squad and player-table forecasts, including labels, filters and Excel.
+
 ## 0.4.22 - 2026-12-04
 
 - Edit the next-round forecast lineup and captain and see the updated fractional rank impacts immediately.

@@ -554,9 +554,13 @@ test("each account can resize player-pool columns and persist the widths", () =>
   assert.match(squadPlannerSource, /ru="Сбросить ширину"/);
 });
 
-test("squad player pool exposes a real five-round alternative forecast", () => {
-  assert.match(squadPlannerSource, /playerAlternativeHorizonPoints\(player, 5\)/);
-  assert.match(squadPlannerSource, /en="Alt 5R" ru="Альт 5Т"/);
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon */
+test("the Squad calendar bounds the selected table horizon and the mobile five-round summary", () => {
+  assert.match(squadPlannerSource, /availableRounds = Math\.max\(0, rounds\.length - activeRoundOffset\)/);
+  assert.match(squadPlannerSource, /tableHorizon = calendarForecastHorizon\(requestedTableHorizon, availableRounds\)/);
+  assert.match(squadPlannerSource, /downloadPlayerPoolXlsx\(exportPlayers, tableHorizon,/);
+  assert.match(squadPlannerSource, /horizon: requestedTableHorizon,/);
+  assert.match(squadPlannerSource, /alternativeHorizon = calendarForecastHorizon\(5, availableRounds \?\? player\.roundPoints\.length\)/);
   assert.match(squadPlannerSource, /alternativeRoundPoints: player\.alternativeRoundPoints\?\.slice\(roundOffset\)/);
 });
 
@@ -566,20 +570,21 @@ test("squad cards distinguish next-round FP from a three-round forecast", () => 
   const tileSource = squadPlannerSource.slice(tileStart, tileEnd);
   assert.match(tileSource, /cardPrimaryNextForecast = nextFantasyPoints\(player\)/);
   assert.match(tileSource, /formatCompactScore\(cardPrimaryNextForecast \* \(isCaptain \? 2 : 1\)\)/);
-  assert.match(tileSource, /cardPrimaryHorizonForecast = playerHorizonPoints\(player, 3\)/);
+  assert.match(tileSource, /cardHorizon = calendarForecastHorizon\(3, player\.roundPoints\.length\)/);
+  assert.match(tileSource, /cardPrimaryHorizonForecast = playerHorizonPoints\(player, cardHorizon\)/);
   assert.match(tileSource, /scaleCaptainForecast\(cardAlternativeNextForecast, isCaptain\)/);
   assert.match(tileSource, /scaleCaptainForecast\(cardAlternativeHorizonForecast, isCaptain\)/);
   assert.match(tileSource, /cardFoontasyForecast = scaleCaptainForecast\(player\.foontasyPoints, isCaptain\)/);
   assert.match(tileSource, /formatCompactScore\(cardFoontasyForecast\)/);
   assert.match(tileSource, />FFO<\/dt>/);
   assert.match(tileSource, />ALT1<\/dt>/);
-  assert.match(tileSource, />ALT3<\/dt>/);
+  assert.match(tileSource, />ALT\{cardHorizon \|\| ""\}<\/dt>/);
   assert.match(tileSource, /grid grid-cols-3 gap-x-px/);
   assert.match(tileSource, /grid grid-cols-2 gap-x-px px-1/);
   assert.match(tileSource, /playerPrimaryNextForecastTitle\(player, language, cardPrimaryNextForecast\)/);
-  assert.match(tileSource, /playerPrimaryHorizonForecastTitle\(player, language, cardPrimaryHorizonForecast, 3\)/);
+  assert.match(tileSource, /playerPrimaryHorizonForecastTitle\(player, language, cardPrimaryHorizonForecast, cardHorizon\)/);
   assert.match(tileSource, /alternativePlayerForecastTitle\(player, language\)/);
-  assert.match(tileSource, /alternativePlayerHorizonForecastTitle\(player, language, 3\)/);
+  assert.match(tileSource, /alternativePlayerHorizonForecastTitle\(player, language, cardHorizon\)/);
   assert.match(tileSource, /title=\{cardPrimaryNextTitle\}/);
   assert.match(tileSource, /title=\{cardAlternativeNextTitle\}/);
   assert.match(squadPlannerSource, /text-sky-700/);

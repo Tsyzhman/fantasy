@@ -110,6 +110,24 @@ Multiply each model's player goal and assist predictions once by the respective 
 
 Sports.ru Squad FO, Alt and their historical opponent comparisons store numeric round scores rounded to hundredths after summing full-precision fixtures. The player horizon adds the stored round values to hundredths. Desktop player-pool cells and their touch equivalents show exactly two fractional digits for numeric forecasts, including trailing zeroes. Unavailable comparisons retain the unavailable glyph. Sorting and filters use the numeric values, and the existing exports retain numeric forecast precision. The component snapshot version tracks these changes and uses the existing sequential upgrade path for READY revisions.
 
+<a name="calendar-forecast-horizon"></a>
+
+### Forecast horizon within the displayed calendar {#calendar-forecast-horizon}
+
+A selected horizon is a maximum. Sum the displayed, scheduled provider rounds
+from the selected starting round, up to that maximum. Use the resulting number
+of rounds in the column labels, detail views, sorting, filters and Excel. Keep
+the requested maximum in saved settings and squads so a newly published round
+can extend the forecast automatically. With no available rounds the forecast
+has no value.
+
+A scheduled round with no fixture for the player's team contributes zero. A
+missing projection for a scheduled fixture leaves that player's formula total
+unavailable. The internal Foontasy-style column uses stored forecasts matched
+by canonical match ID to the same calendar. Each fixture in a double is
+counted once in its round. External Foontasy continues to follow the current
+round contract.
+
 <a name="ffo-current-round"></a>
 
 ### Foontasy forecast for the displayed tour {#ffo-current-round}

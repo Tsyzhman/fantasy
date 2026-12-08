@@ -1,6 +1,6 @@
 
 import { type PlannerFixture, type TeamStrengthSide, type TeamStrengthBlock, type TeamStrengthProfile, type TeamStrengthProfiles, type TeamStrengthMatchInput, fixtureStrengthProjection, fixtureStrengthWithBookmaker, fillTeamStrengthStatsFromScore, addPromotedTeamStrengthProfiles, numericOrNull, poissonOver15Probability, fixtureOddsAreFresh, clamp } from "./squad-team-strength";
-import { buildFixtureComponentInputs, type PlannerRoundFixtures, type ComponentProjectionIndex, buildFormulaProjectionIndex, comparePlannerFixtures, countsAsFullFantasyMatch, friendStartingRows, fixtureTeamProjectionKey, fixturePlayerProjectionKey, fantasyPlannerPosition } from "./squad-projection";
+import { buildFixtureComponentInputs, type PlannerRoundFixtures, type ComponentProjectionIndex, buildFormulaProjectionIndex, comparePlannerFixtures, countsAsFullFantasyMatch, friendStartingRows, fixtureTeamProjectionKey, fixturePlayerProjectionKey, fantasyPlannerPosition, modelForecastPointsByRound } from "./squad-projection";
 
 export { type PlannerRoundFixtures, buildFormulaProjectionIndex, countsAsFullFantasyMatch, friendStartingRows, fantasyPlannerPosition } from "./squad-projection";
 
@@ -925,8 +925,11 @@ export async function loadFantasySquadPlannerData(
     isFpl
       ? Promise.resolve([])
       : prisma.fantasyModelForecast?.findMany({
-          where: { leagueId: league.leagueId, season: league.season, modelVersion: FANTASY_MODEL_VERSION, horizon: { in: [3, 5] } },
-          select: { playerId: true, horizon: true, points: true, status: true, calculatedAt: true }
+          where: {
+            leagueId: league.leagueId, season: league.season, modelVersion: FANTASY_MODEL_VERSION, horizon: { in: [3, 5] },
+            ...(options?.playerIds !== undefined ? { playerId: { in: options.playerIds } } : {})
+          },
+          select: { playerId: true, horizon: true, points: true, status: true, calculatedAt: true, breakdown: true }
         }) ?? Promise.resolve([]),
     loadBaltikaPlayerMetricsByName(prisma, sportsRuSeasons),
     isFpl && scopedContest
@@ -1337,6 +1340,9 @@ export async function loadFantasySquadPlannerData(
         // supplies projections for every round in the selected horizon.
         foontasyHorizonPoints: null,
         foontasyFetchedAt: foontasy?.fetchedAt.toISOString() ?? null,
+        modelRoundPoints: !isFpl && !options?.deferFormulaProjections
+          ? modelForecastPointsByRound(teamFixturesByRound, (modelT5 ?? modelT3)?.breakdown)
+          : undefined,
         modelT3Points: modelT3?.points ?? null,
         modelT5Points: modelT5?.points ?? null,
         modelT3Status: modelT3?.status ?? null,

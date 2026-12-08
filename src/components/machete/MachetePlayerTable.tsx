@@ -30,7 +30,7 @@ import {
   type MachetePlayerTableValueFilter
 } from "@/machete/machete-player-table-preferences";
 import { forecastPointsPerPrice } from "@/machete/fantasy-value-efficiency";
-import { nextAlternativeFantasyPoints, nextFantasyPoints, playerAlternativeHorizonPoints, playerHorizonPoints, type FantasyPlannerPlayer } from "@/machete/squad_logic";
+import { calendarForecastHorizon, nextAlternativeFantasyPoints, nextFantasyPoints, playerAlternativeHorizonPoints, playerHorizonPoints, type FantasyPlannerPlayer } from "@/machete/squad_logic";
 import { startingXiSelectionBlockReason, type StartingXiLimitCode } from "@/machete/starting-xi-limits";
 import { ClubStartIndicator } from "./ClubStartIndicator";
 
@@ -140,7 +140,12 @@ export function MachetePlayerTable({
   };
 }) {
   const language = useLanguage();
-  const [horizon, setHorizon] = useState<3 | 5 | 10>(5);
+  const [requestedHorizon, setHorizon] = useState<3 | 5 | 10>(5);
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon
+  const horizon = useMemo(() => players.reduce(
+    (longest, player) => Math.max(longest, playerTableForecastHorizon(player, requestedHorizon)),
+    0
+  ), [players, requestedHorizon]);
   const columns = useMemo(() => macheteColumns(players, language, horizon), [horizon, language, players]);
   const columnsByKey = useMemo(() => new Map(columns.map((column) => [column.key, column])), [columns]);
   const [visibleKeys, setVisibleKeys] = useState(defaultColumns);
@@ -216,12 +221,12 @@ export function MachetePlayerTable({
 
   useEffect(() => {
     if (!preferencesReady) return;
-    window.localStorage.setItem(storageKey, JSON.stringify({ version: 3, columns: visibleKeys, widths, horizon }));
+    window.localStorage.setItem(storageKey, JSON.stringify({ version: 3, columns: visibleKeys, widths, horizon: requestedHorizon }));
     const timeout = window.setTimeout(() => {
-      void savePlayerTableSettings({ version: 3, columns: visibleKeys, widths, horizon });
+      void savePlayerTableSettings({ version: 3, columns: visibleKeys, widths, horizon: requestedHorizon });
     }, 400);
     return () => window.clearTimeout(timeout);
-  }, [horizon, preferencesReady, visibleKeys, widths]);
+  }, [requestedHorizon, preferencesReady, visibleKeys, widths]);
 
   const activeFilterColumns = useMemo(() => [...fixedColumns, ...columns].filter((column) => filterIsActive(deferredFilters[column.key], column.numeric)), [columns, deferredFilters, fixedColumns]);
   const filteredPlayers = useMemo(() => players.filter((player) => activeFilterColumns.every((column) => valueMatches(column.value(player), deferredFilters[column.key] ?? emptyFilter, column.numeric))), [activeFilterColumns, deferredFilters, players]);
@@ -342,10 +347,10 @@ export function MachetePlayerTable({
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex items-center gap-2 whitespace-nowrap rounded border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700">
             <I18nText en="Forecast" ru="Прогноз" />
-            <select value={horizon} onChange={(event) => setHorizon(Number(event.target.value) as 3 | 5 | 10)} className="bg-transparent font-bold text-ink outline-none" aria-label={localizedText(language, "Forecast horizon", "Горизонт прогноза")}>
-              <option value={3}>{localizedText(language, "3 rounds", "3 тура")}</option>
-              <option value={5}>{localizedText(language, "5 rounds", "5 туров")}</option>
-              <option value={10}>{localizedText(language, "10 rounds", "10 туров")}</option>
+            <select value={requestedHorizon} onChange={(event) => setHorizon(Number(event.target.value) as 3 | 5 | 10)} className="bg-transparent font-bold text-ink outline-none" aria-label={localizedText(language, "Forecast horizon", "Горизонт прогноза")}>
+              <option value={3}>{localizedText(language, "Up to 3 rounds", "До 3 туров")}</option>
+              <option value={5}>{localizedText(language, "Up to 5 rounds", "До 5 туров")}</option>
+              <option value={10}>{localizedText(language, "Up to 10 rounds", "До 10 туров")}</option>
             </select>
           </label>
           <details className="relative">
@@ -496,9 +501,10 @@ export function machetePlayerCellTitle(column: Column, player: MachetePlayerRow,
     appendPlayerForecastMeta(lines, player, language);
   } else if (column.key === "forecastHorizonFp" || column.key === "alternativeForecastHorizon") {
     const points = column.key === "forecastHorizonFp" ? player.roundPoints ?? [] : player.alternativeRoundPoints ?? [];
-    const selected = points.slice(0, horizon).filter((point): point is number => typeof point === "number" && Number.isFinite(point));
+    const availableRounds = playerTableForecastHorizon(player, horizon);
+    const selected = Array.from({ length: availableRounds }, (_, index) => points[index] ?? null);
     lines.push(selected.length > 0
-      ? `${selected.map((point, index) => `T${index + 1} ${formatNumber(point, 2)}`).join(" + ")} = ${shown}`
+      ? `${selected.map((point, index) => `T${index + 1} ${formatNumber(point, 2)}`).join(" + ")}${value === null ? "" : " = " + shown}`
       : localizedText(language, "No round-by-round values are stored.", "Значения по отдельным турам не сохранены."));
     lines.push(localizedText(language, "Each round is forecast independently; the one-round value is not multiplied.", "Каждый тур прогнозируется отдельно; значение одного тура не умножается."));
   } else if (column.key === "fixtures") {
@@ -693,9 +699,15 @@ function playerNextForecast(player: MachetePlayerRow) {
   return nextFantasyPoints({ predictedFp: player.predictedFp ?? null, roundPoints: player.roundPoints });
 }
 
+function playerTableForecastHorizon(player: MachetePlayerRow, horizon: number) {
+  return calendarForecastHorizon(horizon, player.roundPoints?.length ?? 0);
+}
+
 function playerForecastHorizon(player: MachetePlayerRow, horizon: number) {
-  if (!player.roundPoints || player.roundPoints.length < horizon) return null;
-  return playerHorizonPoints({ roundPoints: player.roundPoints }, horizon);
+  const availableRounds = playerTableForecastHorizon(player, horizon);
+  return player.roundPoints && availableRounds > 0
+    ? playerHorizonPoints({ roundPoints: player.roundPoints }, availableRounds)
+    : null;
 }
 
 function playerNextAlternativeForecast(player: MachetePlayerRow) {
@@ -710,7 +722,7 @@ function playerAlternativeForecastHorizon(player: MachetePlayerRow, horizon: num
   return playerAlternativeHorizonPoints({
     alternativePredictedFp: player.alternativePredictedFp ?? null,
     alternativeRoundPoints: player.alternativeRoundPoints
-  }, horizon);
+  }, playerTableForecastHorizon(player, horizon));
 }
 
 function playerFixtureChips(player: MachetePlayerRow, horizon: number) {
@@ -727,18 +739,23 @@ function playerFixtureExportValue(player: MachetePlayerRow, horizon: number) {
   return fixtures.length > 0 ? fixtures.map((fixture) => fixture.title ?? fixture.label).join(" | ") : null;
 }
 
-function macheteColumns(players: MachetePlayerRow[], language: "en" | "ru", horizon: 3 | 5 | 10): Column[] {
+function macheteColumns(players: MachetePlayerRow[], language: "en" | "ru", horizon: number): Column[] {
+  const mixedHorizons = players.some((player) => player.roundPoints?.length && player.roundPoints.length < horizon);
+  const horizonLabel = {
+    en: horizon === 0 ? "" : (mixedHorizons ? " up to " : " ") + horizon + "R",
+    ru: horizon === 0 ? "" : (mixedHorizons ? " до " : " ") + horizon + "Т"
+  };
   const column = (key: string, en: string, ru: string, titleEn: string, titleRu: string, width: number, numeric: boolean, value: Column["value"]): Column => ({ key, label: localizedText(language, en, ru), title: localizedText(language, titleEn, titleRu), width, numeric, value });
   const base = [
     column("predictedFp", "FP 1R", "ФО 1Т", "Machete fantasy-points forecast for the next provider round. Every fixture in a double round is projected independently and summed.", "Прогноз фэнтези-очков Machete на следующий тур провайдера. Каждый матч двойного тура рассчитывается отдельно, затем результаты складываются.", 76, true, playerNextForecast),
     column("predictedFpPerPrice", "FP/price", "ФО/цена", "Next-round Machete forecast divided by the current Sports.ru price. Higher means more expected points per one price unit.", "Прогноз Machete на следующий тур, делённый на текущую цену Sports.ru. Чем выше значение, тем больше ожидаемых очков на одну единицу стоимости.", 82, true, (p) => forecastPointsPerPrice(playerNextForecast(p), p.price)),
-    column("forecastHorizonFp", `FP ${horizon}R`, `ФО ${horizon}Т`, `Sum of the Machete round forecasts for the next ${horizon} rounds. Double rounds are already combined inside their round.`, `Сумма прогнозов Machete на следующие ${horizon} туров. Матчи двойного тура уже объединены внутри соответствующего тура.`, 82, true, (p) => playerForecastHorizon(p, horizon)),
+    column("forecastHorizonFp", "FP" + horizonLabel.en, "ФО" + horizonLabel.ru, `Sum of the Machete round forecasts for the next ${horizon} rounds. Double rounds are already combined inside their round.`, `Сумма прогнозов Machete на следующие ${horizon} туров. Матчи двойного тура уже объединены внутри соответствующего тура.`, 82, true, (p) => playerForecastHorizon(p, horizon)),
     column("foontasy", "FFO", "ФФО", "Foontasy current-round forecast matched through the Sports.ru player identifier.", "Прогноз Foontasy на текущий тур, сопоставленный через идентификатор игрока Sports.ru.", 72, true, (p) => p.foontasyPoints ?? null),
     column("foontasyPerPrice", "FFO/price", "ФФО/цена", "Foontasy current-round forecast divided by the current Sports.ru price. Higher means more FFO per one price unit.", "Прогноз Foontasy на текущий тур, делённый на текущую цену Sports.ru. Чем выше значение, тем больше ФФО на одну единицу стоимости.", 86, true, (p) => forecastPointsPerPrice(p.foontasyPoints, p.price)),
     column("alternativePredictedFp", "Alt 1R", "Альт 1Т", "Alternative-formula forecast for the next provider round. Every fixture in a double round uses its own opponent and expected-minutes inputs before the results are summed.", "Прогноз по альтернативной формуле на следующий тур провайдера. В двойном туре каждый матч использует своего соперника и собственные входы ожидаемых минут, затем результаты складываются.", 78, true, playerNextAlternativeForecast),
     column("alternativePredictedFpPerPrice", "Alt/price", "Альт/цена", "Alternative next-round forecast divided by the current Sports.ru price. Higher means more Alt points per one price unit.", "Альтернативный прогноз на следующий тур, делённый на текущую цену Sports.ru. Чем выше значение, тем больше Альт-очков на одну единицу стоимости.", 86, true, (p) => forecastPointsPerPrice(playerNextAlternativeForecast(p), p.price)),
-    column("alternativeForecastHorizon", `Alt ${horizon}R`, `Альт ${horizon}Т`, `Sum of the alternative-formula forecasts for the next ${horizon} rounds. Missing projections remain empty rather than becoming zero.`, `Сумма прогнозов по альтернативной формуле на следующие ${horizon} туров. Отсутствующий прогноз остаётся пустым и не превращается в ноль.`, 86, true, (p) => playerAlternativeForecastHorizon(p, horizon)),
-    column("fixtures", `Opp ${horizon}R`, `Соп. ${horizon}Т`, `Upcoming opponents for the next ${horizon} rounds. H means home, A means away; colour shows fixture difficulty.`, `Соперники на следующие ${horizon} туров. H — дома, A — в гостях; цвет показывает сложность матча.`, 320, false, (p) => playerFixtureExportValue(p, horizon)),
+    column("alternativeForecastHorizon", "Alt" + horizonLabel.en, "Альт" + horizonLabel.ru, `Sum of the alternative-formula forecasts for the next ${horizon} rounds. Missing projections remain empty rather than becoming zero.`, `Сумма прогнозов по альтернативной формуле на следующие ${horizon} туров. Отсутствующий прогноз остаётся пустым и не превращается в ноль.`, 86, true, (p) => playerAlternativeForecastHorizon(p, horizon)),
+    column("fixtures", "Opp" + horizonLabel.en, "Соп." + horizonLabel.ru, `Upcoming opponents for the next ${horizon} rounds. H means home, A means away; colour shows fixture difficulty.`, `Соперники на следующие ${horizon} туров. H — дома, A — в гостях; цвет показывает сложность матча.`, 320, false, (p) => playerFixtureExportValue(p, horizon)),
     column("fantasyScore", "xFP", "xFP", "Machete expected fantasy points for the selected statistics window.", "Ожидаемые фэнтези-очки Machete по выбранному окну статистики.", 76, true, (p) => p.fantasyScore),
     column("scoringScore", "FP", "ФО", "Fantasy points recalculated from actual events in the selected window.", "Фэнтези-очки, пересчитанные по фактическим событиям выбранного окна.", 72, true, (p) => p.scoringScore ?? null),
     column("alternativeScore", "Alt", "Альт", "Alternative scoring formula result for the selected window.", "Результат альтернативной формулы по выбранному окну.", 72, true, (p) => p.alternativeScore ?? null),

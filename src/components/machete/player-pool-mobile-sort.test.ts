@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { FantasyPlannerPlayer } from "@/machete/squad_logic";
+import { calendarForecastHorizon, type FantasyPlannerPlayer } from "@/machete/squad_logic";
+import { modelForecastPointsByRound } from "@/machete/squad-projection";
 import {
   customPlayerPoolCell, customPlayerPoolColumnDisplay, customPlayerPoolColumnValue, playerPoolOptionalColumns, playerPoolSortOptions, playerPoolValueCellTitle,
   sortPlayerPoolRows, supportedPlayerPoolSort, type PlayerPoolOptionalColumn
@@ -72,6 +73,57 @@ test("forecast columns display and sort numeric hundredths for a round and a hor
   const second = player("second", { opponentAdjustedRoundPoints: [6.24] });
   const sort = { key: "opponentAdjustedFp", direction: "desc" } as const;
   assert.deepEqual(sortPlayerPoolRows([second, barco], sort, 1).map(({ playerId }) => playerId), ["barco", "second"]);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon */
+test("five-round columns use the displayed calendar for values, filters, sort and export", () => {
+  const match = (coreMatchId: string) => ({ coreMatchId });
+  const fixtures = [[match("first")], [], [match("third"), match("double")]];
+  const breakdown = [
+    { fixtureId: "before", points: 90 },
+    { fixtureId: "double", points: 1.75 },
+    { fixtureId: "third", points: 2 },
+    { fixtureId: "first", points: 3.5 },
+    { fixtureId: "after", points: 90 }
+  ];
+  const complete = player("complete", {
+    roundPoints: [4, 0, 7],
+    alternativeRoundPoints: [2.4, 0, 5.75],
+    opponentAdjustedRoundPoints: [3.8, 0, 7.3],
+    modelRoundPoints: modelForecastPointsByRound(fixtures, breakdown)
+  });
+  const incomplete = player("incomplete", {
+    roundPoints: [4, 0, 7],
+    alternativeRoundPoints: [null, 0, 5.75],
+    modelRoundPoints: modelForecastPointsByRound(fixtures, breakdown.filter(item => item.fixtureId !== "double"))
+  });
+  assert.equal(calendarForecastHorizon(5, 6), 5);
+  assert.equal(calendarForecastHorizon(5, 0), 0);
+  assert.deepEqual(complete.modelRoundPoints, [3.5, 0, 3.75]);
+  assert.deepEqual(incomplete.modelRoundPoints, [3.5, 0, null]);
+
+  const horizon = calendarForecastHorizon(5, fixtures.length);
+  const columns = playerPoolOptionalColumns([complete, incomplete], horizon, "ru");
+  for (const [key, label, expected] of [
+    ["horizonFp", "3Т ФО", 11],
+    ["alternativeHorizon", "Альт 3Т", 8.15],
+    ["opponentAdjustedHorizon", "ФО соп. 3Т", 11.1],
+    ["modelHorizon", "3Т ФФО", 7.25]
+  ] as const) {
+    assert.equal(columns.find(column => column.key === key)?.label, label);
+    assert.equal(customPlayerPoolColumnValue(key, complete, horizon), expected);
+    assert.equal(playerPoolExportCellValue(key, complete, horizon), expected);
+  }
+  assert.equal(customPlayerPoolColumnValue("alternativeHorizon", incomplete, horizon), null);
+  assert.equal(customPlayerPoolColumnValue("modelHorizon", incomplete, horizon), null);
+  assert.equal(customPlayerPoolColumnValue("horizonFp", complete, 0), null);
+  assert.ok(squadTableValueMatchesFilter(playerPoolExportCellValue("alternativeHorizon", complete, horizon), { minimum: "8", maximum: "9", query: "" }, true));
+  assert.deepEqual(sortPlayerPoolRows([incomplete, complete], { key: "alternativeHorizon", direction: "desc" }, horizon).map(row => row.playerId), ["complete", "incomplete"]);
+
+  const atNextRound = fantasyPlayerAtRoundOffset(complete, 1);
+  const twoRemaining = calendarForecastHorizon(5, fixtures.length - 1);
+  assert.equal(playerPoolExportCellValue("alternativeHorizon", atNextRound, twoRemaining), 5.75);
+  assert.equal(playerPoolExportCellValue("modelHorizon", atNextRound, twoRemaining), 3.75);
 });
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#research-forecasts */

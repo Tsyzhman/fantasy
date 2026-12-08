@@ -222,6 +222,7 @@ export type FantasyPlannerPlayer = {
   foontasyFetchedAt?: string | null;
   /** Provider-reported ownership share, percent of managers (0-100) or null. */
   ownershipPercent?: number | null;
+  modelRoundPoints?: Array<number | null>;
   modelT3Points?: number | null;
   modelT5Points?: number | null;
   modelT3Status?: string | null;
@@ -648,6 +649,11 @@ export function normalizeFantasyHorizon(value: unknown, options: readonly number
 
   if (!Number.isInteger(parsed) || parsed <= 0) return fallbackHorizon;
   return safeOptions.includes(parsed) ? parsed : fallbackHorizon;
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon */
+export function calendarForecastHorizon(requestedRounds: number, availableRounds: number) {
+  return Math.max(0, Math.min(requestedRounds, availableRounds));
 }
 
 export function countFantasySquadTransfers(
@@ -2586,10 +2592,13 @@ export function playerAlternativeHorizonPoints(
 }
 
 export function sumCompleteRoundForecasts(points: readonly (number | null)[] | undefined, horizon: number) {
-  const requestedHorizon = Math.max(1, horizon);
-  const values = points?.slice(0, requestedHorizon) ?? [];
-  if (values.length < requestedHorizon || values.some((value) => typeof value !== "number" || !Number.isFinite(value))) return null;
-  return roundForecastPoints((values as number[]).reduce((total, value) => total + value, 0));
+  if (!points || !Number.isInteger(horizon) || horizon <= 0 || points.length < horizon) return null;
+  let total = 0;
+  for (const value of points.slice(0, horizon)) {
+    if (typeof value !== "number" || !Number.isFinite(value)) return null;
+    total += value;
+  }
+  return roundForecastPoints(total);
 }
 
 export function fantasyCaptainMultiplier(selection: Pick<FantasySquadSelection, "isStarter" | "isCaptain">) {

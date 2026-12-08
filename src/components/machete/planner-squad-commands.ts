@@ -117,6 +117,7 @@ export function fantasyPlayerAtRoundOffset(player: FantasyPlannerPlayer, roundOf
     alternativeProjectionFormula: null,
     expectedMinutes: null,
     startProbability: null,
+    modelRoundPoints: player.modelRoundPoints?.slice(roundOffset),
     alternativeRoundPoints: player.alternativeRoundPoints?.slice(roundOffset),
     opponentAdjustedRoundPoints: player.opponentAdjustedRoundPoints?.slice(roundOffset),
     alternativeOpponentAdjustedRoundPoints: player.alternativeOpponentAdjustedRoundPoints?.slice(roundOffset),
