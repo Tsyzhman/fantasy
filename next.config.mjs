@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
+  // @spec spec://common/INFRA-006-continuous-deployment#runtime
+  // ExcelJS loads optional archive readers through Node.js.
+  serverExternalPackages: ["exceljs"],
   deploymentId: process.env.APP_RELEASE_COMMIT && process.env.APP_RELEASE_COMMIT !== "unknown" ? process.env.APP_RELEASE_COMMIT : undefined,
   outputFileTracingExcludes: {
     "/*": [
