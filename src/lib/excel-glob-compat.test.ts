@@ -17,7 +17,9 @@ test("ExcelJS archive glob consumers retain recursive matching and ignore behavi
     await mkdir(join(root, "nested"));
     await Promise.all(["one.txt", "nested/two.txt", "nested/skip.txt", "other.csv"].map(name => writeFile(join(root, name), "fixture")));
     const glob = utilsRequire("glob");
-    assert.deepEqual(glob.sync("**/*.txt", { cwd: root, ignore: "**/skip.txt", nodir: true }).sort(), ["nested/two.txt", "one.txt"]);
+    const globMatches = glob.sync("**/*.txt", { cwd: root, ignore: "**/skip.txt", nodir: true })
+      .map((name: string) => name.replaceAll("\\", "/"));
+    assert.deepEqual(globMatches.sort(), ["nested/two.txt", "one.txt"]);
     const readdirGlob = archiveRequire("readdir-glob");
     const matches = await new Promise<string[]>((resolve, reject) => {
       const names: string[] = [];

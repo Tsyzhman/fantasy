@@ -3,6 +3,7 @@
 ## 0.4.23 - 2026-12-08
 
 - Use the remaining scheduled rounds for Squad and player-table forecasts, including labels, filters and Excel.
+- Update the archive dependencies used for Excel workbooks.
 
 ## 0.4.22 - 2026-12-04
 

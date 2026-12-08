@@ -89,7 +89,6 @@
     "clsx": "^2.1.1",
     "exceljs": "^4.4.0",
     "lucide-react": "^0.468.0",
-    "minimatch": "file:vendor/minimatch-compat",
     "next": "^16.4.6",
     "node-html-parser": "7.0.1",
     "react": "^18.3.1",
@@ -119,9 +118,12 @@
   "overrides": {
     "brace-expansion": "$brace-expansion",
     "exceljs": {
-      "minimatch": "$minimatch"
+      "glob": "14.0.8",
+      "readdir-glob": "4.0.0",
+      "unzipper": "0.12.5"
     },
     "js-yaml": "4.3.2",
+    "minimatch@^11.0.0": "11.0.11",
     "nanoid": "3.3.18",
     "postcss": "8.5.25",
     "sharp": "0.35.5",
