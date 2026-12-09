@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import type { Prisma } from "@prisma/client";
 
+import { enqueueCurrentXiTeamsSnapshotRefresh } from "@/machete/fantasy-player-pool-refresh-queue";
+
 export type FantasyProviderRoundInput = {
   providerRoundId: string;
   ordinal: number;
@@ -48,6 +50,7 @@ const maximumProviderRoundOrdinal = 999_999;
 const duplicateCalendarStatus = "DUPLICATE_FIXTURE";
 
 /**
+ * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
  * Replaces one contest's provider schedule only after the complete payload has
  * passed duplicate and referential validation. The caller must run this inside
  * the same transaction as its provider snapshot (or an isolated transaction).
@@ -214,10 +217,20 @@ export async function replaceFantasyProviderSchedule(
 
   const retiredExactDuplicates = provider === "SPORTS_RU" ? await retireUnlinkedCalendarDuplicates(tx, input) : 0;
   const revision = fantasyProviderScheduleRevision(provider, input.rounds, input.fixtures, input.teamIds);
+  const previous = provider === "SPORTS_RU"
+    ? await tx.fantasyContest.findUnique({ where: { id: input.contestId }, select: { scheduleRevision: true } })
+    : null;
   await tx.fantasyContest.update({
     where: { id: input.contestId },
     data: { scheduleRevision: revision, scheduleSyncedAt: input.fetchedAt }
   });
+  if (provider === "SPORTS_RU" && previous?.scheduleRevision !== revision) {
+    await enqueueCurrentXiTeamsSnapshotRefresh(tx, {
+      leagueId: input.leagueId,
+      season: input.season,
+      teamIds: [...input.teamIds.values()].filter((teamId): teamId is bigint => teamId !== null)
+    });
+  }
   return {
     revision,
     rounds: input.rounds.length,

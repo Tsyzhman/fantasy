@@ -60,12 +60,16 @@ test("previous component projections are readable and require a full refresh bef
     startingXiTeamRevisions: {}
   };
   const previous = { id: "ready", metadata };
-  const current = { ...previous, metadata: { ...metadata, componentProjectionVersion: COMPONENT_PROJECTION_VERSION } };
+  const current = { ...previous, metadata: {
+    ...metadata, componentProjectionVersion: COMPONENT_PROJECTION_VERSION,
+    readiness: { sportsRuInputs: { scheduleRevision: "schedule-v1" } }
+  } };
   let ready = previous;
+  let scheduleRevision = "schedule-v1";
   const fullRefresh = new Error("reached full planner calculation");
   const prisma = {
     leagueSeason: { findMany: async () => [{ ...scope, league: { name: "Championship", country: "England" } }] },
-    fantasyContest: { findMany: async () => [{ ...scope, id: "contest" }] },
+    fantasyContest: { findMany: async () => [{ ...scope, id: "contest", scheduleRevision }] },
     fantasyPlayerPoolSnapshot: { findFirst: async () => ready },
     teamPlayerSeason: { findMany: async () => [] },
     ingestionJob: { findMany: async () => { throw fullRefresh; } }
@@ -83,6 +87,17 @@ test("previous component projections are readable and require a full refresh bef
   assert.equal(upToDate.snapshots, 0);
   assert.deepEqual(upToDate.failed, []);
   assert.equal(await refreshCurrentXiTeamsSnapshot(prisma, teamRefresh), current);
+
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+  scheduleRevision = "schedule-v2";
+  await assert.rejects(refreshCurrentXiTeamsSnapshot(prisma, teamRefresh), fullRefresh);
+  const staleCalendar = await refreshFantasyPlayerPoolSnapshots(prisma, { ...scope, onlyMissing: true });
+  assert.equal(staleCalendar.failed.length, 1);
+  assert.match(staleCalendar.failed[0].error, /reached full planner calculation/);
+
+  ready = { ...current, metadata: { ...current.metadata, providerScheduleRevision: scheduleRevision } };
+  assert.equal(await refreshCurrentXiTeamsSnapshot(prisma, teamRefresh), ready);
+  assert.deepEqual((await refreshFantasyPlayerPoolSnapshots(prisma, { ...scope, onlyMissing: true })).failed, []);
 });
 
 test("a new flag event arriving during a calculation survives acknowledgment even at the same timestamp", async () => {

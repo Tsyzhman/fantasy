@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.29 - 2026-12-09
+
+- Rebuild the affected Sports.ru transfer pool after its calendar revision changes, including when a tour starts.
+- Recover outdated calendar snapshots on worker startup.
+
 ## 0.4.28 - 2026-12-09
 
 - Accept official FPL auto-substitution flags and restore missing results from the last five finalized gameweeks.

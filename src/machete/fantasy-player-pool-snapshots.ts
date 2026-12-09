@@ -35,6 +35,7 @@ export type FantasyPlayerPoolSnapshotVariant = typeof FANTASY_PLAYER_POOL_SNAPSH
 export type FantasyPlayerPoolSnapshotMetadata = {
   version: typeof FANTASY_PLAYER_POOL_SNAPSHOT_METADATA_VERSION;
   providerIdentityVersion?: 1;
+  providerScheduleRevision?: string | null;
   componentProjectionVersion?: number;
   rotationRiskVersion?: typeof ROTATION_RISK_VERSION;
   rotationRiskExpiresAt?: string;
@@ -63,6 +64,7 @@ export type FantasyPlayerPoolSnapshotRefreshResult = {
 
 type SnapshotScope = {
   contestId: string;
+  scheduleRevision: string | null;
   league: SharedLeagueSeasonOption;
 };
 
@@ -102,6 +104,7 @@ export async function refreshFantasyPlayerPoolSnapshots(
           // Upgrade old projections in the sequential worker.
           if (fantasyPlayerPoolSnapshotHasFixtureCalendar(existing?.metadata)
             && metadata?.providerIdentityVersion === 1
+            && snapshotUsesProviderSchedule(metadata, scope.scheduleRevision)
             && metadata.componentProjectionVersion === COMPONENT_PROJECTION_VERSION
             && fantasyPlayerPoolSnapshotHasCurrentRotationRisk(existing?.metadata)) continue;
         }
@@ -160,7 +163,11 @@ export async function buildAndPublishFantasyPlayerPoolSnapshot(
       variant,
       sourceXiRevision: xiAfter.revision,
       players,
-      metadata: { ...fantasyPlayerPoolSnapshotMetadata(data, dataFreshness), startingXiTeamRevisions: xiAfter.teamRevisions }
+      metadata: {
+        ...fantasyPlayerPoolSnapshotMetadata(data, dataFreshness),
+        providerScheduleRevision: scope.scheduleRevision,
+        startingXiTeamRevisions: xiAfter.teamRevisions
+      }
     });
   }
   throw new Error("Fantasy player-pool snapshot could not reach a stable starting-XI revision.");
@@ -209,6 +216,7 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
   if (
     !previousMetadata?.startingXiTeamRevisions ||
     previousMetadata.providerIdentityVersion !== 1 ||
+    !snapshotUsesProviderSchedule(previousMetadata, scope.scheduleRevision) ||
     previousMetadata.componentProjectionVersion !== COMPONENT_PROJECTION_VERSION ||
     !fantasyPlayerPoolSnapshotHasCurrentRotationRisk(previous.metadata)
   ) {
@@ -408,6 +416,14 @@ export function parseFantasyPlayerPoolSnapshotMetadata(value: unknown): FantasyP
   };
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+function snapshotUsesProviderSchedule(metadata: FantasyPlayerPoolSnapshotMetadata, revision: string | null) {
+  const published = metadata.providerScheduleRevision === undefined
+    ? metadata.readiness.sportsRuInputs?.scheduleRevision ?? null
+    : metadata.providerScheduleRevision;
+  return published === revision;
+}
+
 export function fantasyPlayerPoolSnapshotHasFixtureCalendar(value: unknown): boolean {
   const metadata = parseFantasyPlayerPoolSnapshotMetadata(value);
   const calendar = parseFantasyFixtureCalendar(metadata?.fixtureCalendar);
@@ -505,6 +521,19 @@ function startingXiFreshnessFromTeams(
   };
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+async function requireCurrentProviderSchedule(tx: Prisma.TransactionClient, scope: SnapshotScope) {
+  const [contest] = await tx.$queryRaw<Array<{ scheduleRevision: string | null }>>`
+    SELECT schedule_revision AS "scheduleRevision"
+    FROM sports_ru_fantasy_contests
+    WHERE id = ${scope.contestId}
+    FOR SHARE
+  `;
+  if (!contest || contest.scheduleRevision !== scope.scheduleRevision) {
+    throw new Error("Provider calendar advanced before snapshot publication.");
+  }
+}
+
 async function publishFullFantasyPlayerPoolSnapshot(
   prisma: PrismaClient,
   input: {
@@ -527,6 +556,7 @@ async function publishFullFantasyPlayerPoolSnapshot(
     if (await loadFantasyStartingXiRevision(tx, input.scope.league) !== input.sourceXiRevision) {
       throw new Error("Starting XI advanced before snapshot publication; stale revision was not published.");
     }
+    await requireCurrentProviderSchedule(tx, input.scope);
     const created = await tx.fantasyPlayerPoolSnapshot.create({
       data: {
         id: snapshotId,
@@ -594,6 +624,7 @@ async function publishIncrementalTeamsFantasyPlayerPoolSnapshot(
     if (await loadFantasyStartingXiRevision(tx, input.scope.league) !== input.sourceXiRevision) {
       throw new Error("Starting XI advanced before team snapshot publication; stale revision was not published.");
     }
+    await requireCurrentProviderSchedule(tx, input.scope);
     await tx.fantasyPlayerPoolSnapshot.create({
       data: {
         id: snapshotId,
@@ -685,7 +716,7 @@ async function loadFantasyPlayerPoolSnapshotScopes(
       provider: "SPORTS_RU",
       OR: fantasySeasons.map((row) => ({ leagueId: row.leagueId, season: row.season }))
     },
-    select: { id: true, leagueId: true, season: true }
+    select: { id: true, leagueId: true, season: true, scheduleRevision: true }
   });
   const contestByScope = new Map(contests.map((contest) => [`${contest.leagueId}:${contest.season}`, contest]));
   return fantasySeasons.flatMap((row): SnapshotScope[] => {
@@ -695,6 +726,7 @@ async function loadFantasyPlayerPoolSnapshotScopes(
     const country = row.country ?? row.league.country;
     return [{
       contestId: contest.id,
+      scheduleRevision: contest.scheduleRevision,
       league: {
         leagueId: row.leagueId,
         season: row.season,

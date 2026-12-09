@@ -167,6 +167,14 @@ remaining kickoff to order Sports.ru tours, retains completed fixtures in the
 first active tour, and refreshes older published calendars that have a dated
 tour out of order.
 
+Commit a change to the Sports.ru calendar revision and its existing snapshot
+refresh requests in the same transaction. The worker rebuilds the affected
+league's forecasts when its published calendar revision differs, even when
+the teams' starting lineups did not change. At startup, refresh published
+pools left behind by a calendar update. Re-importing the same revision does
+not schedule another rebuild. Preserve the previous pool if the calendar
+changes again before publication.
+
 The official FPL planner checks its separately synchronized contest calendar
 and price roster. Require current official fixtures with canonical match
 bindings, at least 11 mapped players per upcoming club, and confirmed results

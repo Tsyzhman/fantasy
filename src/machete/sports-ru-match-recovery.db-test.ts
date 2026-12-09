@@ -149,7 +149,8 @@ test("verified Sports.ru protocols repair missing matches and unblock only a cur
     assert.equal(plannerReadinessBlocksForecastActions(outdatedRoster), true);
   });
 
-test("the verified calendar retires only an unlinked, empty duplicate and preserves its identity",
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+test("the verified calendar retires only an empty duplicate and queues changed revisions",
   { skip: !process.env.DATABASE_URL },
   async (t) => {
     const leagueId = BigInt("0x" + randomUUID().slice(0, 8));
@@ -161,6 +162,7 @@ test("the verified calendar retires only an unlinked, empty duplicate and preser
     const scheduled = new Date(+kickoff + 18 * 3_600_000);
     await prisma.coreLeague.create({ data: { id: leagueId, name: "Duplicate calendar league", source: "test" } });
     t.after(async () => {
+      await prisma.fantasyPlayerPoolRefreshRequest.deleteMany({ where: { leagueId, season } });
       await prisma.rawMatchPayload.deleteMany({ where: { matchId: observed } });
       await prisma.coreMatch.deleteMany({ where: { leagueId, season } });
       await prisma.coreLeague.delete({ where: { id: leagueId } });
@@ -191,8 +193,21 @@ test("the verified calendar retires only an unlinked, empty duplicate and preser
       contestId: contest.id, leagueId, season, provider: "SPORTS_RU", fetchedAt: now, rounds: [round], fixtures: [fixture],
       teamIds: new Map([["home", home], ["away", away]])
     }));
-    assert.equal((await sync()).retiredExactDuplicates, 1);
+    const requests = () => prisma.fantasyPlayerPoolRefreshRequest.findMany({
+      where: { leagueId, season }, orderBy: { teamId: "asc" }, select: { teamId: true, requestToken: true }
+    });
+    const first = await sync();
+    assert.equal(first.retiredExactDuplicates, 1);
+    const firstRequests = await requests();
+    assert.deepEqual(firstRequests.map(row => row.teamId), [home, away]);
     assert.equal((await sync()).retiredExactDuplicates, 0);
+    assert.deepEqual(await requests(), firstRequests);
+
+    round.status = "IN_PROGRESS";
+    assert.notEqual((await sync()).revision, first.revision);
+    const updatedRequests = await requests();
+    assert.deepEqual(updatedRequests.map(row => row.teamId), [home, away]);
+    assert.ok(updatedRequests.every((row, index) => row.requestToken !== firstRequests[index].requestToken));
     const rows = await prisma.coreMatch.findMany({ where: { leagueId, season }, orderBy: { id: "asc" } });
     assert.deepEqual(rows.map(row => [row.id, row.cancelled, row.status]), [
       [kept, false, "SCHEDULED"], [duplicate, true, "DUPLICATE_FIXTURE"], [observed, false, "SCHEDULED"]
