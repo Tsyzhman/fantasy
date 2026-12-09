@@ -90,7 +90,7 @@ test("FPL public sync is fail-closed and never mutates shared starter flags", ()
   assert.doesNotMatch(fplScoreSync, /isStarter\s*:/);
   assert.match(fplScoreSync, /fantasyProviderPlayerMatchScore/);
   assert.match(fplScoreSync, /FPL_EVENT_LIVE_URL/);
-  assert.match(fplScoreSync, /latestFinalizedFplGameweek/);
+  assert.match(fplScoreSync, /finalizedFplGameweeks\(events, now\)/);
   assert.match(fplPriceSync, /resolveFplMappings\(tx, contest\.id/);
   assert.match(fplPriceSync, /where: \{[\s\S]*contestId,[\s\S]*provider: FPL_PROVIDER/);
   assert.doesNotMatch(fplPriceSync, /coreLeague\.(create|upsert)/);
