@@ -310,6 +310,7 @@ function positiveInteger(value: number | undefined, fallback: number) {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 async function syncSportsRuProviderSchedule(
   prisma: PrismaClient,
   input: {
@@ -405,7 +406,7 @@ async function syncSportsRuProviderSchedule(
       fixtures: providerSchedule.fixtures,
       teamIds
     });
-  });
+  }, { timeout: 60_000, maxWait: 10_000 });
 }
 
 function addTeamCandidate(map: Map<string, Map<bigint, number>>, key: string, teamId: bigint) {

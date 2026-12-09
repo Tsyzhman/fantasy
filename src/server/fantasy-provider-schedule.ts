@@ -45,6 +45,7 @@ type CoreScheduleMatch = {
 
 const fixtureMatchToleranceMs = 7 * 24 * 60 * 60 * 1_000;
 const maximumProviderRoundOrdinal = 999_999;
+const duplicateCalendarStatus = "DUPLICATE_FIXTURE";
 
 /**
  * Replaces one contest's provider schedule only after the complete payload has
@@ -63,7 +64,8 @@ export async function replaceFantasyProviderSchedule(
   const coreMatches = await tx.coreMatch.findMany({
     where: {
       leagueId: input.leagueId,
-      season: { in: [...new Set([input.season, ...(input.seasonAliases ?? [])])] }
+      season: { in: [...new Set([input.season, ...(input.seasonAliases ?? [])])] },
+      OR: [{ cancelled: false }, { status: null }, { status: { not: duplicateCalendarStatus } }]
     },
     select: { id: true, homeTeamId: true, awayTeamId: true, matchDate: true }
   });
@@ -210,6 +212,7 @@ export async function replaceFantasyProviderSchedule(
     });
   }
 
+  const retiredExactDuplicates = provider === "SPORTS_RU" ? await retireUnlinkedCalendarDuplicates(tx, input) : 0;
   const revision = fantasyProviderScheduleRevision(provider, input.rounds, input.fixtures, input.teamIds);
   await tx.fantasyContest.update({
     where: { id: input.contestId },
@@ -221,8 +224,40 @@ export async function replaceFantasyProviderSchedule(
     fixtures: input.fixtures.length,
     matchedFixtures,
     teamMappedFixtures,
-    unmatchedFixtures
+    unmatchedFixtures,
+    retiredExactDuplicates
   };
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+function retireUnlinkedCalendarDuplicates(tx: Prisma.TransactionClient, input: FantasyProviderScheduleInput) {
+  // An exact provider kickoff can be represented by an extra midnight stub
+  // while the already linked canonical match carries an earlier published time.
+  return tx.$executeRaw`
+    UPDATE matches extra SET cancelled = true, status = ${duplicateCalendarStatus}, updated_at = CURRENT_TIMESTAMP
+    FROM fantasy_provider_fixtures f JOIN matches kept ON kept.id = f.match_id
+    WHERE f.contest_id = ${input.contestId} AND f.provider = 'SPORTS_RU'
+      AND f.status = 'NOT_STARTED' AND f.mapping_status = 'MATCHED' AND f.kickoff_at > CURRENT_TIMESTAMP
+      AND kept.league_id = ${input.leagueId} AND kept.season = ${input.season}
+      AND NOT kept.started AND NOT kept.finished AND NOT kept.cancelled AND kept.match_date > CURRENT_TIMESTAMP
+      AND kept.home_team_id = f.home_team_id AND kept.away_team_id = f.away_team_id
+      AND kept.match_date::date = f.kickoff_at::date
+      AND extra.id <> kept.id AND extra.league_id = kept.league_id AND extra.season = kept.season
+      AND extra.home_team_id = kept.home_team_id AND extra.away_team_id = kept.away_team_id
+      AND extra.round = kept.round AND extra.match_date = f.kickoff_at AND extra.status = 'SCHEDULED'
+      AND NOT extra.started AND NOT extra.finished AND NOT extra.cancelled
+      AND extra.home_score IS NULL AND extra.away_score IS NULL AND extra.raw_received_at IS NULL AND extra.normalized_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM fantasy_provider_fixtures other WHERE other.match_id = extra.id)
+      AND NOT EXISTS (SELECT 1 FROM raw_match_payloads raw WHERE raw.match_id = extra.id)
+      AND NOT EXISTS (SELECT 1 FROM match_team_stats stats WHERE stats.match_id = extra.id)
+      AND NOT EXISTS (SELECT 1 FROM match_player_stats stats WHERE stats.match_id = extra.id)
+      AND NOT EXISTS (SELECT 1 FROM match_events events WHERE events.match_id = extra.id)
+      AND NOT EXISTS (SELECT 1 FROM match_shots shots WHERE shots.match_id = extra.id)
+      AND NOT EXISTS (SELECT 1 FROM fixture_odds_snapshots odds WHERE odds.match_id = extra.id)
+      AND NOT EXISTS (SELECT 1 FROM fantasy_points points WHERE points.match_id = extra.id)
+      AND NOT EXISTS (SELECT 1 FROM fantasy_point_breakdown points WHERE points.match_id = extra.id)
+      AND NOT EXISTS (SELECT 1 FROM fantasy_provider_player_match_scores scores WHERE scores.match_id = extra.id)
+  `;
 }
 
 export function validateFantasyProviderSchedule(

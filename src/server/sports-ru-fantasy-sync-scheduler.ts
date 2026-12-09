@@ -94,7 +94,9 @@ export async function runSportsRuFantasySyncNow(
             mapping: result.mapping,
             deletedStalePrices: result.deletedStalePrices
           });
-          logger.info("Sports.ru fantasy prices synchronized.", { ...fields, trigger, mapping: result.mapping, deletedStalePrices: result.deletedStalePrices });
+          logger.info("Sports.ru fantasy prices synchronized.", {
+            ...fields, trigger, mapping: result.mapping, deletedStalePrices: result.deletedStalePrices, schedule: result.schedule
+          });
           if (result.status === "SYNCED") {
             try {
               const recovery = await recoverSportsRuMatchStats(prisma, scope, result.seasonId);

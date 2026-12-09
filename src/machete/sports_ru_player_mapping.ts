@@ -231,7 +231,7 @@ export async function reconcileSportsRuFantasyTeamAssignments(
       refreshedSelections,
       skippedManualTeamOverrides: lockedPriceIds.size
     };
-  });
+  }, { timeout: 60_000, maxWait: 10_000 });
 }
 
 // Sports.ru exposes localized club names while FotMob keeps the provider's

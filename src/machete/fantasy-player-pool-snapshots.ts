@@ -410,7 +410,13 @@ export function parseFantasyPlayerPoolSnapshotMetadata(value: unknown): FantasyP
 
 export function fantasyPlayerPoolSnapshotHasFixtureCalendar(value: unknown): boolean {
   const metadata = parseFantasyPlayerPoolSnapshotMetadata(value);
-  return parseFantasyFixtureCalendar(metadata?.fixtureCalendar) !== null;
+  const calendar = parseFantasyFixtureCalendar(metadata?.fixtureCalendar);
+  if (!calendar) return false;
+  const kickoffs = calendar.rounds.flatMap(round => {
+    const kickoff = Date.parse(round.startsAt ?? "");
+    return Number.isFinite(kickoff) ? [kickoff] : [];
+  });
+  return kickoffs.every((kickoff, index) => index === 0 || kickoff >= kickoffs[index - 1]);
 }
 
 /** @spec spec://modules/machete/FEAT-004-rotation-risk#contracts */

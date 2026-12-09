@@ -1788,6 +1788,28 @@ test("squad planner advances past a finished Sports.ru tour with a leftover unpl
   assert.equal(result.rounds.some((round) => round.id === closedTour), false);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+test("the nearest Sports.ru tour comes first when an advanced fixture put a late tour ahead", () => {
+  const may = fantasyProviderRoundKey("SPORTS_RU", 16, "2346");
+  const december = fantasyProviderRoundKey("SPORTS_RU", 17, "2328");
+  const advanced = Object.assign(
+    match({ id: "advanced", round: "34", date: "2026-12-06T15:45:00.000Z", homeTeamId: "1", awayTeamId: "2" }),
+    { providerRoundId: may, providerRoundOrdinal: 16, providerRoundStatus: "IN_PROGRESS", cancelled: true }
+  );
+  const late = Object.assign(
+    match({ id: "late", round: "34", date: "2027-05-23T12:30:00.000Z", homeTeamId: "1", awayTeamId: "3" }),
+    { providerRoundId: may, providerRoundOrdinal: 16, providerRoundStatus: "IN_PROGRESS" }
+  );
+  const next = Object.assign(
+    match({ id: "next", round: "16", date: "2026-12-12T15:30:00.000Z", homeTeamId: "1", awayTeamId: "4" }),
+    { providerRoundId: december, providerRoundOrdinal: 17, providerRoundStatus: "OPENED" }
+  );
+  const plan = buildPlannerRoundFixtures([advanced, late, next], new Date("2026-12-09T18:00:00.000Z"));
+  assert.deepEqual(plan.rounds.map(round => [round.id, round.startsAt]), [
+    [december, "2026-12-12T15:30:00.000Z"], [may, "2027-05-23T12:30:00.000Z"]
+  ]);
+});
+
 test("squad planner retains completed fixtures in an active split round", () => {
   const completed = match({ id: "1", round: "12", date: "2026-05-21T17:00:00.000Z", homeTeamId: "10", awayTeamId: "20" });
   completed.finished = true;

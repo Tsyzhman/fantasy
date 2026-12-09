@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.27 - 2026-12-09
+
+- Recover closed Sports.ru matches during an active tour and keep all confirmed starting players.
+- Complete large Sports.ru schedule imports and retire verified unlinked duplicate fixtures.
+- Open the Sports.ru tour with the earliest remaining kickoff and verify official FPL forecast inputs against its own contest.
+
 ## 0.4.26 - 2026-12-09
 
 - Restore Squad forecasts when Sports.ru confirms both starting lineups and some substitutes lack player mappings.

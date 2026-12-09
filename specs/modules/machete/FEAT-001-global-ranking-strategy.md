@@ -128,7 +128,7 @@ by canonical match ID to the same calendar. Each fixture in a double is
 counted once in its round. External Foontasy continues to follow the current
 round contract.
 
-### Verified inputs for Sports.ru Squad {#forecast-input-readiness}
+### Verified inputs for football Squad {#forecast-input-readiness}
 
 The calendar and current roster come from the successfully synchronized
 Sports.ru contest. When the latest FotMob import cannot attest to the season,
@@ -141,9 +141,11 @@ coverage thresholds and source failure available in operational diagnostics.
 The planner shows the actual missing input when it blocks forecast actions.
 
 After a successful Sports.ru calendar sync, the existing cycle can recover
-missing match statistics from up to three finished tours. A protocol must
-confirm the fixture, teams, kickoff, score and both starting XIs. All starters
-must resolve to distinct canonical players on their side. Retain the complete
+missing match statistics from closed fixtures in up to three active or finished
+tours. A protocol must confirm the fixture, teams, kickoff, score and both
+starting XIs. All starters must resolve to distinct canonical players on their
+side. A reviewed identity uses an existing player under the verified club and
+season and requires the provider's observed birth date. Retain the complete
 source protocol when an appearing substitute lacks a confirmed player mapping.
 Normalize the confirmed players and require at least 11 played records per team.
 Publish each box score and its forecast refresh request atomically. Retry a
@@ -151,8 +153,26 @@ transient database failure once with a bounded transaction and continue the
 remaining fixtures. Compare the observed calendar revision and match stats
 against the published forecast pool before using the fallback. A repeat
 preserves existing data and a later full FotMob protocol can replace the
-fallback. Recovery creates no new canonical matches or identities and never
-edits the fixture calendar.
+fallback. Recovery uses existing canonical matches and player identities.
+Update a canonical kickoff by up to six hours only when the two independently
+linked Sports.ru and official FPL fixtures confirm the same kickoff and are
+both closed.
+
+A validated Sports.ru calendar import uses a bounded transaction and can retire
+an unlinked future duplicate. Require the exact provider kickoff, league,
+season, round, home and away teams and the same calendar date as the linked
+canonical match. Retire only a scheduled record without dependent data. Keep
+its identity and the matched fixture reference. The planner uses the nearest
+remaining kickoff to order Sports.ru tours, retains completed fixtures in the
+first active tour, and refreshes older published calendars that have a dated
+tour out of order.
+
+The official FPL planner checks its separately synchronized contest calendar
+and price roster. Require current official fixtures with canonical match
+bindings, at least 11 mapped players per upcoming club, and confirmed results
+and player minutes for completed matches. The 13-hour freshness limit covers
+the twice-daily FPL sync. Preserve the upstream import and audit signals for
+diagnosis.
 
 This check applies to the forecast data used by Squad. A future target still
 needs its own evidence of a player's projected start for a new transfer.

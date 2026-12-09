@@ -2,7 +2,8 @@
 import type { PrismaClient } from "@prisma/client";
 
 import { ExpiringPromiseCache } from "@/lib/expiring-promise-cache";
-import { plannerReadinessBlocksForecastActions, type PlannerReadiness } from "./planner_readiness";
+import { FPL_LEAGUE_ID, FPL_PROVIDER, FPL_SEASON } from "@/lib/providers/fpl";
+import { plannerReadinessBlocksForecastActions, type PlannerReadiness, type VerifiedPlannerInputs } from "./planner_readiness";
 import { sportsRuFantasyPriceHealthThresholds } from "./sports_ru_fantasy_config";
 
 type Scope = { contestId: string; leagueId: bigint; season: string };
@@ -18,51 +19,73 @@ type ObservedInputs = {
 };
 
 const inputsCache = new ExpiringPromiseCache<string, ObservedInputs | null>(16);
+const fplMaximumInputAgeHours = 13;
 
-export async function withSportsRuPlannerInputs(
+export function withSportsRuPlannerInputs(
   db: PrismaClient,
   readiness: PlannerReadiness,
   scope: Scope,
-  snapshot?: Pick<NonNullable<PlannerReadiness["sportsRuInputs"]>, "scheduleRevision" | "matchStatsAt"> | null
+  snapshot?: Pick<VerifiedPlannerInputs, "scheduleRevision" | "matchStatsAt"> | null
+) {
+  return withVerifiedPlannerInputs(db, readiness, scope, "SPORTS_RU", snapshot);
+}
+
+export function withFplPlannerInputs(db: PrismaClient, readiness: PlannerReadiness, scope: Scope) {
+  if (scope.leagueId !== FPL_LEAGUE_ID || scope.season !== FPL_SEASON) return Promise.resolve(readiness);
+  return withVerifiedPlannerInputs(db, readiness, scope, FPL_PROVIDER);
+}
+
+async function withVerifiedPlannerInputs(
+  db: PrismaClient,
+  readiness: PlannerReadiness,
+  scope: Scope,
+  provider: "SPORTS_RU" | typeof FPL_PROVIDER,
+  snapshot?: Pick<VerifiedPlannerInputs, "scheduleRevision" | "matchStatsAt"> | null
 ): Promise<PlannerReadiness> {
   if (!Array.isArray(readiness.reasons) || !plannerReadinessBlocksForecastActions({ reasons: readiness.reasons })) return readiness;
 
-  const key = JSON.stringify([scope.contestId, String(scope.leagueId), scope.season]);
+  const key = JSON.stringify([provider, scope.contestId, String(scope.leagueId), scope.season]);
   const observed = snapshot === undefined
-    ? await readSportsRuPlannerInputs(db, scope)
-    : await inputsCache.getOrCreate(key, 60_000, () => readSportsRuPlannerInputs(db, scope));
-  if (!observed) return readiness;
+    ? await readVerifiedPlannerInputs(db, scope, provider)
+    : await inputsCache.getOrCreate(key, 60_000, () => readVerifiedPlannerInputs(db, scope, provider));
+  if (!observed) return { ...readiness, fplInputs: undefined, sportsRuInputs: undefined };
   const calendarVerified = observed.calendarFresh && observed.upcoming > 0
     && observed.invalidUpcoming === 0 && observed.canonicalUpcomingMissing === 0;
   const matchStatsAt = observed.latestMatchStatsAt?.toISOString() ?? null;
   const poolRequiresRefresh = snapshot !== undefined && (
     snapshot?.scheduleRevision !== observed.scheduleRevision || snapshot?.matchStatsAt !== matchStatsAt
   );
+  const inputs = {
+    scheduleRevision: observed.scheduleRevision,
+    matchStatsAt,
+    calendarVerified,
+    upcoming: observed.upcoming,
+    rosterFresh: observed.rosterFresh,
+    missingMatchStats: observed.missingMatchStats,
+    poolRequiresRefresh,
+    verified: calendarVerified && observed.rosterFresh && observed.missingMatchStats === 0 && !poolRequiresRefresh
+  };
   return {
     ...readiness,
-    sportsRuInputs: {
-      scheduleRevision: observed.scheduleRevision,
-      matchStatsAt,
-      calendarVerified,
-      upcoming: observed.upcoming,
-      rosterFresh: observed.rosterFresh,
-      missingMatchStats: observed.missingMatchStats,
-      poolRequiresRefresh,
-      verified: calendarVerified && observed.rosterFresh && observed.missingMatchStats === 0 && !poolRequiresRefresh
-    }
+    fplInputs: provider === FPL_PROVIDER ? inputs : undefined,
+    sportsRuInputs: provider === "SPORTS_RU" ? inputs : undefined
   };
 }
 
-async function readSportsRuPlannerInputs(db: PrismaClient, scope: Scope) {
+async function readVerifiedPlannerInputs(db: PrismaClient, scope: Scope, provider: "SPORTS_RU" | typeof FPL_PROVIDER) {
   const now = new Date();
-  const oldest = new Date(+now - sportsRuFantasyPriceHealthThresholds().maximumAgeHours * 3_600_000);
+  const isFpl = provider === FPL_PROVIDER;
+  const maximumAgeHours = isFpl ? fplMaximumInputAgeHours : sportsRuFantasyPriceHealthThresholds().maximumAgeHours;
+  const oldest = new Date(+now - maximumAgeHours * 3_600_000);
   const overdue = new Date(+now - 6 * 3_600_000);
+  const openStatus = isFpl ? "SCHEDULED" : "NOT_STARTED";
+  const closedStatus = isFpl ? "FINISHED" : "CLOSED";
   const [observed] = await db.$queryRaw<ObservedInputs[]>`
     WITH contest AS (
       SELECT id, schedule_revision, schedule_synced_at, last_synced_at
       FROM sports_ru_fantasy_contests
       WHERE id = ${scope.contestId} AND league_id = ${scope.leagueId} AND season = ${scope.season}
-        AND provider = 'SPORTS_RU'
+        AND provider = ${provider}
     ), fixtures AS (
       SELECT f.status, f.kickoff_at, f.match_id, f.home_team_id, f.away_team_id,
         COALESCE(r.id IS NOT NULL AND m.id IS NOT NULL AND NOT m.cancelled
@@ -70,20 +93,20 @@ async function readSportsRuPlannerInputs(db: PrismaClient, scope: Scope) {
           AND f.home_team_id <> f.away_team_id AND f.mapping_status = 'MATCHED', false) AS correctly_mapped,
         m.finished AND m.home_score IS NOT NULL AND m.away_score IS NOT NULL AS finished
       FROM contest c
-      JOIN fantasy_provider_fixtures f ON f.contest_id = c.id AND f.provider = 'SPORTS_RU'
-      LEFT JOIN fantasy_provider_rounds r ON r.id = f.round_id AND r.contest_id = c.id AND r.provider = 'SPORTS_RU'
+      JOIN fantasy_provider_fixtures f ON f.contest_id = c.id AND f.provider = ${provider}
+      LEFT JOIN fantasy_provider_rounds r ON r.id = f.round_id AND r.contest_id = c.id AND r.provider = ${provider}
       LEFT JOIN matches m ON m.id = f.match_id AND m.league_id = ${scope.leagueId} AND m.season = ${scope.season}
       WHERE COALESCE(f.status, '') NOT IN ('CANCELLED', 'POSTPONED')
     ), upcoming_teams AS (
-      SELECT home_team_id AS team_id FROM fixtures WHERE status = 'NOT_STARTED' AND kickoff_at > ${now}
+      SELECT home_team_id AS team_id FROM fixtures WHERE status = ${openStatus} AND kickoff_at > ${now}
       UNION
-      SELECT away_team_id AS team_id FROM fixtures WHERE status = 'NOT_STARTED' AND kickoff_at > ${now}
+      SELECT away_team_id AS team_id FROM fixtures WHERE status = ${openStatus} AND kickoff_at > ${now}
     ), statistics AS (
       SELECT f.match_id, COUNT(*) FILTER (WHERE p.team_id = f.home_team_id)::int AS home_players,
         COUNT(*) FILTER (WHERE p.team_id = f.away_team_id)::int AS away_players, MAX(p.updated_at) AS data_at
       FROM fixtures f
       JOIN match_player_stats p ON p.match_id = f.match_id AND p.minutes > 0
-      WHERE f.status = 'CLOSED' AND f.correctly_mapped AND f.finished
+      WHERE f.status = ${closedStatus} AND f.correctly_mapped AND f.finished
       GROUP BY f.match_id
     )
     SELECT
@@ -94,22 +117,22 @@ async function readSportsRuPlannerInputs(db: PrismaClient, scope: Scope) {
         AND NOT EXISTS (
           SELECT 1 FROM upcoming_teams t WHERE (
             SELECT COUNT(DISTINCT p.player_id) FROM fantasy_player_prices p
-            WHERE p.contest_id = c.id AND p.provider = 'SPORTS_RU' AND p.team_id = t.team_id
+            WHERE p.contest_id = c.id AND p.provider = ${provider} AND p.team_id = t.team_id
               AND p.last_seen_at BETWEEN ${oldest} AND ${now}
           ) < 11
         ), false) AS "rosterFresh",
-      (SELECT COUNT(*)::int FROM fixtures f WHERE f.kickoff_at > ${now} AND f.status = 'NOT_STARTED') AS upcoming,
+      (SELECT COUNT(*)::int FROM fixtures f WHERE f.kickoff_at > ${now} AND f.status = ${openStatus}) AS upcoming,
       (SELECT COUNT(*)::int FROM fixtures f
-        WHERE (f.kickoff_at > ${now} AND (f.status IS DISTINCT FROM 'NOT_STARTED' OR NOT f.correctly_mapped OR f.finished))
-           OR (f.kickoff_at IS NULL AND f.status IS DISTINCT FROM 'CLOSED')) AS "invalidUpcoming",
+        WHERE (f.kickoff_at > ${now} AND (f.status IS DISTINCT FROM ${openStatus} OR NOT f.correctly_mapped OR f.finished))
+           OR (f.kickoff_at IS NULL AND f.status IS DISTINCT FROM ${closedStatus})) AS "invalidUpcoming",
       (SELECT COUNT(*)::int FROM matches m WHERE m.league_id = ${scope.leagueId} AND m.season = ${scope.season}
         AND NOT m.finished AND NOT m.cancelled AND m.match_date > ${now} AND NOT EXISTS (
           SELECT 1 FROM fixtures f WHERE f.match_id = m.id AND f.correctly_mapped
-            AND f.status = 'NOT_STARTED' AND f.kickoff_at > ${now}
+            AND f.status = ${openStatus} AND f.kickoff_at > ${now}
         )) AS "canonicalUpcomingMissing",
       (SELECT COUNT(*)::int FROM fixtures f LEFT JOIN statistics s ON s.match_id = f.match_id
-        WHERE (f.status = 'CLOSED' AND (s.match_id IS NULL OR s.home_players < 11 OR s.away_players < 11))
-           OR (f.status IS DISTINCT FROM 'CLOSED' AND f.kickoff_at <= ${overdue})) AS "missingMatchStats",
+        WHERE (f.status = ${closedStatus} AND (s.match_id IS NULL OR s.home_players < 11 OR s.away_players < 11))
+           OR (f.status IS DISTINCT FROM ${closedStatus} AND f.kickoff_at <= ${overdue})) AS "missingMatchStats",
       (SELECT MAX(data_at) FROM statistics) AS "latestMatchStatsAt"
     FROM contest c
   `;

@@ -2,6 +2,17 @@ import type { PrismaClient } from "@prisma/client";
 
 import type { SharedLeagueSeasonOption } from "./shared_read_model";
 
+export type VerifiedPlannerInputs = {
+  scheduleRevision: string | null;
+  matchStatsAt: string | null;
+  calendarVerified: boolean;
+  upcoming: number;
+  rosterFresh: boolean;
+  missingMatchStats: number;
+  poolRequiresRefresh: boolean;
+  verified: boolean;
+};
+
 export type PlannerReadinessReason =
   | "NO_ACTIVE_PLAYERS"
   | "NO_UPCOMING_FIXTURES"
@@ -24,16 +35,8 @@ export type PlannerReadiness = {
   activePlayers: number;
   upcomingFixtures: number;
   maximumAgeHours: number;
-  sportsRuInputs?: {
-    scheduleRevision: string | null;
-    matchStatsAt: string | null;
-    calendarVerified: boolean;
-    upcoming: number;
-    rosterFresh: boolean;
-    missingMatchStats: number;
-    poolRequiresRefresh: boolean;
-    verified: boolean;
-  };
+  sportsRuInputs?: VerifiedPlannerInputs;
+  fplInputs?: VerifiedPlannerInputs;
   audit: {
     id: string;
     status: string;
@@ -69,18 +72,22 @@ const forecastActionBlockingReadinessReasons = new Set<PlannerReadinessReason>([
 ]);
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
-export function plannerReadinessBlocksForecastActions(readiness: Pick<PlannerReadiness, "reasons" | "sportsRuInputs">) {
+type ForecastReadiness = Pick<PlannerReadiness, "reasons" | "sportsRuInputs" | "fplInputs">;
+
+export function plannerReadinessBlocksForecastActions(readiness: ForecastReadiness) {
+  const verified = (readiness.fplInputs ?? readiness.sportsRuInputs)?.verified;
   return !Array.isArray(readiness.reasons) || readiness.reasons.some((reason) => forecastActionBlockingReadinessReasons.has(reason)
-    && (reason === "NO_ACTIVE_PLAYERS" || reason === "NO_UPCOMING_FIXTURES" || !readiness.sportsRuInputs?.verified));
+    && (reason === "NO_ACTIVE_PLAYERS" || reason === "NO_UPCOMING_FIXTURES" || !verified));
 }
 
-export function plannerReadinessBlocksTransferSuggestions(readiness: Pick<PlannerReadiness, "reasons" | "sportsRuInputs">) {
+export function plannerReadinessBlocksTransferSuggestions(readiness: ForecastReadiness) {
   return plannerReadinessBlocksForecastActions(readiness);
 }
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
-export function plannerInputStatus(readiness: Pick<PlannerReadiness, "reasons" | "sportsRuInputs">) {
-  const inputs = readiness.sportsRuInputs;
+export function plannerInputStatus(readiness: ForecastReadiness) {
+  const inputs = readiness.fplInputs ?? readiness.sportsRuInputs;
+  const providerName = readiness.fplInputs ? "FPL" : "Sports.ru";
   if (!inputs) return {
     en: "Forecast actions are waiting for verified player and fixture data for this season.",
     ru: "Автоподбор и рекомендации ждут подтверждённых данных об игроках и матчах сезона."
@@ -98,8 +105,8 @@ export function plannerInputStatus(readiness: Pick<PlannerReadiness, "reasons" |
     readiness.reasons.includes("NO_UPCOMING_FIXTURES") && { en: "Upcoming fixtures have not been confirmed.", ru: "Будущие матчи не подтверждены." }
   ].filter((reason): reason is { en: string; ru: string } => Boolean(reason));
   const calendar = inputs.calendarVerified ? {
-    en: "Sports.ru published " + inputs.upcoming + " upcoming fixtures.",
-    ru: "Sports.ru подтвердил " + inputs.upcoming + " будущих матчей."
+    en: providerName + " published " + inputs.upcoming + " upcoming fixtures.",
+    ru: providerName + " подтвердил " + inputs.upcoming + " будущих матчей."
   } : null;
   return {
     en: [calendar?.en, ...reasons.map(reason => reason.en)].filter(Boolean).join(" "),

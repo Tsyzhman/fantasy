@@ -66,7 +66,7 @@ import {
   positionEventPriorPer90
 } from "./player-season-prior";
 import { loadPlannerReadinessByScope, plannerReadinessKey, type PlannerReadiness } from "./planner_readiness";
-import { withSportsRuPlannerInputs } from "./sports-ru-planner-inputs";
+import { withFplPlannerInputs, withSportsRuPlannerInputs } from "./verified-planner-inputs";
 import {
   defaultFantasyHistorySettings,
   fantasyHistorySettingsKey,
@@ -865,8 +865,9 @@ export async function loadFantasySquadPlannerData(
       })
     : contest;
   if (options?.contestId && !scopedContest) throw new Error("Fantasy contest does not exist for the selected provider and league season.");
-  const readiness = provider === "SPORTS_RU" && scopedContest
-    ? await withSportsRuPlannerInputs(prisma, readinessBase, { contestId: scopedContest.id, leagueId: league.leagueId, season: league.season })
+  const confirmProviderInputs = isFpl ? withFplPlannerInputs : withSportsRuPlannerInputs;
+  const readiness = scopedContest && (isFpl || provider === "SPORTS_RU")
+    ? await confirmProviderInputs(prisma, readinessBase, { contestId: scopedContest.id, leagueId: league.leagueId, season: league.season })
     : readinessBase;
   const { priceRows, priceMaps, rosterOverrides } = isFpl
     ? await loadFplRosterPriceContext(prisma, league, scopedContest?.id ?? null, options?.playerIds)
@@ -3698,7 +3699,7 @@ async function loadProviderPlannerMatches(
     const odds = fixture.match?.oddsSnapshots[0];
     const freshOdds = odds && fixtureOddsAreFresh(odds.fetchedAt, now) ? odds : null;
     const status = fixture.status?.toUpperCase() ?? "";
-    const finished = fixture.match?.finished === true || ["FINISHED", "COMPLETED", "PLAYED"].includes(status);
+    const finished = fixture.match?.finished === true || ["FINISHED", "COMPLETED", "PLAYED", "CLOSED"].includes(status);
     const postponed = fixture.match?.cancelled === true || ["CANCELLED", "POSTPONED"].includes(status);
     return [{
       id: `provider-fixture:${provider.toLocaleLowerCase("en-US")}:${fixture.providerFixtureId}`,
@@ -3807,10 +3808,13 @@ function providerRoundIsClosed(status: string | null | undefined) {
   return normalized === "FINISHED" || normalized === "COMPLETED";
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export function buildPlannerRoundFixtures(matches: PlannerMatch[], now = new Date()): PlannerRoundFixtures {
   const eligible = matches.filter((match) => !match.cancelled && !leftoverFixtureInClosedProviderRound(match.providerRoundStatus, match.finished));
   const upcoming = eligible.filter((match) => !match.finished && (!match.matchDate || match.matchDate >= startOfTodayUtc(now)));
   const upcomingGroups = groupMatchesByRound(upcoming);
+  const sportsRu = upcomingGroups[0]?.id.startsWith("sports-ru:tour:");
+  if (sportsRu) upcomingGroups.sort((left, right) => dateMs(left.startsAt) - dateMs(right.startsAt) || left.rank - right.rank);
   const firstUpcomingRoundId = upcomingGroups[0]?.id ?? null;
   const allGroups = groupMatchesByRound(eligible);
   const firstUpcomingIndex = firstUpcomingRoundId === null ? -1 : allGroups.findIndex((group) => group.id === firstUpcomingRoundId);
@@ -3820,12 +3824,16 @@ export function buildPlannerRoundFixtures(matches: PlannerMatch[], now = new Dat
   // their unplayed fixtures; fully completed earlier rounds stay excluded.
   // Sports.ru can mark a tour FINISHED while one postponed match stays
   // NOT_STARTED; that leftover must not keep the planner on the closed tour.
-  const grouped = firstUpcomingIndex >= 0
-    ? allGroups.slice(firstUpcomingIndex).map((group) => ({
-        ...group,
-        matches: group.id === firstUpcomingRoundId ? group.matches : group.matches.filter((match) => !match.finished)
-      })).filter((group) => group.matches.length > 0)
-    : groupMatchesByRound(eligible.filter((match) => !match.finished));
+  const grouped = sportsRu
+    ? upcomingGroups.map((group) => group.id === firstUpcomingRoundId
+      ? { ...group, matches: allGroups[firstUpcomingIndex].matches }
+      : group)
+    : firstUpcomingIndex >= 0
+      ? allGroups.slice(firstUpcomingIndex).map((group) => ({
+          ...group,
+          matches: group.id === firstUpcomingRoundId ? group.matches : group.matches.filter((match) => !match.finished)
+        })).filter((group) => group.matches.length > 0)
+      : groupMatchesByRound(eligible.filter((match) => !match.finished));
   const rounds = grouped.slice(0, maxProjectionRounds).map((group, index) => ({
     id: group.id,
     label: group.label || `Round ${index + 1}`,
