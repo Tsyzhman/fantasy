@@ -35,6 +35,7 @@ import {
 import { fantasyHistorySettingsKey, parseFantasyHistorySettings } from "@/machete/squad-history";
 import { toFantasyPlayerPoolListItem } from "@/machete/squad-player-dto";
 import { withSquadSorareStartChances } from "@/machete/sorareinside-start-chances";
+import { withSquadTransferOwnership } from "@/machete/squad-transfer-ownership";
 import { squadFoontasyRound, withSquadFoontasyForecasts } from "@/machete/squad-foontasy";
 import { parseFantasyFixtureCalendar, type FantasyFixtureCalendar } from "@/machete/squad-fixture-calendar";
 import {
@@ -275,7 +276,11 @@ export const GET = withApiHandler(async (request: Request) => {
   const cacheMetrics = fantasyPlayerPoolCacheMetrics();
   // @spec spec://modules/machete/INFRA-004-sorareinside-starters#starting-chances
   const currentPlayers = await withSquadSorareStartChances(prisma, plannerLeague, responsePayload.players);
-  const listPlayers = currentPlayers.map(toFantasyPlayerPoolListItem);
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking
+  const rankedPlayers = progressive && progressiveStage === "BASE"
+    ? currentPlayers
+    : await withSquadTransferOwnership(prisma, { provider, contestId: contest.id, leagueId, season }, currentPlayers);
+  const listPlayers = rankedPlayers.map(toFantasyPlayerPoolListItem);
 
   return NextResponse.json(
     {

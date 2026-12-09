@@ -4,6 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import { defaultFantasyHistorySettings, fantasyHistorySettingsKey } from "@/machete/squad-history";
 import { createFantasySquadRoundPlans, defaultFantasySquadRules, type FantasyPlannerPlayer } from "@/machete/squad_logic";
 import { fantasyProviderRoundKey } from "@/machete/squad_planner";
+import { calculateRotationRisk } from "@/machete/rotation-risk";
 
 /** Isolated Sports.ru roster and persisted forecasts for API and database contract tests. */
 export async function seedWorkflowSquad(db: PrismaClient, userId: string) {
@@ -18,6 +19,8 @@ export async function seedWorkflowSquad(db: PrismaClient, userId: string) {
   }));
   const teamIds = [...new Set(athletes.map(player => player.teamId))];
   const kickoff = new Date(Date.now() + 86_400_000);
+  const history = Array.from({ length: 5 }, (_, i) => ({ matchId: String(i + 1), matchDate: new Date(+kickoff - (i + 6) * 86_400_000), started: true }));
+  const rotationRisk = calculateRotationRisk({ history, lastPlayedAt: history[0].matchDate, kickoffAt: kickoff, observedAt: new Date() });
   const roundId = fantasyProviderRoundKey(provider, 1, "201");
   const selections = athletes.slice(0, 15).map((player, slotIndex) => ({
     playerId: String(player.id), slotIndex, isStarter: slotIndex < 11, isLocked: false,
@@ -61,7 +64,7 @@ export async function seedWorkflowSquad(db: PrismaClient, userId: string) {
         id, playerId: id, name: player.name, teamName: `Team ${player.teamId}`, teamId: String(player.teamId),
         leagueName: prefix, position: player.position, positionGroup: player.position, price: player.price, priceSource: provider,
         predictedFp: player.points, roundPoints: Array(5).fill(player.points), valueScore: player.points / player.price,
-        fixtureDifficulties: [3], fixtures: ["Fixture"]
+        fixtureDifficulties: [3], fixtures: ["Fixture"], rotationRisk
       };
       return { snapshotId: snapshot.id, playerId: id, payload };
     }) });

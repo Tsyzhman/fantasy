@@ -102,7 +102,9 @@ async function prepare(db: PrismaClient, actor: AgentActor, target: ExecutionTar
   const row = await ownedSquad(db, actor.user.id, target.squadId);
   const squad = squadDetails(row);
   if (expected && squad.squadVersion !== expected) staleSquad();
-  const context = target.steps.some(step => step.action !== "squads_get") ? await loadPlanningContext(db, row) : null;
+  const context = target.steps.some(step => step.action !== "squads_get")
+    ? await loadPlanningContext(db, row, target.steps.some(step => step.action === "squads_propose"))
+    : null;
   let evaluated: EvaluatedTransfers | null = null;
   const steps: StepResult[] = [];
   let save = false;

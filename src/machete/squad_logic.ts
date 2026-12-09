@@ -4,6 +4,12 @@ import { optimizeGlobalSquad, buildGlobalTransferSuggestions } from "./global-st
 import type { GlobalStrategyRequestContext } from "./global-strategy";
 import type { SquadResearchRounds } from "./squad-research-columns";
 import type { OpponentAttackAdjustment } from "./historical-opponent-strength";
+import {
+  fantasyTransferRankingMultiplier,
+  fantasyTransferStart,
+  validFantasyOwnership,
+  type FantasyTransferRound
+} from "./squad-transfer-ranking";
 
 export type FantasyPositionGroup = "GK" | "DEF" | "MID" | "FWD" | "UNK";
 
@@ -222,6 +228,7 @@ export type FantasyPlannerPlayer = {
   foontasyFetchedAt?: string | null;
   /** Provider-reported ownership share, percent of managers (0-100) or null. */
   ownershipPercent?: number | null;
+  historicalOwnershipPercent?: number | null;
   modelRoundPoints?: Array<number | null>;
   modelT3Points?: number | null;
   modelT5Points?: number | null;
@@ -1278,6 +1285,8 @@ export type FantasySquadOptimizationInput = {
   freeTransfers?: number;
   paidTransferPointCost?: number;
   globalStrategy?: GlobalStrategyRequestContext | null;
+  transferRound?: FantasyTransferRound;
+  transferForecastSource?: TransferSuggestionForecastSource;
   pool: FantasyPlannerPlayer[];
   selections?: FantasySquadSelection[];
   rules: FantasySquadRules;
@@ -1288,9 +1297,41 @@ export type FantasySquadOptimizationInput = {
   minimumBank?: number;
 };
 
-/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
 export function optimizeFantasySquad(input: FantasySquadOptimizationInput): FantasySquadSelection[] | null {
-  return input.strategy === "GLOBAL_AUTO" ? optimizeGlobalSquad(input, Date.now()).selections : optimizeFantasySquadWithScores(input);
+  const now = Date.now();
+  if (input.strategy === "GLOBAL_AUTO") return optimizeGlobalSquad(input, now).selections;
+  if (!input.transferRound || input.selections?.length !== input.rules.squadSize) return optimizeFantasySquadWithScores(input);
+
+  const selectedIds = new Set(input.selections.map(({ playerId }) => playerId));
+  const eligiblePool = input.pool.filter((player) => selectedIds.has(player.playerId) || fantasyTransferStart(player, input.transferRound, now) !== null);
+  const { maximumTransfers, transferForecastSource, horizon } = input;
+  const scoringHorizon = transferForecastSource === "FFO" ? 1 : horizon;
+  const score = (player: FantasyPlannerPlayer) =>
+    fantasySquadStrategyPlayerScore(player, scoringHorizon, input.strategy ?? "balanced", input.basis)
+      * fantasyTransferRankingMultiplier(player, scoringHorizon);
+
+  const needsRosterRepair = maximumTransfers !== undefined
+    && summarizeFantasySquad(eligiblePool, input.selections, input.rules, input.horizon).violations.length > 0;
+  if (maximumTransfers === undefined || maximumTransfers > 3 || needsRosterRepair) {
+    const optimized = optimizeFantasySquadWithScores({ ...input, pool: eligiblePool }, score);
+    if (maximumTransfers === undefined || (optimized && optimized.filter(({ playerId }) => !selectedIds.has(playerId)).length <= maximumTransfers)) {
+      return optimized;
+    }
+  }
+
+  const [plan] = buildTransferPlanSuggestions({
+    ...input,
+    pool: eligiblePool,
+    selections: input.selections,
+    horizon: scoringHorizon,
+    forecastSource: transferForecastSource,
+    transferCount: maximumTransfers ?? 0,
+    maximumPlans: 1
+  });
+  const selections = plan?.selections ?? input.selections;
+  const rosterIds = new Set(selections.map(({ playerId }) => playerId));
+  return optimizeFantasySquadWithScores({ ...input, selections, pool: eligiblePool.filter(({ playerId }) => rosterIds.has(playerId)) });
 }
 
 export function optimizeFantasySquadWithScores(input: FantasySquadOptimizationInput, scoreOverride?: (player: FantasyPlannerPlayer) => number) {
@@ -1932,9 +1973,10 @@ export function buildTransferSuggestions(input: {
   return result;
 }
 
-export function buildTransferPlanSuggestions(input: {
+export type FantasyTransferPlanInput = {
   strategy?: FantasySquadStrategy;
   globalStrategy?: GlobalStrategyRequestContext | null;
+  transferRound?: FantasyTransferRound;
   pool: FantasyPlannerPlayer[];
   selections: FantasySquadSelection[];
   rules: FantasySquadRules;
@@ -1945,8 +1987,12 @@ export function buildTransferPlanSuggestions(input: {
   acceptSelections?: (selections: FantasySquadSelection[]) => boolean;
   freeTransfers?: number | null;
   paidTransferPointCost?: number | null;
-}): TransferPlanSuggestion[] {
-  if (input.strategy === "GLOBAL_AUTO") return buildGlobalTransferSuggestions(input, Date.now());
+};
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+export function buildTransferPlanSuggestions(input: FantasyTransferPlanInput): TransferPlanSuggestion[] {
+  const now = Date.now();
+  if (input.strategy === "GLOBAL_AUTO") return buildGlobalTransferSuggestions(input, now);
   const { pool, selections, rules, horizon } = input;
   const forecastSource = input.forecastSource ?? "FO";
   const maximumPlans = Math.max(1, Math.min(12, Math.floor(input.maximumPlans ?? 6)));
@@ -1956,7 +2002,13 @@ export function buildTransferPlanSuggestions(input: {
   const currentSummary = summarizeFantasySquad(pool, selections, rules, horizon);
   const playersById = new Map(pool.map(player => [player.playerId, player]));
   const currentPlayers = selectedPlannerPlayers(playersById, selections);
-  const currentLineup = lineupForecastBreakdown(currentPlayers, rules, forecastSource, horizon);
+  const forecastByPlayerId = new Map([...playersById.values()].map((player) => [player.playerId, {
+    round1: playerForecastForRounds(player, forecastSource, 1),
+    round3: playerForecastForRounds(player, forecastSource, 3),
+    round5: playerForecastForRounds(player, forecastSource, 5),
+    horizon: playerForecastForRounds(player, forecastSource, horizon)
+  }]));
+  const currentLineup = lineupForecastBreakdown(currentPlayers, forecastByPlayerId);
   const validationContext: TransferPlanValidationContext | null =
     currentSummary.violations.length === 0
       ? {
@@ -1981,14 +2033,24 @@ export function buildTransferPlanSuggestions(input: {
       // enters the pool only when the selected formula projects zero points.
       return pair.selection.isStarter && transferSuggestionForecastNextPoints(pair.player, forecastSource) === 0;
     });
+  const incomingCandidates = [...playersById.values()].filter((player) =>
+    !selectedIds.has(player.playerId)
+    && fantasyTransferStart(player, input.transferRound, now) !== null
+    && hasTransferSuggestionForecast(player, forecastSource, horizon)
+  );
+  const rankingMultipliers = new Map(incomingCandidates.map((player) =>
+    [player.playerId, fantasyTransferRankingMultiplier(player, horizon)]
+  ));
   const candidatesByPosition = new Map<FantasyPositionGroup, FantasyPlannerPlayer[]>();
   for (const position of ["GK", "DEF", "MID", "FWD"] as const) {
     candidatesByPosition.set(
       position,
-      pool
-        .filter((player) => !selectedIds.has(player.playerId) && player.positionGroup === position && hasTransferSuggestionForecast(player, forecastSource, horizon))
-        .sort((left, right) => transferCandidateScore(right, horizon, forecastSource) - transferCandidateScore(left, horizon, forecastSource) || left.price - right.price)
+      incomingCandidates
+        .filter((player) => player.positionGroup === position)
+        .map((player) => ({ player, score: transferCandidateScore(player, horizon, forecastSource, rankingMultipliers.get(player.playerId)!) }))
+        .sort((left, right) => right.score - left.score || left.player.price - right.player.price || left.player.playerId.localeCompare(right.player.playerId))
         .slice(0, 8)
+        .map(({ player }) => player)
     );
   }
 
@@ -2008,6 +2070,7 @@ export function buildTransferPlanSuggestions(input: {
         const plan = evaluateTransferPlan({
           pool,
           playersById,
+          forecastByPlayerId,
           acceptSelections: input.acceptSelections,
           selections,
           rules,
@@ -2015,6 +2078,7 @@ export function buildTransferPlanSuggestions(input: {
           forecastSource,
           outgoing: outgoingSet,
           incoming,
+          rankingMultipliers,
           validationContext,
           currentSpent: currentSummary.spent,
           currentLineup,
@@ -2043,7 +2107,10 @@ export function buildTransferPlanSuggestions(input: {
     add(plan);
     if (selectedPlans.length >= maximumPlans) break;
   }
-  return selectedPlans.slice(0, maximumPlans);
+  return selectedPlans.slice(0, maximumPlans).map((plan) => ({
+    ...plan,
+    captainPlayerId: transferPlanCaptainPlayerId(selectedPlannerPlayers(playersById, plan.selections!), forecastSource, horizon)
+  }));
 }
 
 type TransferPlanValidationContext = {
@@ -2061,6 +2128,7 @@ type LineupForecastBreakdown = {
 function evaluateTransferPlan(input: {
   pool: FantasyPlannerPlayer[];
   playersById: ReadonlyMap<string, FantasyPlannerPlayer>;
+  forecastByPlayerId: ReadonlyMap<string, LineupForecastBreakdown>;
   acceptSelections?: (selections: FantasySquadSelection[]) => boolean;
   selections: FantasySquadSelection[];
   rules: FantasySquadRules;
@@ -2068,12 +2136,14 @@ function evaluateTransferPlan(input: {
   forecastSource: TransferSuggestionForecastSource;
   outgoing: Array<{ selection: FantasySquadSelection; player: FantasyPlannerPlayer }>;
   incoming: FantasyPlannerPlayer[];
+  rankingMultipliers: ReadonlyMap<string, number>;
   validationContext: TransferPlanValidationContext | null;
   currentSpent: number;
   currentLineup: LineupForecastBreakdown;
   freeTransfers?: number | null;
   paidTransferPointCost?: number | null;
 }): TransferPlanSuggestion | null {
+  if (input.validationContext && !transferPlanFitsValidatedSquad(input.validationContext, input.outgoing, input.incoming, input.rules)) return null;
   const replacementByOutgoingId = new Map(input.outgoing.map((pair, index) => [pair.player.playerId, input.incoming[index]]));
   const nextSelections = input.selections.map((selection) => {
     const incoming = replacementByOutgoingId.get(selection.playerId);
@@ -2086,10 +2156,7 @@ function evaluateTransferPlan(input: {
         }
       : selection;
   });
-  const isValid = input.validationContext
-    ? transferPlanFitsValidatedSquad(input.validationContext, input.outgoing, input.incoming, input.rules)
-    : summarizeFantasySquad(input.pool, nextSelections, input.rules, input.horizon).violations.length === 0;
-  if (!isValid) return null;
+  if (!input.validationContext && summarizeFantasySquad(input.pool, nextSelections, input.rules, input.horizon).violations.length > 0) return null;
 
   const priceDelta = roundFantasyValue(
     input.incoming.reduce((total, player) => total + player.price, 0) - input.outgoing.reduce((total, pair) => total + pair.player.price, 0)
@@ -2099,7 +2166,7 @@ function evaluateTransferPlan(input: {
   const bankAfter = roundFantasyValue(input.rules.budgetLimit - squadCostAfter);
 
   const nextPlayers = selectedPlannerPlayers(input.playersById, nextSelections);
-  const nextLineup = lineupForecastBreakdown(nextPlayers, input.rules, input.forecastSource, input.horizon);
+  const nextLineup = lineupForecastBreakdown(nextPlayers, input.forecastByPlayerId);
   const round1Delta = lineupBreakdownDelta(nextLineup.round1, input.currentLineup.round1);
   if (round1Delta === null) return null;
   const round3Delta = lineupBreakdownDelta(nextLineup.round3, input.currentLineup.round3);
@@ -2129,7 +2196,6 @@ function evaluateTransferPlan(input: {
   }
 
   const priorityReplacementCount = input.outgoing.filter((pair) => isPriorityTransferReplacement(pair, input.forecastSource)).length;
-  const captainPlayerId = transferPlanCaptainPlayerId(nextPlayers, input.rules, input.forecastSource, input.horizon);
   const transferCostConfigured = isNonNegativeInteger(input.freeTransfers) && isNonNegativeNumber(input.paidTransferPointCost);
   const paidTransferLoss = transferCostConfigured
     ? roundFantasyValue(Math.max(0, moves.length - (input.freeTransfers ?? 0)) * (input.paidTransferPointCost ?? 0))
@@ -2153,43 +2219,32 @@ function evaluateTransferPlan(input: {
       }
     }
   }
-  // Calendar swing: selling a player into a hard run while buying into an easy
-  // one adds quiet value that round-level deltas only capture partially.
-  const outgoingRun = averagePlanFixtureRun(input.outgoing.map((pair) => pair.player), input.horizon);
-  const incomingRun = averagePlanFixtureRun(input.incoming, input.horizon);
-  const fixtureSwingBonus = outgoingRun !== null && incomingRun !== null ? clampValue((outgoingRun - incomingRun) * 0.06, -0.2, 0.2) : 0;
   const differentialPick = input.incoming.some(
-    (player) =>
-      player.ownershipPercent !== null && player.ownershipPercent !== undefined && player.ownershipPercent < 15 && (player.forecastConfidence ?? 0) >= 0.6
+    (player) => validFantasyOwnership(player.ownershipPercent) && player.ownershipPercent < 15 && (player.forecastConfidence ?? 0) >= 0.6
   );
-  // Plan-level ownership edge mirrors the candidate-level bonus so that two
-  // otherwise-identical plans are ranked by template edge instead of id order.
-  const ownershipEdgeBonus =
-    input.incoming.reduce((total, player) => total + ownershipEdgeValue(player), 0) / Math.max(1, input.incoming.length);
+  const planMultiplier = input.incoming.reduce((total, player) =>
+    total + (input.rankingMultipliers.get(player.playerId) ?? 1), 0
+  ) / input.incoming.length;
   const reason = `${input.forecastSource} projected gain ${signedFantasyValue(horizonDelta)} over ${input.horizon} round${input.horizon === 1 ? "" : "s"}${priceDelta <= 0 ? ` while saving ${roundFantasyValue(-priceDelta)}` : ""}${differentialPick ? "; includes a low-owned differential pick" : ""}`;
-  const score = roundFantasyValue(
-    (netHorizonDelta ?? horizonDelta)
-      + round1Delta * 0.7
-      + (round3Delta ?? 0) * 0.15
-      + (round5Delta ?? 0) * 0.08
+  const forecastScore = (netHorizonDelta ?? horizonDelta) + round1Delta * 0.7
+    + (round3Delta ?? 0) * 0.15 + (round5Delta ?? 0) * 0.08;
+  const score = forecastScore + Math.max(0, forecastScore) * (planMultiplier - 1)
       + Math.max(0, -priceDelta) * 0.05
       - risks.length * 0.05
-      + agreementBonus
-      + fixtureSwingBonus
-      + ownershipEdgeBonus
-  );
+      + agreementBonus;
   const id = moves
     .map((move) => `${move.outPlayerId}>${move.inPlayerId}`)
     .sort()
     .join("|");
 
   return {
+    selections: nextSelections,
     id: `${input.forecastSource}:${id}`,
     forecastSource: input.forecastSource,
     moves,
     transferCount: moves.length,
     priorityReplacementCount,
-    captainPlayerId,
+    captainPlayerId: null,
     priceDelta,
     squadCostAfter,
     bankAfter,
@@ -2237,34 +2292,32 @@ function playerForecastForRounds(
 function sumXiForecast(
   players: FantasyPlannerPlayer[],
   xiIds: Set<string>,
-  forecastSource: TransferSuggestionForecastSource,
-  rounds: number
+  forecastByPlayerId: ReadonlyMap<string, LineupForecastBreakdown>,
+  column: keyof LineupForecastBreakdown
 ) {
-  const values: number[] = [];
+  let total = 0;
   for (const player of players) {
     if (!xiIds.has(player.playerId)) continue;
-    const points = playerForecastForRounds(player, forecastSource, rounds);
-    if (points === null || !Number.isFinite(points)) return null;
-    values.push(points);
+    const points = forecastByPlayerId.get(player.playerId)?.[column];
+    if (points == null || !Number.isFinite(points)) return null;
+    total += points;
   }
-  return roundFantasyValue(values.reduce((total, value) => total + value, 0));
+  return roundFantasyValue(total);
 }
 
 function lineupForecastBreakdown(
   players: FantasyPlannerPlayer[],
-  rules: FantasySquadRules,
-  forecastSource: TransferSuggestionForecastSource,
-  horizon: number
+  forecastByPlayerId: ReadonlyMap<string, LineupForecastBreakdown>
 ): LineupForecastBreakdown {
-  const xi = selectGreedyMaxFoXi(players, (player) => playerForecastForRounds(player, forecastSource, 1) ?? Number.NEGATIVE_INFINITY);
+  const xi = selectGreedyMaxFoXi(players, (player) => forecastByPlayerId.get(player.playerId)?.round1 ?? Number.NEGATIVE_INFINITY);
   if (!xi || xi.ids.size === 0) {
     return { round1: 0, round3: 0, round5: 0, horizon: 0 };
   }
   return {
-    round1: sumXiForecast(players, xi.ids, forecastSource, 1),
-    round3: sumXiForecast(players, xi.ids, forecastSource, 3),
-    round5: sumXiForecast(players, xi.ids, forecastSource, 5),
-    horizon: sumXiForecast(players, xi.ids, forecastSource, horizon)
+    round1: sumXiForecast(players, xi.ids, forecastByPlayerId, "round1"),
+    round3: sumXiForecast(players, xi.ids, forecastByPlayerId, "round3"),
+    round5: sumXiForecast(players, xi.ids, forecastByPlayerId, "round5"),
+    horizon: sumXiForecast(players, xi.ids, forecastByPlayerId, "horizon")
   };
 }
 
@@ -2275,7 +2328,6 @@ function lineupBreakdownDelta(nextTotal: number | null, currentTotal: number | n
 
 function transferPlanCaptainPlayerId(
   players: FantasyPlannerPlayer[],
-  rules: FantasySquadRules,
   forecastSource: TransferSuggestionForecastSource,
   horizon: number
 ) {
@@ -2311,20 +2363,6 @@ function sampleVolatility(player: FantasyPlannerPlayer, horizon: number) {
   const mean = samples.reduce((total, score) => total + score, 0) / samples.length;
   const variance = samples.reduce((total, score) => total + (score - mean) ** 2, 0) / samples.length;
   return Math.sqrt(variance);
-}
-
-function averagePlanFixtureRun(players: ReadonlyArray<Pick<FantasyPlannerPlayer, "fixtureDifficulties">>, horizon: number) {
-  const runs = players
-    .map((player) => fixtureRunAverage(player.fixtureDifficulties, horizon))
-    .filter((run): run is number => run !== null);
-  if (runs.length === 0) return null;
-  return runs.reduce((total, run) => total + run, 0) / runs.length;
-}
-
-function ownershipEdgeValue(player: FantasyPlannerPlayer) {
-  const ownership = player.ownershipPercent;
-  if (ownership === null || ownership === undefined || ownership >= 22) return 0;
-  return clampValue((22 - ownership) / 22, 0, 1) * 0.15 * (player.forecastConfidence ?? 0.5);
 }
 
 function transferPlanFitsValidatedSquad(
@@ -2410,12 +2448,11 @@ function sumPlanValues(values: Array<number | null>) {
   return values.reduce<number>((total, value) => total + (value ?? 0), 0);
 }
 
-function transferCandidateScore(player: FantasyPlannerPlayer, horizon: number, forecastSource: TransferSuggestionForecastSource) {
+function transferCandidateScore(player: FantasyPlannerPlayer, horizon: number, forecastSource: TransferSuggestionForecastSource, multiplier: number) {
   const horizonPoints = transferSuggestionForecastHorizonPoints(player, forecastSource, horizon) ?? 0;
   const nextPoints = transferSuggestionForecastNextPoints(player, forecastSource) ?? 0;
   const confidence = player.forecastConfidence ?? 0;
-  let score = horizonPoints
-    + nextPoints * 1.5
+  let score = (horizonPoints + nextPoints * 1.5) * multiplier
     + confidence * 0.5
     - player.price * 0.02;
 
@@ -2423,17 +2460,6 @@ function transferCandidateScore(player: FantasyPlannerPlayer, horizon: number, f
   // clamped hard: a single haul can lift a candidate by at most ±0.375.
   const formMean = recentFormMean(player.recentFp, 4);
   if (formMean !== null) score += clampValue(formMean - 2, -1.5, 1.5) * 0.25;
-
-  // Differential edge: a confident pick owned by almost nobody is exactly where
-  // league rank is won; heavily-owned players cannot gain you an edge.
-  if (player.ownershipPercent !== null && player.ownershipPercent !== undefined && player.ownershipPercent < 22) {
-    score += clampValue((22 - player.ownershipPercent) / 22, 0, 1) * 0.9 * Math.max(confidence, 0.3);
-  }
-
-  // Fixture-run tie-breaker. Per-match odds already live inside the point
-  // projections, so this only nudges otherwise-similar candidates.
-  const runDifficulty = fixtureRunAverage(player.fixtureDifficulties, horizon);
-  if (runDifficulty !== null) score += (2.6 - runDifficulty) * 0.15;
 
   return score;
 }
@@ -2504,10 +2530,10 @@ function retainBestTransferPlan(plans: TransferPlanSuggestion[], plan: TransferP
 }
 
 function compareTransferPlans(left: TransferPlanSuggestion, right: TransferPlanSuggestion) {
-  const leftGoalkeeperReplacements = left.moves.filter((move) => move.positionGroup === "GK").length;
-  const rightGoalkeeperReplacements = right.moves.filter((move) => move.positionGroup === "GK").length;
+  const leftGoalkeeperReplacement = left.moves.some((move) => move.positionGroup === "GK");
+  const rightGoalkeeperReplacement = right.moves.some((move) => move.positionGroup === "GK");
   return right.priorityReplacementCount - left.priorityReplacementCount
-    || leftGoalkeeperReplacements - rightGoalkeeperReplacements
+    || Number(leftGoalkeeperReplacement) - Number(rightGoalkeeperReplacement)
     || right.score - left.score
     || right.horizonDelta - left.horizonDelta
     || left.transferCount - right.transferCount

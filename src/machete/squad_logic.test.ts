@@ -40,6 +40,14 @@ import {
 } from "./squad_logic";
 
 import { sportsRuMaxPlayersPerTeamForLeague } from "./sports_ru_team_limits";
+import { calculateRotationRisk } from "./rotation-risk";
+import { fantasyTransferRankingFactors, fantasyTransferStart } from "./squad-transfer-ranking";
+
+const transferTestNow = Date.now();
+const transferKickoff = new Date(transferTestNow + 86_400_000).toISOString();
+const transferRotationRisk = calculateRotationRisk({
+  history: [], lastPlayedAt: null, kickoffAt: transferKickoff, observedAt: new Date(transferTestNow)
+});
 
 test("provider placeholders retain source price without becoming real database players", () => {
   const playerId = fantasyProviderPlaceholderPlayerId("SPORTS_RU", "new-2");
@@ -1087,6 +1095,54 @@ test("reliable strategy caps rotation-risk fringe players below safe scorers", (
   assert.ok(fantasySquadStrategyPlayerScore(safe, 3, "reliable") > fantasySquadStrategyPlayerScore(fringe, 3, "reliable"));
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("the worker algorithms favour an easy matchup but gate a projected bench player before ranking", () => {
+  const outgoing = player("1", "Outgoing", "10", "MID", 5, [3]);
+  const easy = { ...player("2", "Easy", "20", "MID", 5, [5.9]), fixtureDifficulties: [1], historicalOwnershipPercent: 30 };
+  const hard = { ...player("3", "Hard", "30", "MID", 5, [6.2]), fixtureDifficulties: [5] };
+  const benched = { ...player("4", "Benched", "40", "MID", 5, [12]), sorareStartChance: { percent: 30, kickoff: transferKickoff, opponent: "Opponent" } };
+  const unknown = { ...player("5", "Unknown", "50", "MID", 5, [11]), sorareStartChance: null };
+  const positions = ["GK", "DEF", "DEF", "DEF", "DEF", "MID", "MID", "MID", "FWD", "FWD", "GK", "DEF", "MID", "FWD"] as const;
+  const incumbents = positions.map((position, index) => player(String(100 + index), position, String(100 + index), position, 5, [index < 10 ? 3 : 1]));
+  const pool = [outgoing, ...incumbents, hard, easy, benched, unknown];
+  const selections = [outgoing, ...incumbents].map((entry, index) => ({
+    ...selectionForPlayer(entry, index, index < 11), isLocked: index !== 0
+  }));
+  const rules = defaultFantasySquadRules;
+  const transferRound = { offset: 0, kickoffsByTeam: null };
+  const plans = buildTransferPlanSuggestions({ pool, selections, rules, horizon: 1, transferCount: 1, transferRound });
+  assert.deepEqual(plans.map((plan) => plan.moves[0].inPlayerId), ["2", "3"]);
+  assert.equal(plans[0].horizonDelta, 2.9);
+  assert.equal(plans[1].horizonDelta, 3.2);
+  const automatic = optimizeFantasySquad({ pool, selections, rules, horizon: 1, transferRound, maximumTransfers: 1 });
+  assert.ok(automatic?.some(({ playerId }) => playerId === "2"));
+  const noTransfers = optimizeFantasySquad({ pool, selections, rules, horizon: 1, transferRound, maximumTransfers: 0 });
+  assert.ok(noTransfers?.some(({ playerId }) => playerId === "1"));
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("start evidence is fixture-specific and missing ranking inputs are neutral", () => {
+  const candidate = player("11", "Candidate", "10", "MID", 5, [5, 5]);
+  const history = Array.from({ length: 5 }, (_, i) => ({
+    matchId: String(i + 1), matchDate: new Date(transferTestNow - (i + 5) * 86_400_000), started: i !== 4
+  }));
+  const rotationRisk = calculateRotationRisk({ history, lastPlayedAt: history[0].matchDate,
+    kickoffAt: transferKickoff, observedAt: new Date(transferTestNow) });
+  const fresh = { ...candidate, rotationRisk, expectedMinutes: 65,
+    sorareStartChance: { percent: 40, kickoff: transferKickoff, opponent: "Opponent" } };
+  const first = { offset: 0, kickoffsByTeam: new Map([["10", [+new Date(transferKickoff)]]]) };
+  const following = { offset: 1, kickoffsByTeam: new Map([["10", [+new Date(transferKickoff) + 86_400_000]]]) };
+  assert.equal(fantasyTransferStart(fresh, first, transferTestNow), null);
+  assert.deepEqual(fantasyTransferStart(fresh, following, transferTestNow), { source: "HISTORY", starts: 4, observedLineups: 5 });
+  assert.equal(fantasyTransferStart(fresh, { ...following, kickoffsByTeam: new Map() }, transferTestNow), null);
+  assert.equal(fantasyTransferStart({ ...fresh, rotationRisk: null }, following, transferTestNow), null);
+  assert.equal(fantasyTransferStart(fresh, following, Date.parse(rotationRisk.expiresAt)), null);
+  assert.deepEqual(fantasyTransferRankingFactors(candidate, 2), { ownership: 1, historicalOwnership: 1, matchup: 1 });
+  const rated = fantasyTransferRankingFactors({ ...candidate, ownershipPercent: 0, forecastConfidence: 1,
+    historicalOwnershipPercent: 100, fixtureDifficulties: [1, 5] }, 2);
+  assert.deepEqual(rated, { ownership: 1.03, historicalOwnership: 1.02, matchup: 1.04 });
+});
+
 test("upside strategy prefers the same-total option with the higher ceiling", () => {
   const steady = player("1", "Steady Fwd", "10", "FWD", 9, [8, 8, 8]);
   const spiky = player("2", "Spiky Fwd", "11", "FWD", 9, [16, 4, 4]);
@@ -1175,7 +1231,9 @@ function player(
     predictedFp: roundPoints[0] ?? null,
     valueScore: 1,
     roundPoints,
-    fixtures: [],
+    fixtures: roundPoints.map(() => "H Opponent"),
+    rotationRisk: transferRotationRisk,
+    sorareStartChance: { percent: 85, kickoff: transferKickoff, opponent: "Opponent" },
     fixtureDifficulties: []
   };
 }

@@ -9,6 +9,9 @@ import {
   latestFantasyPlayerPoolSnapshot, parseFantasyPlayerPoolSnapshotMetadata, userCanUseCurrentXiFantasyPlayerPoolSnapshot
 } from "@/machete/fantasy-player-pool-snapshots";
 import type { SharedLeagueSeasonOption } from "@/machete/shared_read_model";
+import { withSquadSorareStartChances } from "@/machete/sorareinside-start-chances";
+import { withSquadTransferOwnership } from "@/machete/squad-transfer-ownership";
+import { fantasyTransferRound } from "@/machete/squad-transfer-ranking";
 import { defaultFantasyHistorySettings, fantasyHistorySettingsKey } from "@/machete/squad-history";
 import {
   fantasyProviderPlaceholderPlannerPlayer, fantasyProviderPlaceholdersFromFilters, isFantasyProviderPlaceholderPlayerId, type FantasyPlannerPlayer,
@@ -125,13 +128,15 @@ async function snapshotPool(db: PrismaClient, squad: OwnedSquad, league: SharedL
     return {
       ...forecast, id: player.id, playerId: player.playerId, name: player.name, teamId: player.teamId, teamName: player.teamName,
       position: player.position, positionGroup: player.positionGroup, price: player.price, priceSource: player.priceSource,
+      ownershipPercent: player.ownershipPercent,
       fixtures: forecast.fixtures ?? [], fixtureDifficulties: forecast.fixtureDifficulties ?? []
     };
   });
-  return { players, rounds, rules: fantasyRulesForLeague(league, contest, squad.provider, rounds), readiness: metadata.readiness, openingAvailable: null };
+  return { players, rounds, rules: fantasyRulesForLeague(league, contest, squad.provider, rounds), readiness: metadata.readiness,
+    openingAvailable: null, fixtureCalendar: metadata.fixtureCalendar ?? null };
 }
 
-export async function loadPlanningContext(db: PrismaClient, row: OwnedSquad): Promise<PlanningContext> {
+export async function loadPlanningContext(db: PrismaClient, row: OwnedSquad, includeTransferRanking = false): Promise<PlanningContext> {
   const { leagueId, season, provider, contestId } = row;
   if (provider !== "SPORTS_RU" && !(provider === FPL_PROVIDER && leagueId === FPL_LEAGUE_ID && season === FPL_SEASON)) {
     throw new ApiError("UNSUPPORTED_CONTEST", "This provider and season are unavailable in the squad planner.", 422);
@@ -152,13 +157,19 @@ export async function loadPlanningContext(db: PrismaClient, row: OwnedSquad): Pr
   const snapshot = await snapshotPool(db, row, league, contest);
   const live = snapshot ?? await loadFantasySquadPlannerData(db, row.userId, league, null, { provider, contestId, skipSavedSquads: true });
   const placeholders = fantasyProviderPlaceholdersFromFilters(row.filters, provider);
-  const pool = [...live.players.filter(player => player.priceSource === provider && Number.isFinite(player.price) && player.price >= 0),
+  const pricedPlayers = live.players.filter(player => player.priceSource === provider && Number.isFinite(player.price) && player.price >= 0);
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking
+  const rankedPlayers = includeTransferRanking
+    ? await withSquadTransferOwnership(db, { contestId, leagueId, season, provider }, await withSquadSorareStartChances(db, league, pricedPlayers))
+    : pricedPlayers;
+  const pool = [...rankedPlayers,
     ...placeholders.map(entry => fantasyProviderPlaceholderPlannerPlayer(entry, league.displayName))];
   const roundIds = live.rounds.map(round => round.id);
   const plans = storedPlans(row);
   const roundPlans = rolloverFantasySquadRoundPlans({ plans, shift: fantasySquadRoundShift(fantasySquadRoundIdsFromFilters(row.filters), roundIds),
     pool, rules: live.rules, fallbackSelections: plans[0].selections });
   return { pool, rules: live.rules, roundPlans, roundIds, contestUpdatedAt: contest.updatedAt,
+    transferRound: includeTransferRanking ? fantasyTransferRound(live.fixtureCalendar ?? null, roundIds[0], 0) : undefined,
     forecastBlocked: plannerReadinessBlocksTransferSuggestions(live.readiness), storedBaseline: fantasySquadTransferBaselineFromFilters(row.filters),
     openingAvailable: "squad" in live ? live.squad.openingFreeTransfers ?? null : live.openingAvailable };
 }

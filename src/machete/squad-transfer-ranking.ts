@@ -1,0 +1,100 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+import { currentRotationRisk } from "./rotation-risk";
+import type { FantasyFixtureCalendar } from "./squad-fixture-calendar";
+import type { FantasyPlannerPlayer } from "./squad_logic";
+
+export type FantasyTransferRound = {
+  offset: number;
+  kickoffsByTeam: ReadonlyMap<string, readonly number[]> | null;
+};
+
+export function fantasyTransferRound(
+  calendar: FantasyFixtureCalendar | null,
+  roundId: string | undefined,
+  offset: number
+): FantasyTransferRound {
+  const round = calendar?.rounds.find((entry) => entry.id === roundId);
+  if (!round) return { offset, kickoffsByTeam: null };
+  const kickoffsByTeam = new Map<string, number[]>();
+  for (const fixture of round.fixtures) {
+    if (fixture.finished || !fixture.kickoffAt) continue;
+    const kickoff = Date.parse(fixture.kickoffAt);
+    if (!Number.isFinite(kickoff)) continue;
+    for (const teamId of [fixture.homeTeamId, fixture.awayTeamId]) {
+      if (!teamId) continue;
+      const kickoffs = kickoffsByTeam.get(teamId) ?? [];
+      kickoffs.push(kickoff);
+      kickoffsByTeam.set(teamId, kickoffs);
+    }
+  }
+  return { offset, kickoffsByTeam };
+}
+
+export type FantasyTransferStart =
+  | { source: "SORAREINSIDE"; percent: number }
+  | { source: "HISTORY"; starts: number; observedLineups: number };
+
+export function fantasyTransferStart(
+  player: FantasyPlannerPlayer,
+  round: FantasyTransferRound | undefined,
+  now: number
+): FantasyTransferStart | null {
+  if (player.isProviderPlaceholder || !player.teamId || player.roundFixtureCounts?.[0] === 0) return null;
+  const risk = player.rotationRisk;
+  const calendar = round?.kickoffsByTeam;
+  const nearestKickoff = Date.parse(risk?.kickoffAt ?? "");
+  const kickoffs = calendar?.get(player.teamId)?.filter((kickoff) => kickoff > now);
+  if (calendar ? !kickoffs?.length : !(player.roundFixtureCounts?.[0] || player.fixtures[0])) return null;
+  if (!calendar && (round?.offset ?? 0) === 0 && Number.isFinite(nearestKickoff) && nearestKickoff <= now) return null;
+
+  const chance = player.sorareStartChance;
+  if (chance) {
+    const kickoff = Date.parse(chance.kickoff);
+    const matchesRound = kickoffs
+      ? kickoffs.includes(kickoff)
+      : (round?.offset ?? 0) === 0 && kickoff === nearestKickoff;
+    if (matchesRound && kickoff > now && validFantasyOwnership(chance.percent)) {
+      // In a double round, a known bench projection only excludes the player
+      // when this is their sole remaining fixture.
+      if (chance.percent >= 70) return { source: "SORAREINSIDE", percent: chance.percent };
+      if ((kickoffs?.length ?? player.roundFixtureCounts?.[0] ?? 1) < 2) return null;
+    }
+  }
+
+  const currentRisk = currentRotationRisk(risk, now);
+  const recent = risk?.windows.find((entry) => entry.window === 5);
+  if (currentRisk === null || currentRisk > 0.40 || risk?.restDays == null || risk.restDays > 28
+      || !recent || recent.starts < 4 || (player.expectedMinutes != null && player.expectedMinutes < 50)) return null;
+  return { source: "HISTORY", starts: recent.starts, observedLineups: recent.starts + recent.bench };
+}
+
+export function validFantasyOwnership(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function fixtureSignal(difficulty: number | null | undefined) {
+  return typeof difficulty === "number" && Number.isFinite(difficulty) && difficulty >= 1 && difficulty <= 5
+    ? (3 - difficulty) / 2
+    : 0;
+}
+
+export function fantasyTransferRankingFactors(player: FantasyPlannerPlayer, horizon: number) {
+  const current = player.ownershipPercent;
+  const historical = player.historicalOwnershipPercent;
+  const confidence = Number.isFinite(player.forecastConfidence)
+    ? Math.max(0, Math.min(1, player.forecastConfidence!)) : 0.5;
+  const ownership = validFantasyOwnership(current) ? 1 + 0.03 * Math.max(0, 1 - current / 22) * confidence : 1;
+  const historicalOwnership = validFantasyOwnership(historical) ? 1 + 0.02 * Math.min(1, historical / 25) : 1;
+  const first = fixtureSignal(player.fixtureDifficulties[0]);
+  const later = player.fixtureDifficulties.slice(1, horizon);
+  const laterRounds = Math.max(0, horizon - 1);
+  const signal = laterRounds > 0
+    ? 0.75 * first + 0.25 * later.reduce<number>((sum, difficulty) => sum + fixtureSignal(difficulty), 0) / laterRounds
+    : first;
+  return { ownership, historicalOwnership, matchup: 1 + 0.08 * signal };
+}
+
+export function fantasyTransferRankingMultiplier(player: FantasyPlannerPlayer, horizon: number) {
+  const factors = fantasyTransferRankingFactors(player, horizon);
+  return factors.ownership * factors.historicalOwnership * factors.matchup;
+}

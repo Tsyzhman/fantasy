@@ -50,7 +50,7 @@ async function evaluateSquad(actor: AgentActor, input: Record<string, unknown>, 
   const moves = suggest ? undefined : readMoves(input.moves);
   const maxTransfers = input.maxTransfers === undefined ? 2 : integer(input.maxTransfers, "maxTransfers", 2);
   const row = await ownedSquad(prisma, actor.user.id, squadId);
-  const context = await loadPlanningContext(prisma, row);
+  const context = await loadPlanningContext(prisma, row, suggest);
   const evaluated = moves ? previewTransfers(context, moves, horizon) : proposeTransfers(context, maxTransfers, horizon);
   return { squadId, squadVersion: squadVersion(row), ...evaluated.preview };
 }

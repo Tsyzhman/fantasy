@@ -5,13 +5,17 @@ import { optimizeGlobalSquad, buildGlobalTransferSuggestions, isGlobalRecommenda
 import { globalStrategyConfig } from "./global-strategy-config";
 import { defaultFantasySquadRules, selectionForPlayer, summarizeFantasySquad, type FantasyPlannerPlayer } from "./squad_logic";
 import type { GlobalStrategyRequestContext } from "./global-strategy";
+import { calculateRotationRisk } from "./rotation-risk";
 
 const now = Date.parse("2026-09-07T10:00:00Z");
+const kickoff = "2026-09-08T10:00:00Z";
+const rotationRisk = calculateRotationRisk({ history: [], lastPlayedAt: null, kickoffAt: kickoff, observedAt: new Date(now) });
 const request: GlobalStrategyRequestContext = { config: globalStrategyConfig("FPL", "fpl"), ownershipRevision: "o1", forecastRevision: "f1", ownershipExpiresAt: "2026-09-07T11:00:00Z",
   context: { provider: "FPL", contestId: "1", tournamentKey: "fpl", season: "2026/2027", providerSquadId: "1", revision: "c1", fieldSize: 500, rank: 490, managerPoints: 300, leaderPoints: 600, totalRounds: 38, remainingRounds: 1, roundScoreScale: 70, scoreSampleCount: 6, standingsRoundId: "37", observedAt: "2026-09-07T09:59:00Z", expiresAt: "2026-09-07T10:04:00Z" } };
 function player(id: number, position: FantasyPlannerPlayer["positionGroup"], points: number[], ownershipPercent = 95): FantasyPlannerPlayer {
   return { id: String(id), playerId: String(id), providerPlayerId: String(id), teamId: String(id), name: `Player ${id}`, teamName: String(id), leagueName: "Test", position, positionGroup: position,
-    price: 5, priceSource: "FPL", predictedFp: points[0], valueScore: 1, roundPoints: points, ownershipPercent, fixtures: [], fixtureDifficulties: [] };
+    price: 5, priceSource: "FPL", predictedFp: points[0], valueScore: 1, roundPoints: points, ownershipPercent, fixtures: ["H Opponent"], fixtureDifficulties: [],
+    rotationRisk, sorareStartChance: { percent: 85, kickoff, opponent: "Opponent" } };
 }
 function squad() {
   return [player(1, "GK", [5, 5]), player(2, "GK", [1, 1]), ...Array.from({ length: 5 }, (_, i) => player(i + 3, "DEF", [i < 4 ? 7 : 1, 7])),

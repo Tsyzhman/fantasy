@@ -3,7 +3,8 @@
 import { evaluateGlobalStrategy, evaluateGlobalStrategyPlan, scoreGlobalStrategyPlayer, unavailableGlobalStrategy, validGlobalOwnership, GLOBAL_STRATEGY_EPSILON,
   type GlobalStrategyEvaluation, type GlobalStrategyPlanScore, type GlobalStrategyRequestContext } from "./global-strategy";
 import { optimizeFantasySquadWithScores, optimizeFantasyStarters, summarizeFantasySquad, consensusRoundFantasyPoints, buildTransferPlanSuggestions,
-  type FantasyPlannerPlayer, type FantasySquadSelection, type FantasySquadOptimizationInput, type TransferPlanSuggestion, type TransferSuggestionForecastSource, type FantasySquadRules } from "./squad_logic";
+  optimizeFantasySquad, type FantasyPlannerPlayer, type FantasySquadSelection, type FantasySquadOptimizationInput, type FantasyTransferPlanInput, type TransferPlanSuggestion, type TransferSuggestionForecastSource, type FantasySquadRules } from "./squad_logic";
+import { fantasyTransferRankingFactors, fantasyTransferStart } from "./squad-transfer-ranking";
 
 export type GlobalStrategyAnalysis = {
   inputSignature?: string;
@@ -107,16 +108,22 @@ function analysis(baseline: ScoredPlan, candidate: ScoredPlan, evaluation: Globa
 export function optimizeGlobalSquad(input: FantasySquadOptimizationInput, now: number, startersOnly = false): GlobalSquadResult {
   const request = input.globalStrategy;
   const excluded = new Set(input.excludedPlayerIds);
-  const pool = input.pool.filter((player) => !excluded.has(player.playerId));
+  const availablePool = input.pool.filter((player) => !excluded.has(player.playerId));
+  const currentIds = new Set(input.selections?.map(({ playerId }) => playerId));
+  const replacesPlayers = !startersOnly && input.transferRound && currentIds.size === input.rules.squadSize;
+  const pool = replacesPlayers
+    ? availablePool.filter((player) => currentIds.has(player.playerId) || fantasyTransferStart(player, input.transferRound, now) !== null)
+    : availablePool;
   const evaluation = globalStrategyPoolEvaluation(pool, request, now);
-  const fallback = () => startersOnly ? optimizeFantasyStarters({ ...input, selections: input.selections ?? [], strategy: "balanced" }) : optimizeFantasySquadWithScores({ ...input, strategy: "balanced" });
+  const fallback = () => startersOnly ? optimizeFantasyStarters({ ...input, selections: input.selections ?? [], strategy: "balanced" }) : optimizeFantasySquad({ ...input, strategy: "balanced" });
   if (!request || (evaluation.status !== "READY" && evaluation.status !== "NEUTRAL")) return { selections: fallback(), analysis: { evaluation, baselineExpectedPoints: 0, candidateExpectedPoints: 0, expectedPointsLoss: 0, maxExpectedPointsLoss: 0, strategyScoreDelta: 0, contextRevision: evaluation.contextRevision, policy: "PER_ROUND_XI_CAPTAIN_ZERO_BENCH" } };
   const horizon = input.basis === "next" ? 1 : Math.max(1, Math.floor(input.horizon));
-  const { ep, score } = scorers(request, evaluation);
+  const { ep, score: strategyScore } = scorers(request, evaluation);
+  const score = replacesPlayers ? transferStrategyScorer(strategyScore, evaluation, pool, currentIds, horizon) : strategyScore;
   if (!startersOnly && input.selections?.length === input.rules.squadSize && Number.isSafeInteger(input.maximumTransfers) && input.maximumTransfers! >= 0) {
     const noop = scoreRoster(pool, input.selections, input.rules, horizon, ep, score, ep);
     if (!noop) return { selections: null, analysis: null };
-    const plans = buildGlobalTransferSuggestions({ pool, selections: input.selections, rules: input.rules, horizon, transferCount: input.maximumTransfers!,
+    const plans = buildGlobalTransferSuggestions({ pool, selections: input.selections, rules: input.rules, horizon, transferCount: input.maximumTransfers!, transferRound: input.transferRound,
       freeTransfers: input.freeTransfers ?? input.maximumTransfers!, paidTransferPointCost: input.paidTransferPointCost ?? 0, globalStrategy: request, forecastSource: undefined }, now, true);
     const best = plans[0];
     return best ? { selections: best.selections!, analysis: best.globalStrategy! } : { selections: noop.selections, analysis: analysis(noop, noop, evaluation, request, signature(input, "CONSENSUS")) };
@@ -142,23 +149,44 @@ export function optimizeGlobalSquad(input: FantasySquadOptimizationInput, now: n
   return { selections: candidate.selections, analysis: analysis(baseline, candidate, evaluation, request, signature(input, "CONSENSUS")) };
 }
 
-type TransferInput = { pool: FantasyPlannerPlayer[]; selections: FantasySquadSelection[]; rules: FantasySquadRules; horizon: number; forecastSource?: TransferSuggestionForecastSource; transferCount: number; maximumPlans?: number; freeTransfers?: number | null; paidTransferPointCost?: number | null; globalStrategy?: GlobalStrategyRequestContext | null };
-export function buildGlobalTransferSuggestions(input: TransferInput, now: number, useConsensus = false): TransferPlanSuggestion[] {
+/** Current ownership is already in the global score. */
+function transferStrategyScorer(
+  score: Scorer,
+  evaluation: GlobalStrategyEvaluation,
+  pool: FantasyPlannerPlayer[],
+  initialIds: ReadonlySet<string>,
+  horizon: number
+): Scorer {
+  if (evaluation.k === 0) return score;
+  const factors = new Map(pool.filter((player) => !initialIds.has(player.playerId)).map((player) => {
+    const { historicalOwnership, matchup } = fantasyTransferRankingFactors(player, horizon);
+    return [player.playerId, historicalOwnership * matchup];
+  }));
+  return (player, round) => {
+    const base = score(player, round);
+    return base + Math.max(0, base) * ((factors.get(player.playerId) ?? 1) - 1);
+  };
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+export function buildGlobalTransferSuggestions(input: FantasyTransferPlanInput, now: number, useConsensus = false): TransferPlanSuggestion[] {
   const request = input.globalStrategy;
   const evaluation = globalStrategyPoolEvaluation(input.pool, request, now);
   if (!request || (evaluation.status !== "READY" && evaluation.status !== "NEUTRAL")) return buildTransferPlanSuggestions({ ...input, strategy: "balanced" });
   if (!Number.isSafeInteger(input.freeTransfers) || input.freeTransfers! < 0 || !Number.isFinite(input.paidTransferPointCost) || input.paidTransferPointCost! < 0) return [];
   const source = input.forecastSource ?? "FO";
   const horizon = source === "FFO" ? 1 : Math.max(1, Math.floor(input.horizon));
-  const { ep, score } = scorers(request, evaluation, useConsensus ? undefined : source);
+  const { ep, score: strategyScore } = scorers(request, evaluation, useConsensus ? undefined : source);
+  const initialIds = new Set(input.selections.map((selection) => selection.playerId));
+  const score = transferStrategyScorer(strategyScore, evaluation, input.pool, initialIds, horizon);
   const noop = scoreRoster(input.pool, input.selections, input.rules, horizon, ep, score, ep);
   if (!noop) return [];
-  const initialIds = new Set(input.selections.map((selection) => selection.playerId));
   const byId = new Map(input.pool.map((player) => [player.playerId, player]));
   const sum = (scorer: Scorer, player: FantasyPlannerPlayer) => Array.from({ length: horizon }, (_, round) => scorer(player, round)).reduce((a, b) => a + b, 0);
   const options = new Map<string, FantasyPlannerPlayer[]>();
   for (const position of ["GK", "DEF", "MID", "FWD"]) {
-    const pool = input.pool.filter((player) => !initialIds.has(player.playerId) && player.positionGroup === position && Number.isFinite(sum(ep, player)));
+    const pool = input.pool.filter((player) => !initialIds.has(player.playerId) && player.positionGroup === position
+      && fantasyTransferStart(player, input.transferRound, now) !== null && Number.isFinite(sum(ep, player)));
     const byEp = [...pool].sort((a, b) => sum(ep, b) - sum(ep, a) || a.playerId.localeCompare(b.playerId)).slice(0, 8);
     const byScore = [...pool].sort((a, b) => sum(score, b) - sum(score, a) || a.playerId.localeCompare(b.playerId)).slice(0, 8);
     options.set(position, [...new Map([...byEp, ...byScore].map((player) => [player.playerId, player])).values()]);

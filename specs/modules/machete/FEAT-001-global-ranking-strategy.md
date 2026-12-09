@@ -128,6 +128,42 @@ by canonical match ID to the same calendar. Each fixture in a double is
 counted once in its round. External Foontasy continues to follow the current
 round contract.
 
+### Football transfer ranking {#transfer-ranking}
+
+Recommendations and auto-pick of replacements for a full Squad use the
+same eligibility rule for incoming players. They need a remaining fixture in
+the selected round. A SorareInside start chance for a fixture in that round
+qualifies at 70% or above. A published lower chance takes precedence over
+historical evidence for that fixture. Without a matching publication, use the
+existing fresh rotation-risk inputs and require at least four starts in the
+last five known lineups, risk at most 0.40 and at most 28 days of rest before
+the next match. When expected minutes for the selected round are available,
+the historical estimate also requires at least 50 minutes. Manual picks and
+players already on the roster do not require this evidence.
+
+Rank eligible candidates by the existing forecast score multiplied by:
+
+- Current ownership: up to +3% for low-owned players below 22%, scaled by forecast confidence.
+- Historical ownership: up to +2% for a median ownership of 25% or more.
+  Use the last four completed provider rounds of the same contest and season
+  from the existing pre-kickoff Squad archive. Require at least two valid readings
+  for the same provider player ID. Count a kickoff and a player only once.
+- Matchup: ±8% across the position-adjusted fixture difficulty scale from 1
+  to 5. When using more than one round, the first has 75% of the weight and
+  the remaining rounds share 25%. A missing round rating is neutral.
+
+Missing ownership inputs are neutral. Use the same factors when shortlisting
+and ranking final plans. A multi-transfer plan uses the mean of its incoming
+players' combined factors. The weights affect recommendation order and leave
+raw FO, Alt, FFO, point gains, transfer costs and squad legality checks intact.
+The history read is scoped by contest, shared across pool batches and bounded
+to four archived rounds. It creates no additional snapshots.
+
+Global ranking applies the same incoming-player eligibility. Its existing
+ownership term remains the sole current ownership factor, and its non-neutral
+transfer score can use the historical-ownership and matchup factors within
+its expected-points loss budget. The neutral EP objective stays intact.
+
 <a name="ffo-current-round"></a>
 
 ### Foontasy forecast for the displayed tour {#ffo-current-round}
@@ -518,11 +554,11 @@ The signatures of the last three functions should be specified by types during i
 5. The basic solution is to always include the final candidates in the set. Select the allowed maximum strategyScore; in case of equality - more EP, less transfer penalty, fewer moves, stable ID order. The strategic delta must be strictly positive beyond the error, otherwise the basic solution.
 6. For transfers B is considered relative to the best available plan, including “change nothing”, based on the full EP of the roster after penalties. Count the difference between incoming and outgoing bonuses, and not the bonus of only purchased ones. This removes the motivation for meaninglessly trading two equally rare players.
 7. Non-positive netHorizonDelta is only allowed in the new mode if the plan passes B and improves the strategic assessment. Change early eliminations near the lines 1987 and 2016 `squad_logic.ts`; in old modes they are preserved. The Lost Points warning must remain visible.
-8. You cannot add the original ownershipEdgeValue and transferCandidateScore bonus on top of the new bonus. The new mode uses one source of strategy and a single context for the captain and XI as well.
+8. Use one current ownership term, including in the transfer ranking. The new mode uses a single context for the captain and XI as well.
 9. Early selection of eight candidates for the position now may lose the necessary options. Form a limited pool of candidates based on EP and strategyScore, including the basic solution and fixed players. Do not increase the search space without a limit; for v1, limit the list to 16 per position and maintain the overall limit of 120 000 transfer combination evaluations. When the limit is reached, specify searchTruncated=true.
 10. The current search is heuristic. Base EP is the best found in a limited search, not a proven global maximum. Among the final candidate union, redefine the base as the maximum of the true EP and retest B; otherwise, the stronger basic option found by the strategic passage will remain unaccounted for. Any termination of the search returns the best valid option, including the base one.
 
-A common possession for a captain is an approximation of a global template. Don't call it effective ownership. The rarity bonus does not override user-set minute/availability restrictions; Do not add new arbitrary medical or start filters to this mode.
+A common possession for a captain is an approximation of a global template. Don't call it effective ownership. The rarity bonus does not override user-set minute/availability restrictions or the shared incoming transfer eligibility.
 
 ## 7. Integration into an existing project
 

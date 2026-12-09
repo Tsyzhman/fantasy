@@ -1,24 +1,12 @@
 import type {
-  FantasyPlannerPlayer,
   FantasySquadOptimizationInput,
   FantasySquadSelection,
-  FantasySquadRules,
-  TransferPlanSuggestion,
-  TransferSuggestionForecastSource
+  FantasyTransferPlanInput,
+  TransferPlanSuggestion
 } from "@/machete/squad_logic";
 
-export type TransferSuggestionWorkerInput = {
-  strategy?: import("@/machete/squad_logic").FantasySquadStrategy;
-  globalStrategy?: import("@/machete/global-strategy").GlobalStrategyRequestContext | null;
-  pool: FantasyPlannerPlayer[];
-  selections: FantasySquadSelection[];
-  rules: FantasySquadRules;
-  horizon: number;
-  forecastSource?: TransferSuggestionForecastSource;
-  transferCount: number;
+export type TransferSuggestionWorkerInput = Omit<FantasyTransferPlanInput, "acceptSelections"> & {
   maximumPlans: number;
-  freeTransfers?: number | null;
-  paidTransferPointCost?: number | null;
 };
 
 export type FantasySquadWorkerRequest =

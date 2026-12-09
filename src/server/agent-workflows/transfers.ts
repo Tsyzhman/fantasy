@@ -6,6 +6,7 @@ import {
   type FantasyPlannerPlayer, type FantasySquadRoundPlan, type FantasySquadRules, type FantasySquadSelection
 } from "@/machete/squad_logic";
 import type { Move } from "./definition";
+import type { FantasyTransferRound } from "@/machete/squad-transfer-ranking";
 
 export type PlanningContext = {
   pool: FantasyPlannerPlayer[];
@@ -16,6 +17,7 @@ export type PlanningContext = {
   forecastBlocked: boolean;
   storedBaseline: string[] | null;
   openingAvailable: number | null;
+  transferRound?: FantasyTransferRound;
 };
 type Reason = { code: string; message: string };
 
@@ -139,6 +141,7 @@ export function proposeTransfers(context: PlanningContext, maxTransfers: number,
   const options = buildTransferPlanSuggestions({
     pool: pool.filter(player => selected.has(player.playerId) || forecast(player, horizon) !== null),
     selections, rules, horizon, transferCount: maxTransfers, maximumPlans: 12,
+    transferRound: context.transferRound,
     acceptSelections(next) {
       const plans = context.roundPlans.map((plan, index) => firstIndependent < 0 || index < firstIndependent ? { selections: next } : plan);
       const exceeded = fantasyPlanTransferRows(transferScope, plans).findIndex(row => row.used > row.available);

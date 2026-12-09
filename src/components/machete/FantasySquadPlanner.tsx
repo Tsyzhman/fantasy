@@ -46,6 +46,7 @@ import { SportsTrendsPanel } from "@/components/machete/SportsTrendsPanel";
 import { PlatformTransferTrendsPanel } from "@/components/machete/PlatformTransferTrendsPanel";
 import { FantasyFixtureCalendar } from "@/components/machete/FantasyFixtureCalendar";
 import { parseFantasyFixtureCalendar, type FantasyFixtureCalendar as FixtureCalendarData } from "@/machete/squad-fixture-calendar";
+import { fantasyTransferRound, fantasyTransferStart, type FantasyTransferRound } from "@/machete/squad-transfer-ranking";
 import { SortableTable, type SortDirection } from "@/components/sortable-table";
 import { FdrRow } from "@/components/ui/fdr-pill";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
@@ -388,6 +389,7 @@ type TransferSuggestionCalculation = {
   rules: FantasySquadRules;
   horizon: number;
   forecastSource: TransferSuggestionForecastSource;
+  transferRound: FantasyTransferRound;
   availableSuggestionCount: number;
   suggestions: TransferPlanSuggestion[];
 };
@@ -420,6 +422,11 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   const [appliedHistorySettings, setAppliedHistorySettings] = useState(historySettings);
   const [playerPoolRequestHref, setPlayerPoolRequestHref] = useState(playerPoolHref);
   const [activeRoundOffset, setActiveRoundOffset] = useState(0);
+  const activeRoundId = rounds[activeRoundOffset]?.id;
+  const transferRound = useMemo(
+    () => fantasyTransferRound(fixtureCalendar, activeRoundId, activeRoundOffset),
+    [fixtureCalendar, activeRoundId, activeRoundOffset]
+  );
   const players = useMemo(
     () => sourcePlayers.map((player) => fantasyPlayerAtRoundOffset(player, activeRoundOffset)),
     [activeRoundOffset, sourcePlayers]
@@ -544,7 +551,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     autoPickRevisionRef.current += 1;
     autoPickAbortRef.current?.abort();
     return () => autoPickAbortRef.current?.abort();
-  }, [autoPickStrategy, globalStrategy, activeSquadId, provider, horizon, players, rules, selections]);
+  }, [autoPickStrategy, globalStrategy, activeSquadId, provider, horizon, players, rules, selections, transferRound, transferSuggestionForecastSource]);
 
   useEffect(() => {
     if (!replacementMode && !poolReplacementSourcePlayerId) return;
@@ -621,6 +628,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     suggestionCalculation.rules === rules &&
     suggestionCalculation.horizon === transferSuggestionHorizon &&
     suggestionCalculation.forecastSource === transferSuggestionForecastSource &&
+    suggestionCalculation.transferRound === transferRound &&
     suggestionCalculation.availableSuggestionCount === availableSuggestionCount;
   const suggestions = suggestionsAreCurrent ? suggestionCalculation.suggestions : [];
   const suggestionsPending = transferSuggestionsReady && !suggestionsAreCurrent;
@@ -630,6 +638,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     failedSuggestionCalculation.rules === rules &&
     failedSuggestionCalculation.horizon === transferSuggestionHorizon &&
     failedSuggestionCalculation.forecastSource === transferSuggestionForecastSource &&
+    failedSuggestionCalculation.transferRound === transferRound &&
     failedSuggestionCalculation.availableSuggestionCount === availableSuggestionCount;
   const displayedSuggestions = suggestions.slice(0, 2);
   const activeRoundBookmakerFavorites = useMemo(() => {
@@ -1233,6 +1242,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       rules,
       horizon: transferSuggestionHorizon,
       forecastSource: transferSuggestionForecastSource,
+      transferRound,
       transferCount: availableSuggestionCount,
       maximumPlans: 2,
       freeTransfers: availableSuggestionCount,
@@ -1242,20 +1252,20 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       .then((nextSuggestions) => {
         if (cancelled) return;
         setFailedSuggestionCalculation(null);
-        setSuggestionCalculation({ players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, availableSuggestionCount, suggestions: nextSuggestions });
+        setSuggestionCalculation({ players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, transferRound, availableSuggestionCount, suggestions: nextSuggestions });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
         console.error("Failed to calculate fantasy transfer suggestions.", error);
-        setSuggestionCalculation({ players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, availableSuggestionCount, suggestions: [] });
-        setFailedSuggestionCalculation({ players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, availableSuggestionCount, suggestions: [] });
+        setSuggestionCalculation({ players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, transferRound, availableSuggestionCount, suggestions: [] });
+        setFailedSuggestionCalculation({ players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, transferRound, availableSuggestionCount, suggestions: [] });
       });
 
     return () => {
       cancelled = true;
       task.cancel();
     };
-  }, [autoPickStrategy, globalStrategy, availableSuggestionCount, players, selections, rules, playerPoolReady, postLoadContentReady, suggestionRetry, transferBudget.paidPointCost, transferSuggestionForecastSource, transferSuggestionHorizon, transferSuggestionsReady]);
+  }, [autoPickStrategy, globalStrategy, availableSuggestionCount, players, selections, rules, playerPoolReady, postLoadContentReady, suggestionRetry, transferBudget.paidPointCost, transferRound, transferSuggestionForecastSource, transferSuggestionHorizon, transferSuggestionsReady]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
@@ -1592,7 +1602,11 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       return;
     }
     const replacements = new Map(suggestion.moves.map((move) => [move.outPlayerId, players.find((player) => player.playerId === move.inPlayerId)]));
-    if ([...replacements.values()].some((player) => !player)) return;
+    if ([...replacements.values()].some((player) => !player || fantasyTransferStart(player, transferRound, now) === null)) {
+      setMessage(localizedText(language, "A recommended player's start estimate expired. Recalculate suggestions.", "Прогноз старта для игрока из рекомендации устарел. Пересчитайте подсказки."));
+      setSuggestionRetry((value) => value + 1);
+      return;
+    }
     const nextSelections = suggestion.selections ?? selections.map((selection) => {
       const incoming = replacements.get(selection.playerId);
       return incoming
@@ -1703,6 +1717,8 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       basis: "horizon",
       strategy: autoPickStrategy,
       globalStrategy,
+      transferRound,
+      transferForecastSource: transferSuggestionsReady ? transferSuggestionForecastSource : "FO",
       maximumTransfers: transferLimitIsActive ? availableSuggestionCount : undefined,
       freeTransfers: availableSuggestionCount,
       paidTransferPointCost: transferBudget.paidPointCost ?? 0
@@ -1728,6 +1744,16 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
             "Не удалось автоматически собрать допустимый состав с текущим бюджетом, правилами и блокировками."
           )
         );
+        return;
+      }
+
+      const currentIds = new Set(selections.map(({ playerId }) => playerId));
+      const now = Date.now();
+      if (selections.length === rules.squadSize && optimized.some(({ playerId }) => {
+        const player = playersById.get(playerId);
+        return !currentIds.has(playerId) && (!player || fantasyTransferStart(player, transferRound, now) === null);
+      })) {
+        setMessage(localizedText(language, "A new player's start estimate expired. Run auto-pick again.", "Прогноз старта для нового игрока устарел. Повторите автоподбор."));
         return;
       }
 
@@ -2336,7 +2362,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                 />
               </p>
             ) : suggestions.length === 0 ? (
-              <p className="text-sm text-slate-500"><I18nText en="No clean upgrade found for the selected filters." ru="Для выбранных фильтров чистое улучшение не найдено." /></p>
+              <p className="text-sm text-slate-500"><I18nText en="No upgrade with a projected starter fits this round's constraints." ru="На этот тур не нашлось улучшения с прогнозом старта в рамках ограничений состава." /></p>
             ) : null}
             </div>
 

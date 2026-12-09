@@ -7,16 +7,19 @@ import { readSteps } from "./definition";
 import { previewTransfers, proposeTransfers, type PlanningContext } from "./transfers";
 
 function sample(): PlanningContext {
+  const kickoff = Date.now() + 86_400_000;
   const roles = ["GK", "DEF", "DEF", "DEF", "DEF", "MID", "MID", "MID", "MID", "FWD", "FWD", "GK", "DEF", "MID", "FWD",
     "DEF", "DEF", "MID", "MID", "FWD"] as const;
   const pool = roles.map((position, index): FantasyPlannerPlayer => {
     const id = String(index + 1);
     return { id, playerId: id, position, positionGroup: position, teamId: id, teamName: "T" + id, name: "P" + id, leagueName: "Fixture",
-      price: 5, priceSource: "SPORTS_RU", valueScore: 1, predictedFp: 3, roundPoints: [3, 3, 3], fixtures: [], fixtureDifficulties: [] };
+      price: 5, priceSource: "SPORTS_RU", valueScore: 1, predictedFp: 3, roundPoints: [3, 3, 3], fixtures: [], fixtureDifficulties: [],
+      sorareStartChance: { percent: 85, kickoff: new Date(kickoff).toISOString(), opponent: "Opponent" } };
   });
   const selections = pool.slice(0, 15).map((player, slotIndex) => ({ playerId: player.playerId, slotIndex,
     isLocked: false, isStarter: slotIndex < 11, isCaptain: slotIndex === 0, isViceCaptain: slotIndex === 1, purchasePrice: 1 }));
   return { pool, rules: defaultFantasySquadRules, roundPlans: createFantasySquadRoundPlans(selections), roundIds: ["round:1"],
+    transferRound: { offset: 0, kickoffsByTeam: new Map(pool.map(player => [player.teamId!, [kickoff]])) },
     contestUpdatedAt: new Date(0), forecastBlocked: false, storedBaseline: selections.map(player => player.playerId), openingAvailable: 3 };
 }
 const firstMove = { outPlayerId: "2", inPlayerId: "16" };
