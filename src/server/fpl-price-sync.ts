@@ -53,13 +53,14 @@ export async function syncFplPrices(
   options: {
     client?: FplPublicClient;
     clientOptions?: FplClientOptions;
+    bootstrap?: FplBootstrap;
     now?: Date;
     trigger?: "STARTUP" | "SCHEDULED" | "MANUAL";
   } = {}
 ): Promise<FplPriceSyncResult> {
   const now = options.now ?? new Date();
   const client = options.client ?? new FplPublicClient(options.clientOptions);
-  const bootstrap = await client.getBootstrap();
+  const bootstrap = options.bootstrap ?? await client.getBootstrap();
   const fixtures = await client.getFixtures();
   const rows = fplPriceRows(bootstrap);
   const teamByProviderId = new Map(bootstrap.teams.map((team) => [team.id, team]));

@@ -3741,14 +3741,15 @@ async function fantasyContestCacheMetadata(
       season: provider === FPL_PROVIDER ? FPL_SEASON : { in: sportsRuSeasonAliases(league.season) }
     },
     orderBy: { lastSyncedAt: "desc" },
-    select: { id: true, lastSyncedAt: true, scheduleRevision: true }
+    select: { id: true, lastSyncedAt: true, scheduleRevision: true, updatedAt: true }
   });
+  const scoreRevision = provider === FPL_PROVIDER && contest?.updatedAt ? ":" + contest.updatedAt.toISOString() : "";
   return {
     // Preserve an explicitly requested ID so the uncached loader can reject
     // an out-of-scope contest instead of silently selecting another one.
     contestId: contest?.id ?? contestId ?? null,
     revision: contest
-      ? `${contest.lastSyncedAt?.toISOString() ?? "never"}:${contest.scheduleRevision ?? "no-schedule"}`
+      ? `${contest.lastSyncedAt?.toISOString() ?? "never"}:${contest.scheduleRevision ?? "no-schedule"}${scoreRevision}`
       : "no-contest"
   };
 }

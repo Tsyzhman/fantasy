@@ -558,9 +558,14 @@ export function latestPublishedFplGameweek(events: readonly FplEvent[], now = ne
 }
 
 export function latestFinalizedFplGameweek(events: readonly FplEvent[], now = new Date()): FplEvent | null {
+  return finalizedFplGameweeks(events, now)[0] ?? null;
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export function finalizedFplGameweeks(events: readonly FplEvent[], now = new Date()): FplEvent[] {
   return [...events]
     .filter((event) => event.deadlineTime.getTime() <= now.getTime() && event.released && event.dataChecked && (event.finished || event.isPrevious))
-    .sort((left, right) => right.id - left.id)[0] ?? null;
+    .sort((left, right) => right.id - left.id);
 }
 
 export function fplChipCode(name: string): "WILDCARD" | "FREE_HIT" | "BENCH_BOOST" | "TRIPLE_CAPTAIN" | null {
@@ -686,7 +691,9 @@ const FPL_INTEGER_LIVE_STAT_KEYS = new Set([
 
 const FPL_BOOLEAN_LIVE_STAT_KEYS = new Set([
   "in_dreamteam",
-  "played"
+  "played",
+  "can_auto_sub_out",
+  "can_auto_sub_in"
 ]);
 
 export function parseFplPublishedPicks(payload: Record<string, unknown>, gameweek: number): FplPublishedPicks {

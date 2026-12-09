@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { prisma } from "@/lib/db";
 import { FplPublicClient, FPL_LEAGUE_ID, FPL_SEASON, type FplBootstrap } from "@/lib/providers/fpl";
-import { syncFplOfficialScores } from "./fpl-official-score-sync";
+import { syncFplOfficialScores, syncRecentFplOfficialScores } from "./fpl-official-score-sync";
 const skip = !process.env.DATABASE_URL;
 after(() => prisma.$disconnect());
 
@@ -37,6 +37,25 @@ test("identical official payload applies a new exact mapping, then skips without
     const third = await syncFplOfficialScores(prisma, { gameweek: 5, client, now });
     assert.equal(third.status, "SKIPPED");
     assert.equal(third.mappedRows, 1);
+
+    const bootstrap = await client.getBootstrap();
+    const template = bootstrap.events[0];
+    const events = [
+      template, { ...template, id: 6 }, { ...template, id: 7 }, { ...template, id: 8, dataChecked: false }
+    ];
+    const reads: number[] = [];
+    client.getLiveEvent = async (gameweek) => {
+      reads.push(gameweek);
+      return {
+        gameweek, payload: { fixture: "same" },
+        elements: [{ providerPlayerId, points: 13, stats: { minutes: 90 }, fixtureBreakdowns: [] }]
+      };
+    };
+    const input = { contestId: contest.id, client, events, now, trigger: "STARTUP" } as const;
+    assert.deepEqual(await syncRecentFplOfficialScores(prisma, input), { gameweeks: [7, 6], errors: [] });
+    assert.deepEqual(await syncRecentFplOfficialScores(prisma, input), { gameweeks: [7], errors: [] });
+    assert.deepEqual(reads, [7, 6, 7]);
+    assert.equal(await prisma.fantasyProviderPlayerMatchScore.count({ where: { contestId: contest.id, providerPlayerId } }), 3);
   } finally {
     await prisma.fantasyProviderPlayerMatchScore.deleteMany({ where: { contestId: contest.id, providerPlayerId } });
     await prisma.fantasyProviderSyncRun.deleteMany({ where: { contestId: contest.id, jobType: "FPL_OFFICIAL_SCORE_SYNC", payloadHash:

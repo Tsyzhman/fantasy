@@ -408,12 +408,14 @@ test("FPL live parser accepts numeric ancillary metrics but protects scoring fie
   const booleanFlags = parseFplLiveEvent({
     elements: [{
       id: 103,
-      stats: { minutes: 90, total_points: 6, in_dreamteam: false, played: true },
+      stats: { minutes: 90, total_points: 6, in_dreamteam: false, played: true, can_auto_sub_out: true, can_auto_sub_in: false },
       explain: [{ fixture: 501, stats: [{ identifier: "minutes", points: 2, value: 90 }] }]
     }]
   }, 1);
   assert.equal(booleanFlags.elements[0].stats.in_dreamteam, 0);
   assert.equal(booleanFlags.elements[0].stats.played, 1);
+  assert.equal(booleanFlags.elements[0].stats.can_auto_sub_out, 1);
+  assert.equal(booleanFlags.elements[0].stats.can_auto_sub_in, 0);
   const didNotPlay = parseFplLiveEvent({
     elements: [{ id: 102, stats: { minutes: 0, total_points: 0 }, explain: [] }]
   }, 1);

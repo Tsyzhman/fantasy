@@ -10,13 +10,16 @@ import {
   FPL_PROVIDER,
   FPL_SEASON,
   FplPublicClient,
-  latestFinalizedFplGameweek,
+  finalizedFplGameweeks,
   type FplClientOptions,
+  type FplEvent,
   type FplLiveEvent
 } from "@/lib/providers/fpl";
 
 const FPL_LOCK_KEY = "fantasy-scout:fpl:official-score-sync";
 const FPL_JOB_TYPE = "FPL_OFFICIAL_SCORE_SYNC";
+const officialForecastHistoryGameweeks = 5;
+type FplScoreTrigger = "STARTUP" | "SCHEDULED" | "MANUAL";
 
 export type FplOfficialScoreSyncResult = {
   status: "SYNCED" | "SKIPPED";
@@ -28,6 +31,35 @@ export type FplOfficialScoreSyncResult = {
   payloadHash: string;
 };
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export async function syncRecentFplOfficialScores(
+  prisma: PrismaClient,
+  options: { contestId: string; client: FplPublicClient; events: readonly FplEvent[]; now: Date; trigger: FplScoreTrigger }
+) {
+  const gameweeks = finalizedFplGameweeks(options.events, options.now).slice(0, officialForecastHistoryGameweeks).map(event => event.id);
+  if (!gameweeks.length) return { gameweeks: [], errors: [] };
+  const existing = await prisma.fantasyProviderPlayerMatchScore.findMany({
+    where: { contestId: options.contestId, provider: FPL_PROVIDER, status: "OFFICIAL", gameweek: { in: gameweeks } },
+    distinct: ["gameweek"],
+    select: { gameweek: true }
+  });
+  const published = new Set(existing.map(row => row.gameweek));
+  const synchronized: number[] = [];
+  const errors: string[] = [];
+  for (const gameweek of gameweeks) {
+    if (gameweek !== gameweeks[0] && published.has(gameweek)) continue;
+    try {
+      await syncFplOfficialScores(prisma, {
+        gameweek, client: options.client, now: options.now, trigger: options.trigger, bootstrapEvents: options.events
+      });
+      synchronized.push(gameweek);
+    } catch (error) {
+      errors.push(`GW${gameweek}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return { gameweeks: synchronized, errors };
+}
+
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#data */
 export async function syncFplOfficialScores(
   prisma: PrismaClient = defaultPrisma,
@@ -35,8 +67,9 @@ export async function syncFplOfficialScores(
     gameweek: number;
     client?: FplPublicClient;
     clientOptions?: FplClientOptions;
+    bootstrapEvents?: readonly FplEvent[];
     now?: Date;
-    trigger?: "STARTUP" | "SCHEDULED" | "MANUAL";
+    trigger?: FplScoreTrigger;
   }
 ): Promise<FplOfficialScoreSyncResult> {
   if (!Number.isInteger(options.gameweek) || options.gameweek < 1 || options.gameweek > 50) {
@@ -44,9 +77,8 @@ export async function syncFplOfficialScores(
   }
   const now = options.now ?? new Date();
   const client = options.client ?? new FplPublicClient(options.clientOptions);
-  const bootstrap = await client.getBootstrap();
-  const finalizedGameweek = latestFinalizedFplGameweek(bootstrap.events, now)?.id ?? null;
-  if (finalizedGameweek !== options.gameweek) {
+  const events = options.bootstrapEvents ?? (await client.getBootstrap()).events;
+  if (!finalizedFplGameweeks(events, now).some(event => event.id === options.gameweek)) {
     throw new Error(`FPL gameweek ${options.gameweek} is not finalized by the official data_checked gate.`);
   }
   const live = await client.getLiveEvent(options.gameweek);
@@ -159,6 +191,7 @@ export async function syncFplOfficialScores(
         counts: { gameweek: options.gameweek, rows: live.elements.length, mappedRows, unmatchedRows } as Prisma.InputJsonValue
       }
     });
+    await tx.fantasyContest.update({ where: { id: contest.id }, data: { updatedAt: new Date() } });
     return {
       status: "SYNCED",
       contestId: contest.id,

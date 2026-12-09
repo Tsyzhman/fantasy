@@ -3,7 +3,7 @@ import { createLogger } from "@/lib/logger";
 import { FplPublicClient } from "@/lib/providers/fpl";
 
 import { syncFplPrices, type FplPriceSyncResult } from "./fpl-price-sync";
-import { syncFplOfficialScores } from "./fpl-official-score-sync";
+import { syncRecentFplOfficialScores } from "./fpl-official-score-sync";
 
 export const FPL_SCHEDULE_TIME_ZONE = "Europe/London";
 export const FPL_SCHEDULE_MINUTE = 1;
@@ -47,21 +47,24 @@ export async function runFplPriceSyncNow(trigger: "STARTUP" | "SCHEDULED" | "MAN
   state.running = true;
   try {
     const client = new FplPublicClient();
-    const result = await syncFplPrices(prisma, { client, trigger });
+    const now = new Date();
+    const bootstrap = await client.getBootstrap();
+    const result = await syncFplPrices(prisma, { client, trigger, now, bootstrap });
     let officialScoreError: string | undefined;
+    let officialScoreGameweeks: number[] = [];
     if (result.latestFinalizedGameweek !== null) {
       try {
-        await syncFplOfficialScores(prisma, { client, gameweek: result.latestFinalizedGameweek, trigger });
+        const history = await syncRecentFplOfficialScores(prisma, {
+          client, contestId: result.contestId, events: bootstrap.events, now, trigger
+        });
+        officialScoreGameweeks = history.gameweeks;
+        if (history.errors.length) officialScoreError = history.errors.join(" | ");
       } catch (error) {
         officialScoreError = error instanceof Error ? error.message : String(error);
-        logger.warn("FPL prices synchronized, but official score refresh was unavailable; prior official rows were preserved.", {
-          trigger,
-          gameweek: result.latestFinalizedGameweek,
-          error: officialScoreError
-        });
       }
     }
-    logger.info("FPL price snapshot synchronized.", { trigger, ...result, officialScoreError: officialScoreError ?? null });
+    if (officialScoreError) logger.warn("FPL could not refresh all recent official scores.", { trigger, officialScoreGameweeks, error: officialScoreError });
+    logger.info("FPL price snapshot synchronized.", { trigger, ...result, officialScoreGameweeks, officialScoreError: officialScoreError ?? null });
     return { started: true, result, ...(officialScoreError ? { officialScoreError } : {}) };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

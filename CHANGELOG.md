@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.28 - 2026-12-09
+
+- Accept official FPL auto-substitution flags and restore missing results from the last five finalized gameweeks.
+- Refresh cached FPL projections after publishing updated official scores.
+
 ## 0.4.27 - 2026-12-09
 
 - Recover closed Sports.ru matches during an active tour and keep all confirmed starting players.

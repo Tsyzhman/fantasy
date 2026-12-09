@@ -174,6 +174,12 @@ and player minutes for completed matches. The 13-hour freshness limit covers
 the twice-daily FPL sync. Preserve the upstream import and audit signals for
 diagnosis.
 
+On each official FPL sync, check the last five finalized gameweeks, refresh the
+latest and fill gaps from checked gameweeks. Accept the official boolean
+auto-substitution flags while validating numeric scoring fields separately.
+Keep published data when an individual gameweek fails and continue filling the
+other gaps. A successful score import advances the FPL forecast cache revision.
+
 This check applies to the forecast data used by Squad. A future target still
 needs its own evidence of a player's projected start for a new transfer.
 
