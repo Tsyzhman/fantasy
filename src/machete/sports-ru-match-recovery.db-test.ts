@@ -1,0 +1,120 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import { SPORTS_RU_MATCH_SOURCE } from "@/core_data/models";
+import { prisma } from "@/lib/db";
+import { evaluatePlannerReadiness, plannerInputStatus, plannerReadinessBlocksForecastActions } from "./planner_readiness";
+import { recoverSportsRuMatchStats } from "./sports-ru-match-recovery";
+import { withSportsRuPlannerInputs } from "./sports-ru-planner-inputs";
+
+test("verified Sports.ru protocols repair missing matches and unblock only a current forecast pool",
+  { skip: !process.env.DATABASE_URL },
+  async (t) => {
+    const leagueId = BigInt("0x" + randomUUID().slice(0, 8));
+    const [home, away, playedMatch, futureMatch] = [1n, 2n, 3n, 4n].map(n => leagueId + n);
+    const season = "2026/2027";
+    const now = new Date();
+    const playedAt = new Date(+now - 86_400_000);
+    const futureAt = new Date(+now + 86_400_000);
+    const players = Array.from({ length: 22 }, (_, index) => ({
+      id: leagueId + 10n + BigInt(index),
+      teamId: index < 11 ? home : away,
+      providerId: "player-" + index,
+      position: index % 11 === 0 ? "GK" : "MID"
+    }));
+    await prisma.coreLeague.create({ data: { id: leagueId, name: "Recovery league", source: "test" } });
+    t.after(async () => {
+      await prisma.fantasyPlayerPoolRefreshRequest.deleteMany({ where: { leagueId, season } });
+      await prisma.coreMatch.deleteMany({ where: { leagueId, season } });
+      await prisma.coreLeague.delete({ where: { id: leagueId } });
+      await prisma.corePlayer.deleteMany({ where: { id: { in: players.map(p => p.id) } } });
+      await prisma.coreTeam.deleteMany({ where: { id: { in: [home, away] } } });
+    });
+    await prisma.coreTeam.createMany({ data: [home, away].map(id => ({ id, name: String(id), source: "test" })) });
+    await prisma.corePlayer.createMany({ data: players.map(({ id }) => ({ id, name: String(id), source: "test" })) });
+    const contest = await prisma.fantasyContest.create({ data: {
+      leagueId, season, provider: "SPORTS_RU", name: "Recovery league", scheduleRevision: "schedule-1",
+      scheduleSyncedAt: now, lastSyncedAt: now
+    } });
+    await prisma.fantasyPlayerPrice.createMany({ data: players.map(player => ({
+      contestId: contest.id, leagueId, season, provider: "SPORTS_RU", teamId: player.teamId, playerId: player.id,
+      providerStatPlayerId: player.providerId, providerPlayerId: player.providerId, playerName: player.providerId,
+      normalizedName: player.providerId, price: 5, position: player.position, lastSeenAt: now
+    })) });
+    await prisma.coreMatch.createMany({ data: [
+      { id: playedMatch, matchDate: playedAt }, { id: futureMatch, matchDate: futureAt }
+    ].map(match => ({ ...match, leagueId, season, homeTeamId: home, awayTeamId: away })) });
+    for (const [ordinal, date, matchesId, status] of [
+      [17, playedAt, playedMatch, "CLOSED"], [18, futureAt, futureMatch, "NOT_STARTED"]
+    ] as const) {
+      const round = await prisma.fantasyProviderRound.create({ data: {
+        contestId: contest.id, provider: "SPORTS_RU", providerRoundId: String(ordinal), ordinal,
+        name: String(ordinal), status: status === "CLOSED" ? "FINISHED" : "OPENED",
+        finishedAt: status === "CLOSED" ? new Date(+date + 7_200_000) : null, fetchedAt: now
+      } });
+      await prisma.fantasyProviderFixture.create({ data: {
+        contestId: contest.id, provider: "SPORTS_RU", providerFixtureId: String(ordinal * 100), roundId: round.id,
+        providerHomeTeamId: "home", providerAwayTeamId: "away", homeTeamId: home, awayTeamId: away,
+        matchId: matchesId, kickoffAt: date, status, mappingStatus: "MATCHED", fetchedAt: now
+      } });
+    }
+
+    const side = (name: string, teamId: bigint, score: number) => ({
+      team: { id: name }, score, xG: null, stat: null,
+      lineup: players.filter(p => p.teamId === teamId).map((player, index) => ({
+        player: { id: player.providerId }, lineupStarting: true, position: player.position, jerseyNumber: String(index + 1),
+        stat: { minutesPlayed: 90, substitutedIn: 0, substitutedOut: 0, goalsScored: 0, assists: 0, saves: null,
+          yellowCards: 0, redCards: 0, goalsConceded: 0, xG: null, xA: null, shotsOnGoal: null, shotsOffGoal: null,
+          shotsBlocked: null, chancesCreated: null, interceptions: null, ballRecovery: null, wasFouled: null, penaltyWon: null }
+      }))
+    });
+    const protocol = {
+      id: "1700", matchStatus: "CLOSED", scheduledAt: playedAt.toISOString(), hasLineups: true, hasPersonStat: true,
+      home: side("home", home, 0), away: side("away", away, 0)
+    };
+    let providerReads = 0;
+    const respond = (scheduledAt: string): typeof fetch => async () => {
+      providerReads++;
+      return Response.json({ data: { fantasyQueries: { tour: {
+        id: "17", season: { id: "provider-season" }, status: "FINISHED", matches: [{ ...protocol, scheduledAt }]
+      } } } });
+    };
+    const scope = { leagueId, season, contestId: contest.id };
+    const wrongKickoff = await recoverSportsRuMatchStats(prisma, scope, "provider-season", respond(futureAt.toISOString()));
+    assert.deepEqual(wrongKickoff, { attempted: 1, recovered: 0, unverified: 1 });
+    assert.equal(await prisma.matchPlayerStat.count({ where: { matchId: playedMatch } }), 0);
+
+    const recovered = await recoverSportsRuMatchStats(prisma, scope, "provider-season", respond(playedAt.toISOString()));
+    assert.deepEqual(recovered, { attempted: 1, recovered: 1, unverified: 0 });
+    const match = await prisma.coreMatch.findUniqueOrThrow({ where: { id: playedMatch }, include: { rawPayload: true } });
+    assert.deepEqual([match.finished, match.homeScore, match.awayScore, match.rawPayload?.source], [true, 0, 0, SPORTS_RU_MATCH_SOURCE]);
+    assert.equal(await prisma.matchPlayerStat.count({ where: { matchId: playedMatch, minutes: 90, started: true, xg: null } }), 22);
+    assert.equal(await prisma.matchTeamStat.count({ where: { matchId: playedMatch } }), 2);
+    assert.deepEqual(await recoverSportsRuMatchStats(prisma, scope, "provider-season", respond(playedAt.toISOString())),
+      { attempted: 0, recovered: 0, unverified: 0 });
+    assert.equal(providerReads, 2);
+    assert.equal(await prisma.fantasyPlayerPoolRefreshRequest.count({ where: { leagueId, season } }), 2);
+
+    const base = evaluatePlannerReadiness({ leagueId, season, now, maximumAgeHours: 26, activePlayers: 22, upcomingFixtures: 1,
+      audit: null, ingestion: { id: "fotmob", status: "completed_with_errors", startedAt: now, finishedAt: now,
+        upcomingFixturesDiscovered: 0, upcomingFixturesPersisted: 0, currentUpcomingFixturesFromDiscovery: 0 } });
+    const legacy = await withSportsRuPlannerInputs(prisma, base, scope, null);
+    assert.equal(legacy.sportsRuInputs?.calendarVerified, true);
+    assert.equal(legacy.sportsRuInputs?.missingMatchStats, 0);
+    assert.equal(plannerReadinessBlocksForecastActions(legacy), true);
+    assert.match(plannerInputStatus(legacy).ru, /пересчёта/);
+    const ready = await withSportsRuPlannerInputs(prisma, base, scope, legacy.sportsRuInputs);
+    assert.equal(ready.ready, false);
+    assert.equal(plannerReadinessBlocksForecastActions(ready), false);
+    assert.equal(plannerReadinessBlocksForecastActions({ ...ready, reasons: ["NO_ACTIVE_PLAYERS"] }), true);
+
+    await prisma.fantasyPlayerPrice.updateMany({
+      where: { contestId: contest.id, teamId: home }, data: { lastSeenAt: playedAt }
+    });
+    const outdatedRoster = await withSportsRuPlannerInputs(prisma, base, scope);
+    assert.equal(outdatedRoster.sportsRuInputs?.calendarVerified, true);
+    assert.equal(outdatedRoster.sportsRuInputs?.rosterFresh, false);
+    assert.equal(plannerReadinessBlocksForecastActions(outdatedRoster), true);
+  });

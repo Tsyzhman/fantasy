@@ -3,6 +3,7 @@ import { ROTATION_RISK_VERSION, ROTATION_RISK_TTL_MS } from "./rotation-risk";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { SPORTS_RU_MATCH_SOURCE } from "@/core_data/models";
 import { isFantasySquadLeague, macheteLeagueDisplayName } from "@/lib/leagues/display";
 import { createLogger } from "@/lib/logger";
 import { usesPersonalSquadAlt } from "@/lib/scoring/user-preferences";
@@ -213,6 +214,20 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
   ) {
     return buildAndPublishFantasyPlayerPoolSnapshot(prisma, scope, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI);
   }
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+  // Recovered match history also changes league-wide comparisons in the pool.
+  const statisticsAt = previousMetadata.readiness.sportsRuInputs?.matchStatsAt
+    ?? previousMetadata.dataFreshness.fotmobStatsAt ?? previous.calculatedAt.toISOString();
+  const recoveredMatch = await prisma.rawMatchPayload.findFirst({
+    where: {
+      source: SPORTS_RU_MATCH_SOURCE,
+      fetchedAt: { gt: new Date(statisticsAt) },
+      match: { leagueId: scope.league.leagueId, season: scope.league.season }
+    },
+    select: { matchId: true }
+  });
+  if (recoveredMatch) return buildAndPublishFantasyPlayerPoolSnapshot(prisma, scope, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI);
+
   const xiBefore = await loadFantasyStartingXiState(prisma, scope.league);
   // Compare the complete stored team vector, not merely the current global XI
   // hash. A second team's edit can arrive before the queue picked its request.

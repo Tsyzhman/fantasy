@@ -18,7 +18,7 @@ import { parseSquadTableColumns, parseSquadTableColumnWidths } from "@/machete/s
 import { loadFantasyPlayerPoolDataFreshness } from "@/machete/fantasy-player-pool-snapshots";
 import { withSquadSorareStartChances } from "@/machete/sorareinside-start-chances";
 import { canSwitchFranchise, resolveVisibleFranchise } from "@/machete/franchise-access";
-import { loadPlannerReadinessByScope, plannerReadinessBlocksTransferSuggestions, plannerReadinessKey, type PlannerReadiness } from "@/machete/planner_readiness";
+import { loadPlannerReadinessByScope, plannerInputStatus, plannerReadinessBlocksTransferSuggestions, plannerReadinessKey, type PlannerReadiness } from "@/machete/planner_readiness";
 import {
   applyFantasyHistorySearchParams,
   fantasyHistorySettingsKey,
@@ -91,6 +91,7 @@ export default async function FantasySquadPage({ searchParams, mode }: FantasySq
       })
     : null;
   const transferSuggestionsBlockedByReadiness = data ? plannerReadinessBlocksTransferSuggestions(data.readiness) : true;
+  const inputStatus = data && transferSuggestionsBlockedByReadiness ? plannerInputStatus(data.readiness) : null;
   // @spec spec://modules/machete/INFRA-004-sorareinside-starters#starting-chances
   const selectedPlayers = selectedLeague && data ? await withSquadSorareStartChances(prisma, selectedLeague,
     initialSquadPlayers(data.players, data.squad.roundPlans.flatMap(plan => plan.selections))) : [];
@@ -142,12 +143,9 @@ export default async function FantasySquadPage({ searchParams, mode }: FantasySq
 
       {selectedLeague && data ? (
         <>
-          {!data.readiness.ready && transferSuggestionsBlockedByReadiness ? (
+          {inputStatus ? (
             <div role="status" className="mt-4 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-              <I18nText
-                en={`The current season is not forecast-ready: ${data.readiness.reasons.join(", ")}. Auto-pick and transfer recommendations are unavailable.`}
-                ru={`Текущий сезон не готов для прогнозов: ${data.readiness.reasons.join(", ")}. Автоподбор и рекомендации по трансферам недоступны.`}
-              />
+              <I18nText {...inputStatus} />
             </div>
           ) : null}
           <FantasySquadPlanner
@@ -253,7 +251,7 @@ function SquadFreshness({
         <I18nText en="Freshness" ru="Свежесть" />
       </summary>
       <dl className="absolute left-0 z-30 mt-1 grid w-[min(20rem,calc(100vw-2rem))] gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-md sm:left-auto sm:right-0">
-        <div><dt className="font-semibold text-slate-500"><I18nText en="FotMob" ru="FotMob" /></dt><dd className="mt-0.5">{formatDateTime(fotmobStatsAt)}</dd></div>
+        <div><dt className="font-semibold text-slate-500"><I18nText en="Match statistics" ru="Матчевая статистика" /></dt><dd className="mt-0.5">{formatDateTime(fotmobStatsAt)}</dd></div>
         <div><dt className="font-semibold text-slate-500">{priceName}</dt><dd className="mt-0.5">{formatDateTime(pricesAt)}</dd></div>
         <div><dt className="font-semibold text-slate-500"><I18nText en="Odds" ru="Коэффициенты" /></dt><dd className="mt-0.5">{formatDateTime(bookmakerOddsAt)}</dd></div>
         <div>

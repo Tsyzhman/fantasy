@@ -5,6 +5,7 @@ import { ApiError } from "@/lib/api-handler";
 import { macheteLeagueDisplayName } from "@/lib/leagues/display";
 import { FPL_LEAGUE_ID, FPL_PROVIDER, FPL_SEASON } from "@/lib/providers/fpl";
 import { plannerReadinessBlocksTransferSuggestions } from "@/machete/planner_readiness";
+import { withSportsRuPlannerInputs } from "@/machete/sports-ru-planner-inputs";
 import {
   latestFantasyPlayerPoolSnapshot, parseFantasyPlayerPoolSnapshotMetadata, userCanUseCurrentXiFantasyPlayerPoolSnapshot
 } from "@/machete/fantasy-player-pool-snapshots";
@@ -132,7 +133,10 @@ async function snapshotPool(db: PrismaClient, squad: OwnedSquad, league: SharedL
       fixtures: forecast.fixtures ?? [], fixtureDifficulties: forecast.fixtureDifficulties ?? []
     };
   });
-  return { players, rounds, rules: fantasyRulesForLeague(league, contest, squad.provider, rounds), readiness: metadata.readiness,
+  const readiness = await withSportsRuPlannerInputs(db, metadata.readiness, {
+    contestId: contest.id, leagueId: league.leagueId, season: league.season
+  }, metadata.readiness.sportsRuInputs ?? null);
+  return { players, rounds, rules: fantasyRulesForLeague(league, contest, squad.provider, rounds), readiness,
     openingAvailable: null, fixtureCalendar: metadata.fixtureCalendar ?? null };
 }
 

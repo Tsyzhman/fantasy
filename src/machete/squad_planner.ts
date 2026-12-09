@@ -66,6 +66,7 @@ import {
   positionEventPriorPer90
 } from "./player-season-prior";
 import { loadPlannerReadinessByScope, plannerReadinessKey, type PlannerReadiness } from "./planner_readiness";
+import { withSportsRuPlannerInputs } from "./sports-ru-planner-inputs";
 import {
   defaultFantasyHistorySettings,
   fantasyHistorySettingsKey,
@@ -840,8 +841,8 @@ export async function loadFantasySquadPlannerData(
   if (isFpl && (league.leagueId !== 47n || league.season !== FPL_SEASON)) {
     throw new Error(`FPL is available only for CoreLeague 47 season ${FPL_SEASON}.`);
   }
-  const readiness = options?.readiness ?? (await loadPlannerReadinessByScope(prisma, [league])).get(plannerReadinessKey(league));
-  if (!readiness) throw new Error(`Planner readiness could not be evaluated for ${league.leagueId}:${league.season}.`);
+  const readinessBase = options?.readiness ?? (await loadPlannerReadinessByScope(prisma, [league])).get(plannerReadinessKey(league));
+  if (!readinessBase) throw new Error(`Planner readiness could not be evaluated for ${league.leagueId}:${league.season}.`);
   const history = await resolveFantasyHistory(prisma, league, options?.historySettings ?? defaultFantasyHistorySettings);
   const starterStatusKnown = !isFpl || await hasCompletedCoreLeagueMatch(prisma, league);
   const sportsRuSeasons = sportsRuSeasonAliases(league.season);
@@ -864,6 +865,9 @@ export async function loadFantasySquadPlannerData(
       })
     : contest;
   if (options?.contestId && !scopedContest) throw new Error("Fantasy contest does not exist for the selected provider and league season.");
+  const readiness = provider === "SPORTS_RU" && scopedContest
+    ? await withSportsRuPlannerInputs(prisma, readinessBase, { contestId: scopedContest.id, leagueId: league.leagueId, season: league.season })
+    : readinessBase;
   const { priceRows, priceMaps, rosterOverrides } = isFpl
     ? await loadFplRosterPriceContext(prisma, league, scopedContest?.id ?? null, options?.playerIds)
     : await loadSportsRuAuthoritativeRosterContext(prisma, league, options?.playerIds, scopedContest?.id ?? null);
@@ -1505,10 +1509,13 @@ export async function loadSportsRuFantasySquadPlannerShellData(
     : null;
   if (snapshotShell) return snapshotShell;
 
-  const readiness = options.readiness
+  const readinessBase = options.readiness
     ?? (await loadPlannerReadinessByScope(prisma, [league])).get(plannerReadinessKey(league));
-  if (!readiness) throw new Error(`Planner readiness could not be evaluated for ${league.leagueId}:${league.season}.`);
+  if (!readinessBase) throw new Error(`Planner readiness could not be evaluated for ${league.leagueId}:${league.season}.`);
 
+  const readiness = contest
+    ? await withSportsRuPlannerInputs(prisma, readinessBase, { contestId: contest.id, leagueId: league.leagueId, season: league.season })
+    : readinessBase;
   const [savedSquads, roundsAndFixtures, history, latestPriceSync, rosterPlayerCount] = await Promise.all([
     contest
       ? prisma.userFantasySquad.findMany({
@@ -1757,7 +1764,8 @@ async function loadSportsRuFantasySquadSnapshotShellData(
   return {
     provider: "SPORTS_RU",
     contestId: contest.id,
-    readiness: metadata.readiness,
+    readiness: await withSportsRuPlannerInputs(prisma, metadata.readiness,
+      { contestId: contest.id, leagueId: league.leagueId, season: league.season }, metadata.readiness.sportsRuInputs ?? null),
     rules: metadata.rules,
     rounds: metadata.rounds,
     bookmakerFavorites: metadata.bookmakerFavorites,

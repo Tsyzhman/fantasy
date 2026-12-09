@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.25 - 2026-12-09
+
+- Recover missing football match protocols from verified Sports.ru fixtures and mapped player lineups.
+- Check Sports.ru Squad forecast availability against the current calendar, roster, completed match stats, and published forecasts.
+
 ## 0.4.24 - 2026-12-09
 
 - Require a projected starter for incoming football Squad transfers in recommendations and auto-pick of replacements.

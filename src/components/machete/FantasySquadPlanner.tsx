@@ -105,7 +105,7 @@ import {
 import { forecastPointsPerPrice } from "@/machete/fantasy-value-efficiency";
 import { applySquadFoontasyUpdate, type SquadFoontasyUpdate } from "@/machete/squad-player-dto";
 import type { FantasyBookmakerFavorite, SavedFantasySquad } from "@/machete/squad_planner";
-import { plannerReadinessBlocksForecastActions, type PlannerReadiness } from "@/machete/planner_readiness";
+import { plannerInputStatus, plannerReadinessBlocksForecastActions, type PlannerReadiness } from "@/machete/planner_readiness";
 import type { SportsRuSquadSnapshotStatus } from "@/machete/sports_ru_squad_snapshots";
 import type { SquadFilterPreset, SquadFilterPresetFilters } from "@/machete/squad-filter-presets";
 import {
@@ -1651,7 +1651,10 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
 
   async function autoPickStarters() {
     if (!plannerForecastReady) {
-      setMessage(localizedText(language, "Auto-pick is unavailable until this league season has fresh forecast data.", "Автоподбор недоступен, пока для сезона лиги нет свежих прогнозных данных."));
+      const status = forecastActionsBlockedByReadiness
+        ? plannerInputStatus(readiness)
+        : { en: "Forecast points for this round are unavailable.", ru: "Для этого тура пока нет прогноза очков." };
+      setMessage(localizedText(language, status.en, status.ru));
       return;
     }
     const revision = autoPickRevisionRef.current;
@@ -2309,12 +2312,12 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
               <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
                 <I18nText
                   en={transferSuggestionsBlockedByReadiness
-                    ? "Transfer recommendations are unavailable until this league season has fresh player and fixture data."
+                    ? plannerInputStatus(readiness).en
                     : transferSuggestionForecastSource === "FFO" && activeRoundOffset > 0
                       ? "FFO transfer recommendations are available only for the current round. Choose FO or ALT for a later round."
                       : `Transfer recommendations are unavailable until this league season has fresh non-zero ${transferSuggestionForecastSource} forecasts.`}
                   ru={transferSuggestionsBlockedByReadiness
-                    ? "Трансферные рекомендации недоступны, пока для сезона лиги нет свежих данных по игрокам и календарю."
+                    ? plannerInputStatus(readiness).ru
                     : transferSuggestionForecastSource === "FFO" && activeRoundOffset > 0
                       ? "Подсказки FFO доступны только для текущего тура. Для следующего тура выберите FO или ALT."
                       : `Трансферные рекомендации недоступны, пока для сезона лиги нет свежих ненулевых прогнозов ${transferSuggestionForecastSource}.`}

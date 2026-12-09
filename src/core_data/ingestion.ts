@@ -9,6 +9,7 @@ import {
   CORE_SCHEMA_VERSION,
   DEFAULT_PARSER_VERSION,
   FOTMOB_SOURCE,
+  SPORTS_RU_MATCH_SOURCE,
   asRecord,
   payloadHash,
   sourceIdToBigInt,
@@ -77,12 +78,13 @@ export async function ingest_match(prisma: PrismaClient, match_id: bigint | stri
   const rawRepository = new RawPayloadRepository(prisma);
   const [existingMatch, existingRaw] = await Promise.all([matchRepository.find(matchId), rawRepository.find(matchId)]);
 
-  if (options.forceReparse && existingRaw) {
+  if (options.forceReparse && existingRaw && existingRaw.source !== SPORTS_RU_MATCH_SOURCE) {
     return reparse_match(prisma, matchId, options.parserVersion ?? DEFAULT_PARSER_VERSION);
   }
 
   if (
     !options.forceRefresh
+    && existingRaw?.source !== SPORTS_RU_MATCH_SOURCE
     && existingMatch?.finished
     && existingMatch.rawReceivedAt
     && existingMatch.normalizedAt
@@ -312,6 +314,10 @@ export async function reparse_match(prisma: PrismaClient, match_id: bigint | str
       throw new Error(`Match ${String(match_id)} is finalized, so raw payload is not stored anymore. Re-fetch the match with ingestion backfill instead.`);
     }
     throw new Error(`No raw FotMob payload stored for match ${String(match_id)}.`);
+  }
+
+  if (raw.source === SPORTS_RU_MATCH_SOURCE) {
+    throw new Error("This match was recovered from Sports.ru. Fetch the full FotMob protocol to reparse it.");
   }
 
   const result = await persist_match_payload(prisma, raw.payload, {

@@ -5,6 +5,7 @@ import {
   sportsRuFantasySyncIntervalMilliseconds,
   type SportsRuFantasySyncScope
 } from "@/machete/sports_ru_fantasy_config";
+import { recoverSportsRuMatchStats } from "@/machete/sports-ru-match-recovery";
 import { syncSportsRuFantasy } from "@/machete/sports_ru_fantasy_sync";
 import { loadActiveFantasySourceScopes } from "./fantasy-source-registry";
 
@@ -94,6 +95,14 @@ export async function runSportsRuFantasySyncNow(
             deletedStalePrices: result.deletedStalePrices
           });
           logger.info("Sports.ru fantasy prices synchronized.", { ...fields, trigger, mapping: result.mapping, deletedStalePrices: result.deletedStalePrices });
+          if (result.status === "SYNCED") {
+            try {
+              const recovery = await recoverSportsRuMatchStats(prisma, scope, result.seasonId);
+              if (recovery.attempted > 0) logger.info("Sports.ru missing match protocols checked.", { ...fields, ...recovery });
+            } catch (error) {
+              logger.warn("Sports.ru match recovery failed after the successful calendar sync.", { ...fields, error });
+            }
+          }
         }
       } catch (error) {
         failed += 1;

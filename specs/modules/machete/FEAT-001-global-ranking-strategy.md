@@ -128,6 +128,33 @@ by canonical match ID to the same calendar. Each fixture in a double is
 counted once in its round. External Foontasy continues to follow the current
 round contract.
 
+### Verified inputs for Sports.ru Squad {#forecast-input-readiness}
+
+The calendar and current roster come from the successfully synchronized
+Sports.ru contest. When the latest FotMob import cannot attest to the season,
+the planner can use the current Sports.ru inputs if upcoming fixture identities
+agree with the canonical season and all closed fixtures have a confirmed result
+and player minutes for both teams. Each upcoming team needs at least 11 mapped
+players from the current Sports.ru roster within the existing freshness budget.
+Recent matches still shown as unplayed require reconciliation. Keep the audit,
+coverage thresholds and source failure available in operational diagnostics.
+The planner shows the actual missing input when it blocks forecast actions.
+
+After a successful Sports.ru calendar sync, the existing cycle may recover
+missing match statistics from one finished tour. A protocol must confirm the
+published fixture, teams, kickoff, score and both starting XIs. Every player
+with minutes must resolve to one existing canonical player on that side.
+Publish each confirmed box score atomically, recording Sports.ru provenance
+and leaving unavailable fields empty. Enqueue affected pool recalculation in
+the same transaction. Compare the observed calendar revision and match stats
+against the published forecast pool before using the fallback. A repeat
+preserves existing data and a later full FotMob protocol can replace the
+fallback. Recovery creates no new canonical matches or identities and never
+edits the fixture calendar.
+
+This check applies to the forecast data used by Squad. A future target still
+needs its own evidence of a player's projected start for a new transfer.
+
 ### Football transfer ranking {#transfer-ranking}
 
 Recommendations and auto-pick of replacements for a full Squad use the

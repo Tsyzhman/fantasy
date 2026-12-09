@@ -24,6 +24,16 @@ export type PlannerReadiness = {
   activePlayers: number;
   upcomingFixtures: number;
   maximumAgeHours: number;
+  sportsRuInputs?: {
+    scheduleRevision: string | null;
+    matchStatsAt: string | null;
+    calendarVerified: boolean;
+    upcoming: number;
+    rosterFresh: boolean;
+    missingMatchStats: number;
+    poolRequiresRefresh: boolean;
+    verified: boolean;
+  };
   audit: {
     id: string;
     status: string;
@@ -58,12 +68,43 @@ const forecastActionBlockingReadinessReasons = new Set<PlannerReadinessReason>([
   "INGESTION_FIXTURE_COUNT_MISMATCH"
 ]);
 
-export function plannerReadinessBlocksForecastActions(readiness: Pick<PlannerReadiness, "reasons">) {
-  return readiness.reasons.some((reason) => forecastActionBlockingReadinessReasons.has(reason));
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export function plannerReadinessBlocksForecastActions(readiness: Pick<PlannerReadiness, "reasons" | "sportsRuInputs">) {
+  return readiness.reasons.some((reason) => forecastActionBlockingReadinessReasons.has(reason)
+    && (reason === "NO_ACTIVE_PLAYERS" || reason === "NO_UPCOMING_FIXTURES" || !readiness.sportsRuInputs?.verified));
 }
 
-export function plannerReadinessBlocksTransferSuggestions(readiness: Pick<PlannerReadiness, "reasons">) {
+export function plannerReadinessBlocksTransferSuggestions(readiness: Pick<PlannerReadiness, "reasons" | "sportsRuInputs">) {
   return plannerReadinessBlocksForecastActions(readiness);
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export function plannerInputStatus(readiness: Pick<PlannerReadiness, "reasons" | "sportsRuInputs">) {
+  const inputs = readiness.sportsRuInputs;
+  if (!inputs) return {
+    en: "Forecast actions are waiting for verified player and fixture data for this season.",
+    ru: "Автоподбор и рекомендации ждут подтверждённых данных об игроках и матчах сезона."
+  };
+
+  const reasons = [
+    !inputs.calendarVerified && { en: "The upcoming calendar still needs verification.", ru: "Календарь будущих матчей требует сверки." },
+    !inputs.rosterFresh && { en: "The player list needs to be refreshed.", ru: "Не обновился список игроков." },
+    inputs.missingMatchStats > 0 && {
+      en: "Player statistics are missing for " + inputs.missingMatchStats + " completed or overdue fixtures.",
+      ru: "Нет протоколов игроков для " + inputs.missingMatchStats + " завершённых или просроченных матчей."
+    },
+    inputs.poolRequiresRefresh && { en: "The imported statistics are waiting for a forecast refresh.", ru: "Прогнозы ждут пересчёта по загруженной статистике." },
+    readiness.reasons.includes("NO_ACTIVE_PLAYERS") && { en: "The season has no active players.", ru: "В сезоне нет активных игроков." },
+    readiness.reasons.includes("NO_UPCOMING_FIXTURES") && { en: "Upcoming fixtures have not been confirmed.", ru: "Будущие матчи не подтверждены." }
+  ].filter((reason): reason is { en: string; ru: string } => Boolean(reason));
+  const calendar = inputs.calendarVerified ? {
+    en: "Sports.ru published " + inputs.upcoming + " upcoming fixtures.",
+    ru: "Sports.ru подтвердил " + inputs.upcoming + " будущих матчей."
+  } : null;
+  return {
+    en: [calendar?.en, ...reasons.map(reason => reason.en)].filter(Boolean).join(" "),
+    ru: [calendar?.ru, ...reasons.map(reason => reason.ru)].filter(Boolean).join(" ")
+  };
 }
 
 export type PlannerReadinessEvaluationInput = {
