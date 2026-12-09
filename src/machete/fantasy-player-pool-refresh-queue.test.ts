@@ -64,7 +64,7 @@ test("previous component projections are readable and require a full refresh bef
     ...metadata, componentProjectionVersion: COMPONENT_PROJECTION_VERSION,
     readiness: { sportsRuInputs: { scheduleRevision: "schedule-v1" } }
   } };
-  let ready = previous;
+  let ready: { id: string; metadata: unknown } = previous;
   let scheduleRevision = "schedule-v1";
   const fullRefresh = new Error("reached full planner calculation");
   const prisma = {
