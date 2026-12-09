@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.24 - 2026-12-09
+
+- Require a projected starter for incoming football Squad transfers in recommendations and auto-pick of replacements.
+- Rank legal replacements using bounded ownership and matchup factors. Calibrate Sports.ru weights on the Fantasy H2H archive.
+
 ## 0.4.23 - 2026-12-08
 
 - Use the remaining scheduled rounds for Squad and player-table forecasts, including labels, filters and Excel.
