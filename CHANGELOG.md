@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.26 - 2026-12-09
+
+- Restore Squad forecasts when Sports.ru confirms both starting lineups and some substitutes lack player mappings.
+- Retry transient match recovery failures and continue with the other fixtures.
+- Use confirmed club lineup history for preliminary Squad transfer projections after the RPL winter break.
+
 ## 0.4.25 - 2026-12-09
 
 - Recover missing football match protocols from verified Sports.ru fixtures and mapped player lineups.

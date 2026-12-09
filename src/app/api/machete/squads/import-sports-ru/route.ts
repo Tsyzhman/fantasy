@@ -21,7 +21,7 @@ import {
   type FantasyProviderPlaceholder
 } from "@/machete/squad_logic";
 import { toFantasyPlayerPoolListItem } from "@/machete/squad-player-dto";
-import { withSquadSorareStartChances } from "@/machete/sorareinside-start-chances";
+import { withSquadStartEvidence } from "@/machete/squad-start-evidence";
 import { defaultFantasySquadNameForUser, loadFantasySquadPlannerData, saveFantasySquad, uniqueFantasySquadName } from "@/machete/squad_planner";
 
 export const runtime = "nodejs";
@@ -125,7 +125,7 @@ export const POST = withApiHandler(async (request: Request) => {
     const player = importedPlayersById.get(selection.playerId);
     return player ? [player] : [];
   });
-  const currentImportedPlayers = (await withSquadSorareStartChances(prisma, league, importedPlayers)).map(toFantasyPlayerPoolListItem);
+  const currentImportedPlayers = (await withSquadStartEvidence(prisma, league, importedPlayers)).map(toFantasyPlayerPoolListItem);
   const name = plannerData.squad.id
     ? plannerData.squad.name
     : uniqueFantasySquadName(

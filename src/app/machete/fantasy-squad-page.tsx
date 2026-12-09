@@ -16,7 +16,7 @@ import {
 import { loadSportsRuSquadSnapshotStatus } from "@/machete/sports_ru_squad_snapshots";
 import { parseSquadTableColumns, parseSquadTableColumnWidths } from "@/machete/squad-table-columns";
 import { loadFantasyPlayerPoolDataFreshness } from "@/machete/fantasy-player-pool-snapshots";
-import { withSquadSorareStartChances } from "@/machete/sorareinside-start-chances";
+import { withSquadStartEvidence } from "@/machete/squad-start-evidence";
 import { canSwitchFranchise, resolveVisibleFranchise } from "@/machete/franchise-access";
 import { loadPlannerReadinessByScope, plannerInputStatus, plannerReadinessBlocksTransferSuggestions, plannerReadinessKey, type PlannerReadiness } from "@/machete/planner_readiness";
 import {
@@ -93,7 +93,7 @@ export default async function FantasySquadPage({ searchParams, mode }: FantasySq
   const transferSuggestionsBlockedByReadiness = data ? plannerReadinessBlocksTransferSuggestions(data.readiness) : true;
   const inputStatus = data && transferSuggestionsBlockedByReadiness ? plannerInputStatus(data.readiness) : null;
   // @spec spec://modules/machete/INFRA-004-sorareinside-starters#starting-chances
-  const selectedPlayers = selectedLeague && data ? await withSquadSorareStartChances(prisma, selectedLeague,
+  const selectedPlayers = selectedLeague && data ? await withSquadStartEvidence(prisma, selectedLeague,
     initialSquadPlayers(data.players, data.squad.roundPlans.flatMap(plan => plan.selections))) : [];
   const leagueHistoryParams = new URLSearchParams();
   applyFantasyHistorySearchParams(leagueHistoryParams, historySettings);

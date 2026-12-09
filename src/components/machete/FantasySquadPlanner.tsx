@@ -578,6 +578,16 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   const playersById = useMemo(() => new Map(players.map((player) => [player.playerId, player])), [players]);
   const poolReplacementSource = poolReplacementSourcePlayerId ? playersById.get(poolReplacementSourcePlayerId) ?? null : null;
   const selectedPlayerIds = useMemo(() => new Set(selections.map((selection) => selection.playerId)), [selections]);
+  const transferStarts = useMemo(() => {
+    const now = Date.now();
+    const starts = new Map<string, NonNullable<ReturnType<typeof fantasyTransferStart>>>();
+    for (const player of players) {
+      if (selectedPlayerIds.has(player.playerId)) continue;
+      const start = fantasyTransferStart(player, transferRound, now);
+      if (start) starts.set(player.playerId, start);
+    }
+    return starts;
+  }, [players, selectedPlayerIds, transferRound]);
   const captainId = useMemo(() => selections.find((selection) => selection.isCaptain)?.playerId ?? null, [selections]);
   const viceCaptainId = useMemo(() => selections.find((selection) => selection.isViceCaptain)?.playerId ?? null, [selections]);
   const summary = useMemo(() => summarizeFantasySquad(players, selections, rules, horizon), [players, selections, rules, horizon]);
@@ -2253,6 +2263,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                     {suggestion.moves.map((move) => {
                       const outPlayer = playersById.get(move.outPlayerId);
                       const inPlayer = playersById.get(move.inPlayerId);
+                      const incomingStart = transferStarts.get(move.inPlayerId);
                       const outSelection = selectionsByPlayerId.get(move.outPlayerId);
                       const outForecast = outPlayer ? transferSuggestionForecastNextPoints(outPlayer, suggestion.forecastSource) : null;
                       const isPriorityReplacement = Boolean(outSelection?.isStarter && outPlayer?.positionGroup !== "GK" && outForecast === 0);
@@ -2274,7 +2285,13 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                           )}
                           <span aria-hidden="true" className="flex items-center justify-center text-slate-400"><ArrowRight className="h-3.5 w-3.5" /></span>
                           {inPlayer ? (
-                            <TransferSuggestionPlayerCard player={inPlayer} direction="in" source={suggestion.forecastSource} language={language} />
+                            <TransferSuggestionPlayerCard
+                              player={inPlayer}
+                              direction="in"
+                              source={suggestion.forecastSource}
+                              language={language}
+                              clubHistoryStarts={incomingStart?.source === "CLUB_HISTORY" ? incomingStart.startsLastTen : undefined}
+                            />
                           ) : (
                             <TransferSuggestionPlayerFallback name={move.inName} teamName={move.inTeamName} positionGroup={move.positionGroup} direction="in" />
                           )}
@@ -2365,7 +2382,11 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                 />
               </p>
             ) : suggestions.length === 0 ? (
-              <p className="text-sm text-slate-500"><I18nText en="No upgrade with a projected starter fits this round's constraints." ru="На этот тур не нашлось улучшения с прогнозом старта в рамках ограничений состава." /></p>
+              <p className="text-sm text-slate-500">
+                {transferStarts.size === 0
+                  ? <I18nText en="No available players have a projected start this round." ru="На этот тур пока нет доступных игроков с прогнозом выхода в старт." />
+                  : <I18nText en="No available transfer improves the squad within its limits." ru="Доступные замены не улучшают прогноз состава в рамках его лимитов." />}
+              </p>
             ) : null}
             </div>
 
@@ -3803,6 +3824,7 @@ function TransferSuggestionPlayerCard({
   direction,
   source,
   language,
+  clubHistoryStarts,
   isPriorityReplacement = false,
   isStartingGoalkeeperZero = false
 }: {
@@ -3810,6 +3832,7 @@ function TransferSuggestionPlayerCard({
   direction: "out" | "in";
   source: TransferSuggestionForecastSource;
   language: UiLanguage;
+  clubHistoryStarts?: number;
   isPriorityReplacement?: boolean;
   isStartingGoalkeeperZero?: boolean;
 }) {
@@ -3833,6 +3856,11 @@ function TransferSuggestionPlayerCard({
       <p className="mt-0.5 truncate text-[9px] text-slate-600 num-tabular" title={player.teamName}>
         {player.teamShortName ?? player.teamName} · {player.priceSource === "ESTIMATED" ? "~" : ""}{formatNumber(player.price, 1)} · {selectedNextLabel} <strong className="text-ink">{formatScore(selectedNext)}</strong>{selectedHorizon === null ? "" : <> · {selectedHorizonLabel} <strong className="text-ink">{formatScore(selectedHorizon)}</strong></>}
       </p>
+      {clubHistoryStarts !== undefined ? (
+        <p className="mt-0.5 text-[9px] text-slate-600">
+          <I18nText en={"Preliminary start projection from club history · " + clubHistoryStarts + "/10"} ru={"Предварительный прогноз старта по истории клуба · " + clubHistoryStarts + "/10"} />
+        </p>
+      ) : null}
       {isPriorityReplacement || isStartingGoalkeeperZero ? (
         <p className={cn("mt-0.5 truncate rounded px-1 py-px text-[8px] font-bold", isPriorityReplacement ? "bg-amber-100 text-amber-900" : "bg-slate-200 text-slate-700")}>
           {isPriorityReplacement

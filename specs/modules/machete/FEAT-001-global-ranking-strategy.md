@@ -140,13 +140,15 @@ Recent matches still shown as unplayed require reconciliation. Keep the audit,
 coverage thresholds and source failure available in operational diagnostics.
 The planner shows the actual missing input when it blocks forecast actions.
 
-After a successful Sports.ru calendar sync, the existing cycle may recover
-missing match statistics from one finished tour. A protocol must confirm the
-published fixture, teams, kickoff, score and both starting XIs. Every player
-with minutes must resolve to one existing canonical player on that side.
-Publish each confirmed box score atomically, recording Sports.ru provenance
-and leaving unavailable fields empty. Enqueue affected pool recalculation in
-the same transaction. Compare the observed calendar revision and match stats
+After a successful Sports.ru calendar sync, the existing cycle can recover
+missing match statistics from up to three finished tours. A protocol must
+confirm the fixture, teams, kickoff, score and both starting XIs. All starters
+must resolve to distinct canonical players on their side. Retain the complete
+source protocol when an appearing substitute lacks a confirmed player mapping.
+Normalize the confirmed players and require at least 11 played records per team.
+Publish each box score and its forecast refresh request atomically. Retry a
+transient database failure once with a bounded transaction and continue the
+remaining fixtures. Compare the observed calendar revision and match stats
 against the published forecast pool before using the fallback. A repeat
 preserves existing data and a later full FotMob protocol can replace the
 fallback. Recovery creates no new canonical matches or identities and never
@@ -167,6 +169,15 @@ last five known lineups, risk at most 0.40 and at most 28 days of rest before
 the next match. When expected minutes for the selected round are available,
 the historical estimate also requires at least 50 minutes. Manual picks and
 players already on the roster do not require this evidence.
+
+In Sports.ru RPL, the first scheduled match after a 56–100 day league break
+can use a preliminary club-history start forecast. Require complete, known
+starting XIs in the club's ten preceding matches of the same league season,
+the player in all five most recent XIs and at least eight of the ten, and
+at least 50 projected minutes. Bind this evidence to the current club and
+its next match. A match-specific SorareInside input still takes precedence.
+Cards identify the preliminary estimate. In the 2025/26 RPL winter replay
+57 of 74 qualifying players started the first match back across 16 clubs.
 
 Rank eligible candidates by the existing forecast score multiplied by:
 

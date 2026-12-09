@@ -32,7 +32,8 @@ export function fantasyTransferRound(
 
 export type FantasyTransferStart =
   | { source: "SORAREINSIDE"; percent: number }
-  | { source: "HISTORY"; starts: number; observedLineups: number };
+  | { source: "HISTORY"; starts: number; observedLineups: number }
+  | { source: "CLUB_HISTORY"; startsLastTen: number };
 
 export function fantasyTransferStart(
   player: FantasyPlannerPlayer,
@@ -47,6 +48,7 @@ export function fantasyTransferStart(
   if (calendar ? !kickoffs?.length : !(player.roundFixtureCounts?.[0] || player.fixtures[0])) return null;
   if (!calendar && (round?.offset ?? 0) === 0 && Number.isFinite(nearestKickoff) && nearestKickoff <= now) return null;
 
+  let projectedBenchKickoff: number | undefined;
   const chance = player.sorareStartChance;
   if (chance) {
     const kickoff = Date.parse(chance.kickoff);
@@ -58,14 +60,30 @@ export function fantasyTransferStart(
       // when this is their sole remaining fixture.
       if (chance.percent >= 70) return { source: "SORAREINSIDE", percent: chance.percent };
       if ((kickoffs?.length ?? player.roundFixtureCounts?.[0] ?? 1) < 2) return null;
+      projectedBenchKickoff = kickoff;
     }
   }
 
   const currentRisk = currentRotationRisk(risk, now);
-  const recent = risk?.windows.find((entry) => entry.window === 5);
-  if (currentRisk === null || currentRisk > 0.40 || risk?.restDays == null || risk.restDays > 28
-      || !recent || recent.starts < 4 || (player.expectedMinutes != null && player.expectedMinutes < 50)) return null;
-  return { source: "HISTORY", starts: recent.starts, observedLineups: recent.starts + recent.bench };
+  if (currentRisk === null || currentRisk > 0.40 || risk?.restDays == null
+      || (player.expectedMinutes != null && player.expectedMinutes < 50)) return null;
+
+  if (risk.restDays > 28) {
+    const history = player.clubStartHistory;
+    const lastMatchAt = Date.parse(history?.lastMatchAt ?? "");
+    const daysBetweenMatches = (nearestKickoff - lastMatchAt) / 86_400_000;
+    const isNextMatch = nearestKickoff > now && nearestKickoff !== projectedBenchKickoff
+      && (kickoffs ? kickoffs.includes(nearestKickoff) : (round?.offset ?? 0) === 0);
+    if (history && player.priceSource === "SPORTS_RU" && isNextMatch && lastMatchAt < now
+        && daysBetweenMatches >= 56 && daysBetweenMatches <= 100
+        && Number.isInteger(history.startsLastTen) && history.startsLastTen >= 8 && history.startsLastTen <= 10
+        && (player.expectedMinutes ?? 0) >= 50) {
+      return { source: "CLUB_HISTORY", startsLastTen: history.startsLastTen };
+    }
+    return null;
+  }
+  const recent = risk.windows.find((entry) => entry.window === 5);
+  return recent && recent.starts >= 4 ? { source: "HISTORY", starts: recent.starts, observedLineups: recent.starts + recent.bench } : null;
 }
 
 export function validFantasyOwnership(value: number | null | undefined): value is number {

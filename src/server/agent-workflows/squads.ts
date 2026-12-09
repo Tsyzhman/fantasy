@@ -10,7 +10,7 @@ import {
   latestFantasyPlayerPoolSnapshot, parseFantasyPlayerPoolSnapshotMetadata, userCanUseCurrentXiFantasyPlayerPoolSnapshot
 } from "@/machete/fantasy-player-pool-snapshots";
 import type { SharedLeagueSeasonOption } from "@/machete/shared_read_model";
-import { withSquadSorareStartChances } from "@/machete/sorareinside-start-chances";
+import { withSquadStartEvidence } from "@/machete/squad-start-evidence";
 import { withSquadTransferOwnership } from "@/machete/squad-transfer-ownership";
 import { fantasyTransferRound } from "@/machete/squad-transfer-ranking";
 import { defaultFantasyHistorySettings, fantasyHistorySettingsKey } from "@/machete/squad-history";
@@ -164,7 +164,7 @@ export async function loadPlanningContext(db: PrismaClient, row: OwnedSquad, inc
   const pricedPlayers = live.players.filter(player => player.priceSource === provider && Number.isFinite(player.price) && player.price >= 0);
   // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking
   const rankedPlayers = includeTransferRanking
-    ? await withSquadTransferOwnership(db, { contestId, leagueId, season, provider }, await withSquadSorareStartChances(db, league, pricedPlayers))
+    ? await withSquadTransferOwnership(db, { contestId, leagueId, season, provider }, await withSquadStartEvidence(db, league, pricedPlayers))
     : pricedPlayers;
   const pool = [...rankedPlayers,
     ...placeholders.map(entry => fantasyProviderPlaceholderPlannerPlayer(entry, league.displayName))];

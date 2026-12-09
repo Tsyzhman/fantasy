@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { Prisma } from "@prisma/client";
 
 import { SPORTS_RU_MATCH_SOURCE } from "@/core_data/models";
 import { prisma } from "@/lib/db";
@@ -74,6 +75,9 @@ test("verified Sports.ru protocols repair missing matches and unblock only a cur
       id: "1700", matchStatus: "CLOSED", scheduledAt: playedAt.toISOString(), hasLineups: true, hasPersonStat: true,
       home: side("home", home, 0), away: side("away", away, 0)
     };
+    const reserve = protocol.away.lineup[0];
+    protocol.away.lineup.push({ ...reserve, lineupStarting: false, player: { id: "unmapped-reserve" },
+      stat: { ...reserve.stat, minutesPlayed: 9, substitutedIn: 1 } });
     let providerReads = 0;
     const respond = (scheduledAt: string): typeof fetch => async () => {
       providerReads++;
@@ -83,17 +87,32 @@ test("verified Sports.ru protocols repair missing matches and unblock only a cur
     };
     const scope = { leagueId, season, contestId: contest.id };
     const wrongKickoff = await recoverSportsRuMatchStats(prisma, scope, "provider-season", respond(futureAt.toISOString()));
-    assert.deepEqual(wrongKickoff, { attempted: 1, recovered: 0, unverified: 1 });
+    assert.deepEqual(wrongKickoff, { attempted: 1, recovered: 0, unverified: 1, failed: 0, unmappedSubstitutes: 0 });
     assert.equal(await prisma.matchPlayerStat.count({ where: { matchId: playedMatch } }), 0);
 
-    const recovered = await recoverSportsRuMatchStats(prisma, scope, "provider-season", respond(playedAt.toISOString()));
-    assert.deepEqual(recovered, { attempted: 1, recovered: 1, unverified: 0 });
+    let transactionAttempts = 0;
+    const flaky = new Proxy(prisma, {
+      get(client, key) {
+        if (key !== "$transaction") return Reflect.get(client, key, client);
+        return (...args: unknown[]) => {
+          transactionAttempts++;
+          if (transactionAttempts === 1) return Promise.reject(
+            new Prisma.PrismaClientKnownRequestError("Transaction expired", {code: "P2028", clientVersion: "test"})
+          );
+          return Reflect.apply(client.$transaction, client, args);
+        };
+      }
+    });
+    const recovered = await recoverSportsRuMatchStats(flaky, scope, "provider-season", respond(playedAt.toISOString()));
+    assert.deepEqual(recovered, { attempted: 1, recovered: 1, unverified: 0, failed: 0, unmappedSubstitutes: 1 });
+    assert.equal(transactionAttempts, 2);
     const match = await prisma.coreMatch.findUniqueOrThrow({ where: { id: playedMatch }, include: { rawPayload: true } });
     assert.deepEqual([match.finished, match.homeScore, match.awayScore, match.rawPayload?.source], [true, 0, 0, SPORTS_RU_MATCH_SOURCE]);
+    assert.match(JSON.stringify(match.rawPayload?.payload), /unmapped-reserve/);
     assert.equal(await prisma.matchPlayerStat.count({ where: { matchId: playedMatch, minutes: 90, started: true, xg: null } }), 22);
     assert.equal(await prisma.matchTeamStat.count({ where: { matchId: playedMatch } }), 2);
     assert.deepEqual(await recoverSportsRuMatchStats(prisma, scope, "provider-season", respond(playedAt.toISOString())),
-      { attempted: 0, recovered: 0, unverified: 0 });
+      { attempted: 0, recovered: 0, unverified: 0, failed: 0, unmappedSubstitutes: 0 });
     assert.equal(providerReads, 2);
     assert.equal(await prisma.fantasyPlayerPoolRefreshRequest.count({ where: { leagueId, season } }), 2);
 

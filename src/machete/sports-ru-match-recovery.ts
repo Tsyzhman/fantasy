@@ -1,7 +1,8 @@
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { payloadHash, SPORTS_RU_MATCH_SOURCE } from "@/core_data/models";
+import { createLogger } from "@/lib/logger";
 import { sportsRuGraphqlRequest } from "@/lib/providers/sports-ru-fantasy";
 import { enqueueCurrentXiTeamsSnapshotRefresh } from "./fantasy-player-pool-refresh-queue";
 import { normalizeFantasyPosition } from "./squad_logic";
@@ -30,7 +31,7 @@ type PlayerStats = {
 };
 
 type LineupPlayer = {
-  player: { id: string } | null;
+  player: { id: string; fieldPosition?: string | null } | null;
   lineupStarting: boolean | null;
   position: string | null;
   jerseyNumber: string | null;
@@ -74,8 +75,10 @@ const playerFields = "minutesPlayed substitutedIn substitutedOut goalsScored ass
   "interceptions ballRecovery wasFouled penaltyWon";
 const sideFields = "team{id} score xG stat{shotsTotal shotsOnTarget shotsOffTarget shotsBlocked ballPossession " +
   "cornerKicks fouls yellowCards totalRedCards offsides shotsSaved} " +
-  "lineup(skipPreview:true){lineupStarting position jerseyNumber player{id} stat{" + playerFields + "}}";
+  "lineup(skipPreview:true){lineupStarting position jerseyNumber player{id fieldPosition} stat{" + playerFields + "}}";
 
+const logger = createLogger("sports-ru-match-recovery");
+const retryableTransactionErrors = new Set(["P2024", "P2028", "P2034"]);
 const unprocessedMatch = {
   finished: false,
   cancelled: false,
@@ -99,7 +102,7 @@ export async function recoverSportsRuMatchStats(
     mappingStatus: "MATCHED",
     match: { is: matchScope }
   } satisfies Prisma.FantasyProviderFixtureWhereInput;
-  const round = await db.fantasyProviderRound.findFirst({
+  const rounds = await db.fantasyProviderRound.findMany({
     where: {
       provider: "SPORTS_RU",
       status: "FINISHED",
@@ -108,6 +111,7 @@ export async function recoverSportsRuMatchStats(
       fixtures: { some: trackedFixture }
     },
     orderBy: { ordinal: "desc" },
+    take: 3,
     select: {
       providerRoundId: true,
       contestId: true,
@@ -117,26 +121,13 @@ export async function recoverSportsRuMatchStats(
       } }
     }
   });
-  const result = { attempted: round?.fixtures.length ?? 0, recovered: 0, unverified: 0 };
-  if (!round) return result;
+  const result = { attempted: rounds.reduce((count, round) => count + round.fixtures.length, 0), recovered: 0,
+    unverified: 0, failed: 0, unmappedSubstitutes: 0 };
+  if (!rounds.length) return result;
 
-  const response = await sportsRuGraphqlRequest<{ fantasyQueries: { tour: Tour } }>(
-    "https://www.sports.ru/gql/graphql/",
-    "{fantasyQueries{tour(id:" + JSON.stringify(round.providerRoundId) +
-      "){id status season{id} matches{id matchStatus scheduledAt hasLineups hasPersonStat home{" +
-      sideFields + "} away{" + sideFields + "}}}}}",
-    fetchImpl
-  );
-  const tour = response.fantasyQueries.tour;
-  if (tour?.id !== round.providerRoundId || tour.season?.id !== seasonId || tour.status !== "FINISHED"
-      || !Array.isArray(tour.matches) || new Set(tour.matches.map(match => match.id)).size !== tour.matches.length) {
-    throw new Error("Sports.ru did not confirm the requested completed tour.");
-  }
-
-  const fixtures = new Map(tour.matches.map(match => [match.id, match]));
   const bindings = new Map<string, { playerId: bigint; teamId: bigint; position: string | null } | null>();
   const priceRows = await db.fantasyPlayerPrice.findMany({
-    where: { contestId: round.contestId, provider: "SPORTS_RU", providerStatPlayerId: { not: null }, playerId: { not: null } },
+    where: { contestId: rounds[0].contestId, provider: "SPORTS_RU", providerStatPlayerId: { not: null }, playerId: { not: null } },
     select: { playerId: true, providerStatPlayerId: true, teamId: true, position: true }
   });
   for (const row of priceRows) {
@@ -149,56 +140,96 @@ export async function recoverSportsRuMatchStats(
     }
   }
 
-  for (const fixture of round.fixtures) {
-    const protocol = fixtures.get(fixture.providerFixtureId);
-    const matchId = fixture.matchId;
-    const homeId = fixture.homeTeamId;
-    const awayId = fixture.awayTeamId;
-    const kickoff = fixture.kickoffAt;
-    if (!protocol || !protocol.hasLineups || !protocol.hasPersonStat || protocol.matchStatus !== "CLOSED"
-        || !matchId || !homeId || !awayId || homeId === awayId || !kickoff || Date.parse(protocol.scheduledAt) !== +kickoff
-        || protocol.home?.team?.id !== fixture.providerHomeTeamId || protocol.away?.team?.id !== fixture.providerAwayTeamId
-        || !validScore(protocol.home.score) || !validScore(protocol.away.score)) {
-      result.unverified++;
+  for (const round of rounds) {
+    let protocols: Map<string, Protocol>;
+    try {
+      protocols = await fetchTourProtocols(round.providerRoundId, seasonId, fetchImpl);
+    } catch (error) {
+      result.failed += round.fixtures.length;
+      logger.warn("Sports.ru tour protocol unavailable.", { ...scope, tourId: round.providerRoundId, error });
       continue;
     }
-    const home = mapLineup(protocol.home.lineup, matchId, homeId, awayId, true, bindings);
-    const away = mapLineup(protocol.away.lineup, matchId, awayId, homeId, false, bindings);
-    if (!home || !away || new Set([...home, ...away].map(row => row.playerId)).size !== home.length + away.length) {
-      result.unverified++;
-      continue;
-    }
+    for (const fixture of round.fixtures) {
+      const protocol = protocols.get(fixture.providerFixtureId);
+      const matchId = fixture.matchId;
+      const homeId = fixture.homeTeamId;
+      const awayId = fixture.awayTeamId;
+      const kickoff = fixture.kickoffAt;
+      if (!protocol || !protocol.hasLineups || !protocol.hasPersonStat || protocol.matchStatus !== "CLOSED"
+          || !matchId || !homeId || !awayId || homeId === awayId || !kickoff || Date.parse(protocol.scheduledAt) !== +kickoff
+          || protocol.home?.team?.id !== fixture.providerHomeTeamId || protocol.away?.team?.id !== fixture.providerAwayTeamId
+          || !validScore(protocol.home.score) || !validScore(protocol.away.score)) {
+        result.unverified++;
+        continue;
+      }
+      const home = mapLineup(protocol.home.lineup, matchId, homeId, awayId, true, bindings);
+      const away = mapLineup(protocol.away.lineup, matchId, awayId, homeId, false, bindings);
+      if (!home || !away || new Set([...home.rows, ...away.rows].map(row => row.playerId)).size !== home.rows.length + away.rows.length) {
+        result.unverified++;
+        continue;
+      }
 
-    const observedAt = new Date();
-    const updated = await db.$transaction(async tx => {
-      const current = await tx.fantasyProviderFixture.findFirst({
-        where: { id: fixture.id, ...trackedFixture, kickoffAt: kickoff, matchId, homeTeamId: homeId, awayTeamId: awayId },
-        select: { id: true }
-      });
-      if (!current) return false;
-      const update = await tx.coreMatch.updateMany({
-        where: { ...matchScope, id: matchId, homeTeamId: homeId, awayTeamId: awayId, matchDate: kickoff },
-        data: {
-          started: true, finished: true, status: "FINISHED", homeScore: protocol.home.score, awayScore: protocol.away.score,
-          rawReceivedAt: observedAt, normalizedAt: observedAt
+      const persist = () => db.$transaction(async tx => {
+        const current = await tx.fantasyProviderFixture.findFirst({
+          where: { id: fixture.id, ...trackedFixture, kickoffAt: kickoff, matchId, homeTeamId: homeId, awayTeamId: awayId },
+          select: { id: true }
+        });
+        if (!current) return false;
+        const observedAt = new Date();
+        const update = await tx.coreMatch.updateMany({
+          where: { ...matchScope, id: matchId, homeTeamId: homeId, awayTeamId: awayId, matchDate: kickoff },
+          data: {
+            started: true, finished: true, status: "FINISHED", homeScore: protocol.home.score, awayScore: protocol.away.score,
+            rawReceivedAt: observedAt, normalizedAt: observedAt
+          }
+        });
+        if (update.count !== 1) return false;
+        await tx.matchPlayerStat.createMany({ data: [...home.rows, ...away.rows] });
+        await tx.matchTeamStat.createMany({ data: [teamStats(protocol.home, matchId, homeId, awayId, true),
+          teamStats(protocol.away, matchId, awayId, homeId, false)] });
+        await tx.rawMatchPayload.create({ data: {
+          matchId, source: SPORTS_RU_MATCH_SOURCE, fetchedAt: observedAt, isFinal: true,
+          payload: { seasonId, tourId: round.providerRoundId, protocol } as Prisma.InputJsonValue,
+          payloadHash: payloadHash(protocol), parserVersion: "sports-ru-match-protocol-v1"
+        } });
+        await enqueueCurrentXiTeamsSnapshotRefresh(tx, { leagueId: scope.leagueId, season: scope.season, teamIds: [homeId, awayId] });
+        return true;
+      }, { timeout: 30_000, maxWait: 10_000 });
+
+      try {
+        const updated = await persist().catch(error => {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && retryableTransactionErrors.has(error.code)) return persist();
+          throw error;
+        });
+        if (updated) {
+          result.recovered++;
+          result.unmappedSubstitutes += home.unmappedSubstitutes + away.unmappedSubstitutes;
+        } else {
+          result.unverified++;
         }
-      });
-      if (update.count !== 1) return false;
-      await tx.matchPlayerStat.createMany({ data: [...home, ...away] });
-      await tx.matchTeamStat.createMany({ data: [teamStats(protocol.home, matchId, homeId, awayId, true),
-        teamStats(protocol.away, matchId, awayId, homeId, false)] });
-      await tx.rawMatchPayload.create({ data: {
-        matchId, source: SPORTS_RU_MATCH_SOURCE, fetchedAt: observedAt, isFinal: true,
-        payload: { seasonId, tourId: tour.id, protocol } as Prisma.InputJsonValue,
-        payloadHash: payloadHash(protocol), parserVersion: "sports-ru-match-protocol-v1"
-      } });
-      await enqueueCurrentXiTeamsSnapshotRefresh(tx, { leagueId: scope.leagueId, season: scope.season, teamIds: [homeId, awayId] });
-      return true;
-    });
-    if (updated) result.recovered++;
-    else result.unverified++;
+      } catch (error) {
+        result.failed++;
+        logger.warn("Sports.ru match recovery failed.", { ...scope, providerFixtureId: fixture.providerFixtureId, error });
+      }
+    }
   }
   return result;
+}
+
+async function fetchTourProtocols(tourId: string, seasonId: string, fetchImpl: typeof fetch) {
+  const response = await sportsRuGraphqlRequest<{ fantasyQueries: { tour: Tour } }>(
+    "https://www.sports.ru/gql/graphql/",
+    "{fantasyQueries{tour(id:" + JSON.stringify(tourId) +
+      "){id status season{id} matches{id matchStatus scheduledAt hasLineups hasPersonStat home{" +
+      sideFields + "} away{" + sideFields + "}}}}}",
+    fetchImpl
+  );
+  const tour = response.fantasyQueries.tour;
+  if (tour?.id !== tourId || tour.season?.id !== seasonId || tour.status !== "FINISHED"
+      || !Array.isArray(tour.matches) || new Set(tour.matches.map(match => match.id)).size !== tour.matches.length) {
+    throw new Error("Sports.ru did not confirm the requested completed tour.");
+  }
+  return new Map(tour.matches.map(match => [match.id, match]));
 }
 
 function mapLineup(
@@ -211,6 +242,7 @@ function mapLineup(
 ) {
   if (!Array.isArray(lineup) || lineup.length > 40 || lineup.filter(p => p.lineupStarting === true).length !== 11) return null;
   const rows: Prisma.MatchPlayerStatCreateManyInput[] = [];
+  let unmappedSubstitutes = 0;
   for (const player of lineup) {
     const stat = player.stat;
     if (!stat || stat.minutesPlayed == null || stat.minutesPlayed === 0) {
@@ -218,11 +250,16 @@ function mapLineup(
       continue;
     }
     const binding = player.player ? bindings.get(player.player.id) : null;
-    if (!binding || binding.teamId !== teamId || !Number.isInteger(stat.minutesPlayed)
-        || stat.minutesPlayed < 1 || stat.minutesPlayed > 130 || typeof player.lineupStarting !== "boolean") return null;
-    const actualPosition = normalizeFantasyPosition(player.position);
-    const position = actualPosition === "UNK" ? normalizeFantasyPosition(binding.position) : actualPosition;
-    if (position === "UNK") return null;
+    if (!Number.isInteger(stat.minutesPlayed) || stat.minutesPlayed < 1 || stat.minutesPlayed > 130
+        || typeof player.lineupStarting !== "boolean") return null;
+    if (!binding || binding.teamId !== teamId) {
+      if (player.lineupStarting) return null;
+      unmappedSubstitutes++;
+      continue;
+    }
+    const position = [player.position, player.player?.fieldPosition, binding.position]
+      .map(normalizeFantasyPosition).find(value => value !== "UNK") ?? null;
+    if (position === null && player.lineupStarting) return null;
     const shots = [stat.shotsOnGoal, stat.shotsOffGoal, stat.shotsBlocked];
     rows.push({
       matchId, playerId: binding.playerId, teamId, opponentTeamId, isHome, position,
@@ -240,7 +277,9 @@ function mapLineup(
       recoveries: stat.ballRecovery, foulsWon: stat.wasFouled, penaltiesWon: stat.penaltyWon
     });
   }
-  return rows.filter(row => row.started && row.position === "GK").length === 1 ? rows : null;
+  return rows.length >= 11 && rows.filter(row => row.started && row.position === "GK").length === 1
+    ? { rows, unmappedSubstitutes }
+    : null;
 }
 
 function teamStats(

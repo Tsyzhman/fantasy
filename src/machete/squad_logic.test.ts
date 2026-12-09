@@ -1121,6 +1121,32 @@ test("the worker algorithms favour an easy matchup but gate a projected bench pl
 });
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("the first match after a long RPL break can use club history while an explicit bench forecast wins", () => {
+  const day = 86_400_000;
+  const kickoff = transferTestNow + 82 * day;
+  const lastMatchAt = new Date(transferTestNow - 3 * day);
+  const history = Array.from({ length: 10 }, (_, index) => ({
+    matchId: String(index + 1), matchDate: new Date(+lastMatchAt - index * 6 * day), started: index < 8
+  }));
+  const rotationRisk = calculateRotationRisk({ history, lastPlayedAt: lastMatchAt, kickoffAt: new Date(kickoff),
+    observedAt: new Date(transferTestNow) });
+  const candidate = {
+    ...player("150", "Regular", "10", "MID", 5, [6, 6]), priceSource: "SPORTS_RU" as const, expectedMinutes: 71,
+    rotationRisk, sorareStartChance: null, clubStartHistory: { lastMatchAt: lastMatchAt.toISOString(), startsLastTen: 8 }
+  };
+  const first = { offset: 0, kickoffsByTeam: new Map([["10", [kickoff]]]) };
+  const later = { offset: 1, kickoffsByTeam: new Map([["10", [kickoff + 7 * day]]]) };
+  assert.deepEqual(fantasyTransferStart(candidate, first, transferTestNow), { source: "CLUB_HISTORY", startsLastTen: 8 });
+  assert.equal(fantasyTransferStart(candidate, later, transferTestNow), null);
+  assert.equal(fantasyTransferStart({ ...candidate, expectedMinutes: 45 }, first, transferTestNow), null);
+  assert.equal(fantasyTransferStart({ ...candidate, clubStartHistory: null }, first, transferTestNow), null);
+  const published = { kickoff: new Date(kickoff).toISOString(), opponent: "Opponent" };
+  assert.equal(fantasyTransferStart({ ...candidate, sorareStartChance: { ...published, percent: 45 } }, first, transferTestNow), null);
+  assert.deepEqual(fantasyTransferStart({ ...candidate, sorareStartChance: { ...published, percent: 80 } }, first, transferTestNow),
+    { source: "SORAREINSIDE", percent: 80 });
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
 test("start evidence is fixture-specific and missing ranking inputs are neutral", () => {
   const candidate = player("11", "Candidate", "10", "MID", 5, [5, 5]);
   const history = Array.from({ length: 5 }, (_, i) => ({
