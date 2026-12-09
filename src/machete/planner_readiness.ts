@@ -70,7 +70,7 @@ const forecastActionBlockingReadinessReasons = new Set<PlannerReadinessReason>([
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export function plannerReadinessBlocksForecastActions(readiness: Pick<PlannerReadiness, "reasons" | "sportsRuInputs">) {
-  return readiness.reasons.some((reason) => forecastActionBlockingReadinessReasons.has(reason)
+  return !Array.isArray(readiness.reasons) || readiness.reasons.some((reason) => forecastActionBlockingReadinessReasons.has(reason)
     && (reason === "NO_ACTIVE_PLAYERS" || reason === "NO_UPCOMING_FIXTURES" || !readiness.sportsRuInputs?.verified));
 }
 

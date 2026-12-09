@@ -216,16 +216,17 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
   }
   // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
   // Recovered match history also changes league-wide comparisons in the pool.
-  const statisticsAt = previousMetadata.readiness.sportsRuInputs?.matchStatsAt
-    ?? previousMetadata.dataFreshness.fotmobStatsAt ?? previous.calculatedAt.toISOString();
-  const recoveredMatch = await prisma.rawMatchPayload.findFirst({
+  const previousStatsAt = Date.parse(previousMetadata.readiness.sportsRuInputs?.matchStatsAt
+    ?? previousMetadata.dataFreshness.fotmobStatsAt ?? "");
+  const statisticsAt = Number.isFinite(previousStatsAt) ? new Date(previousStatsAt) : previous.calculatedAt;
+  const recoveredMatch = statisticsAt ? await prisma.rawMatchPayload.findFirst({
     where: {
       source: SPORTS_RU_MATCH_SOURCE,
-      fetchedAt: { gt: new Date(statisticsAt) },
+      fetchedAt: { gt: statisticsAt },
       match: { leagueId: scope.league.leagueId, season: scope.league.season }
     },
     select: { matchId: true }
-  });
+  }) : null;
   if (recoveredMatch) return buildAndPublishFantasyPlayerPoolSnapshot(prisma, scope, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI);
 
   const xiBefore = await loadFantasyStartingXiState(prisma, scope.league);

@@ -2050,7 +2050,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       className="relative mt-4"
       data-fantasy-squad-planner
       data-player-pool-state={playerPoolReady ? "ready" : playerPoolFailed ? "failed" : "loading"}
-      data-readiness-reasons={readiness.reasons.join(",")}
+      data-readiness-reasons={readiness.reasons?.join(",")}
       data-forecast-actions-blocked={forecastActionsBlockedByReadiness}
       data-has-round-projections={hasRealRoundProjections}
       data-interaction-pending={interactionPending}

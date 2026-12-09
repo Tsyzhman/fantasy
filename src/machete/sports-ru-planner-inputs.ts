@@ -25,7 +25,7 @@ export async function withSportsRuPlannerInputs(
   scope: Scope,
   snapshot?: Pick<NonNullable<PlannerReadiness["sportsRuInputs"]>, "scheduleRevision" | "matchStatsAt"> | null
 ): Promise<PlannerReadiness> {
-  if (!plannerReadinessBlocksForecastActions({ reasons: readiness.reasons })) return readiness;
+  if (!Array.isArray(readiness.reasons) || !plannerReadinessBlocksForecastActions({ reasons: readiness.reasons })) return readiness;
 
   const key = JSON.stringify([scope.contestId, String(scope.leagueId), scope.season]);
   const observed = snapshot === undefined
