@@ -172,7 +172,7 @@ function transferStrategyScorer(
 export function buildGlobalTransferSuggestions(input: FantasyTransferPlanInput, now: number, useConsensus = false): TransferPlanSuggestion[] {
   const request = input.globalStrategy;
   const evaluation = globalStrategyPoolEvaluation(input.pool, request, now);
-  if (!request || (evaluation.status !== "READY" && evaluation.status !== "NEUTRAL")) return buildTransferPlanSuggestions({ ...input, strategy: "balanced" });
+  if (!request || (evaluation.status !== "READY" && evaluation.status !== "NEUTRAL")) return buildTransferPlanSuggestions({ ...input, strategy: "balanced" }, now);
   if (!Number.isSafeInteger(input.freeTransfers) || input.freeTransfers! < 0 || !Number.isFinite(input.paidTransferPointCost) || input.paidTransferPointCost! < 0) return [];
   const source = input.forecastSource ?? "FO";
   const horizon = source === "FFO" ? 1 : Math.max(1, Math.floor(input.horizon));

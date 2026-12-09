@@ -7,7 +7,7 @@ export function handleFantasySquadWorkerRequest(request: FantasySquadWorkerReque
   if (request.kind === "BUILD_TRANSFER_SUGGESTIONS") {
     return {
       kind: request.kind,
-      suggestions: buildTransferPlanSuggestions(request.input),
+      suggestions: buildTransferPlanSuggestions(request.input, request.input.evaluatedAt),
       error: false
     };
   }

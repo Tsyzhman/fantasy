@@ -1991,8 +1991,7 @@ export type FantasyTransferPlanInput = {
 };
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
-export function buildTransferPlanSuggestions(input: FantasyTransferPlanInput): TransferPlanSuggestion[] {
-  const now = Date.now();
+export function buildTransferPlanSuggestions(input: FantasyTransferPlanInput, now = Date.now()): TransferPlanSuggestion[] {
   if (input.strategy === "GLOBAL_AUTO") return buildGlobalTransferSuggestions(input, now);
   const { pool, selections, rules, horizon } = input;
   const forecastSource = input.forecastSource ?? "FO";

@@ -390,6 +390,7 @@ type TransferSuggestionCalculation = {
   horizon: number;
   forecastSource: TransferSuggestionForecastSource;
   transferRound: FantasyTransferRound;
+  evaluatedAt: number;
   availableSuggestionCount: number;
   suggestions: TransferPlanSuggestion[];
 };
@@ -578,16 +579,6 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   const playersById = useMemo(() => new Map(players.map((player) => [player.playerId, player])), [players]);
   const poolReplacementSource = poolReplacementSourcePlayerId ? playersById.get(poolReplacementSourcePlayerId) ?? null : null;
   const selectedPlayerIds = useMemo(() => new Set(selections.map((selection) => selection.playerId)), [selections]);
-  const transferStarts = useMemo(() => {
-    const now = Date.now();
-    const starts = new Map<string, NonNullable<ReturnType<typeof fantasyTransferStart>>>();
-    for (const player of players) {
-      if (selectedPlayerIds.has(player.playerId)) continue;
-      const start = fantasyTransferStart(player, transferRound, now);
-      if (start) starts.set(player.playerId, start);
-    }
-    return starts;
-  }, [players, selectedPlayerIds, transferRound]);
   const captainId = useMemo(() => selections.find((selection) => selection.isCaptain)?.playerId ?? null, [selections]);
   const viceCaptainId = useMemo(() => selections.find((selection) => selection.isViceCaptain)?.playerId ?? null, [selections]);
   const summary = useMemo(() => summarizeFantasySquad(players, selections, rules, horizon), [players, selections, rules, horizon]);
@@ -641,6 +632,10 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     suggestionCalculation.transferRound === transferRound &&
     suggestionCalculation.availableSuggestionCount === availableSuggestionCount;
   const suggestions = suggestionsAreCurrent ? suggestionCalculation.suggestions : [];
+  const evaluatedAt = suggestionsAreCurrent ? suggestionCalculation.evaluatedAt : null;
+  const hasProjectedTransferStarter = useMemo(() => evaluatedAt !== null && suggestions.length === 0 && players.some(
+    player => !selectedPlayerIds.has(player.playerId) && fantasyTransferStart(player, transferRound, evaluatedAt) !== null
+  ), [evaluatedAt, players, selectedPlayerIds, suggestions.length, transferRound]);
   const suggestionsPending = transferSuggestionsReady && !suggestionsAreCurrent;
   const suggestionsFailed =
     failedSuggestionCalculation?.players === players &&
@@ -1244,6 +1239,8 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     if (!postLoadContentReady || !playerPoolReady || !transferSuggestionsReady) return;
 
     let cancelled = false;
+    const evaluatedAt = Date.now();
+    const calculation = { players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, transferRound, availableSuggestionCount, evaluatedAt };
     const task = buildTransferSuggestionsOffThread({
       strategy: autoPickStrategy,
       globalStrategy,
@@ -1253,6 +1250,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       horizon: transferSuggestionHorizon,
       forecastSource: transferSuggestionForecastSource,
       transferRound,
+      evaluatedAt,
       transferCount: availableSuggestionCount,
       maximumPlans: 2,
       freeTransfers: availableSuggestionCount,
@@ -1262,13 +1260,14 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       .then((nextSuggestions) => {
         if (cancelled) return;
         setFailedSuggestionCalculation(null);
-        setSuggestionCalculation({ players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, transferRound, availableSuggestionCount, suggestions: nextSuggestions });
+        setSuggestionCalculation({ ...calculation, suggestions: nextSuggestions });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
         console.error("Failed to calculate fantasy transfer suggestions.", error);
-        setSuggestionCalculation({ players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, transferRound, availableSuggestionCount, suggestions: [] });
-        setFailedSuggestionCalculation({ players, selections, rules, horizon: transferSuggestionHorizon, forecastSource: transferSuggestionForecastSource, transferRound, availableSuggestionCount, suggestions: [] });
+        const failed = { ...calculation, suggestions: [] };
+        setSuggestionCalculation(failed);
+        setFailedSuggestionCalculation(failed);
       });
 
     return () => {
@@ -2263,7 +2262,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                     {suggestion.moves.map((move) => {
                       const outPlayer = playersById.get(move.outPlayerId);
                       const inPlayer = playersById.get(move.inPlayerId);
-                      const incomingStart = transferStarts.get(move.inPlayerId);
+                      const incomingStart = inPlayer && evaluatedAt !== null ? fantasyTransferStart(inPlayer, transferRound, evaluatedAt) : null;
                       const outSelection = selectionsByPlayerId.get(move.outPlayerId);
                       const outForecast = outPlayer ? transferSuggestionForecastNextPoints(outPlayer, suggestion.forecastSource) : null;
                       const isPriorityReplacement = Boolean(outSelection?.isStarter && outPlayer?.positionGroup !== "GK" && outForecast === 0);
@@ -2383,9 +2382,9 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
               </p>
             ) : suggestions.length === 0 ? (
               <p className="text-sm text-slate-500">
-                {transferStarts.size === 0
-                  ? <I18nText en="No available players have a projected start this round." ru="На этот тур пока нет доступных игроков с прогнозом выхода в старт." />
-                  : <I18nText en="No available transfer improves the squad within its limits." ru="Доступные замены не улучшают прогноз состава в рамках его лимитов." />}
+                {hasProjectedTransferStarter
+                  ? <I18nText en="No available transfer improves the squad within its limits." ru="Доступные замены не улучшают прогноз состава в рамках его лимитов." />
+                  : <I18nText en="No available players have a projected start this round." ru="На этот тур пока нет доступных игроков с прогнозом выхода в старт." />}
               </p>
             ) : null}
             </div>

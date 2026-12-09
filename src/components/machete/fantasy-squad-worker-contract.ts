@@ -7,6 +7,7 @@ import type {
 
 export type TransferSuggestionWorkerInput = Omit<FantasyTransferPlanInput, "acceptSelections"> & {
   maximumPlans: number;
+  evaluatedAt?: number;
 };
 
 export type FantasySquadWorkerRequest =
