@@ -78,20 +78,25 @@ function fixtureSignal(difficulty: number | null | undefined) {
     : 0;
 }
 
+// Fantasy H2H calibrates Sports.ru. Other providers use the original weights.
+const sportsRuTransferWeights = { ownership: 0.02, historicalOwnership: 0, matchup: 0.02 };
+const defaultTransferWeights = { ownership: 0.03, historicalOwnership: 0.02, matchup: 0.08 };
+
 export function fantasyTransferRankingFactors(player: FantasyPlannerPlayer, horizon: number) {
+  const weights = player.priceSource === "SPORTS_RU" ? sportsRuTransferWeights : defaultTransferWeights;
   const current = player.ownershipPercent;
   const historical = player.historicalOwnershipPercent;
   const confidence = Number.isFinite(player.forecastConfidence)
     ? Math.max(0, Math.min(1, player.forecastConfidence!)) : 0.5;
-  const ownership = validFantasyOwnership(current) ? 1 + 0.03 * Math.max(0, 1 - current / 22) * confidence : 1;
-  const historicalOwnership = validFantasyOwnership(historical) ? 1 + 0.02 * Math.min(1, historical / 25) : 1;
+  const ownership = validFantasyOwnership(current) ? 1 + weights.ownership * Math.max(0, 1 - current / 22) * confidence : 1;
+  const historicalOwnership = validFantasyOwnership(historical) ? 1 + weights.historicalOwnership * Math.min(1, historical / 25) : 1;
   const first = fixtureSignal(player.fixtureDifficulties[0]);
   const later = player.fixtureDifficulties.slice(1, horizon);
   const laterRounds = Math.max(0, horizon - 1);
   const signal = laterRounds > 0
     ? 0.75 * first + 0.25 * later.reduce<number>((sum, difficulty) => sum + fixtureSignal(difficulty), 0) / laterRounds
     : first;
-  return { ownership, historicalOwnership, matchup: 1 + 0.08 * signal };
+  return { ownership, historicalOwnership, matchup: 1 + weights.matchup * signal };
 }
 
 export function fantasyTransferRankingMultiplier(player: FantasyPlannerPlayer, horizon: number) {

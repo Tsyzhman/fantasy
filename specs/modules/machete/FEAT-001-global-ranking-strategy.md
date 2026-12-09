@@ -143,14 +143,17 @@ players already on the roster do not require this evidence.
 
 Rank eligible candidates by the existing forecast score multiplied by:
 
-- Current ownership: up to +3% for low-owned players below 22%, scaled by forecast confidence.
-- Historical ownership: up to +2% for a median ownership of 25% or more.
-  Use the last four completed provider rounds of the same contest and season
+- Current ownership: up to +2% for Sports.ru and +3% for FPL and estimated
+  prices. The bonus applies below 22% ownership and scales with forecast confidence.
+- Historical ownership: Sports.ru uses a neutral factor of 1. FPL and estimated
+  prices use up to +2% for a median ownership of 25% or more.
+  The input comes from the last four completed provider rounds of the same contest and season
   from the existing pre-kickoff Squad archive. Require at least two valid readings
   for the same provider player ID. Count a kickoff and a player only once.
-- Matchup: ±8% across the position-adjusted fixture difficulty scale from 1
-  to 5. When using more than one round, the first has 75% of the weight and
-  the remaining rounds share 25%. A missing round rating is neutral.
+- Matchup: ±2% for Sports.ru and ±8% for FPL and estimated prices across the
+  position-adjusted fixture difficulty scale from 1 to 5. When using more than
+  one round, the first has 75% of the weight and the remaining rounds share
+  25%. A missing round rating is neutral.
 
 Missing ownership inputs are neutral. Use the same factors when shortlisting
 and ranking final plans. A multi-transfer plan uses the mean of its incoming
@@ -163,6 +166,46 @@ Global ranking applies the same incoming-player eligibility. Its existing
 ownership term remains the sole current ownership factor, and its non-neutral
 transfer score can use the historical-ownership and matchup factors within
 its expected-points loss budget. The neutral EP objective stays intact.
+
+#### Fantasy H2H check {#transfer-calibration}
+
+The franchise archive contains 631,314 deduplicated and graded packages of
+one to three changes for rated managers in 21 competitions through November
+26, 2026. A top manager was in the top 10% by round percentiles over the
+preceding 12 complete months, with at least 20 known results. Grade a package
+by the sum of incoming base points minus outgoing base points. The medians
+among positive top-manager packages were +4, +5 and +8 points for one, two
+and three changes. Keep captaincy out of the comparison and sum every match
+in a double round.
+
+The published Sports.ru forecast snapshots matched 85 H2H round records by
+competition, round ordinal and kickoff within 60 seconds. Use only snapshots
+and forecasts recorded before the deadline. The replay compares observed
+packages selling the same players at purchase costs in the same 0.5-price
+bucket. Require a pre-round roster starter flag or fresh rotation history
+and at least 50 forecast minutes for incoming players. The replay uses the
+package's projected player-point gain as a ranking approximation. It does
+not reconstruct each manager's legal XI, available bank or club limit.
+
+Fit on 110 comparable decisions up to October 19. The grid retained a 2%
+current-ownership cap and neutral historical and matchup factors. Keep the
+2% matchup cap in Sports.ru as the product preference for close forecasts.
+For the October 23 to November 24 holdout, compared with the original
+3% / 2% / ±8% caps:
+
+| Replay slice | Decisions | Original mean gain | Revised mean gain |
+|---|---:|---:|---:|
+| Complete packages, next round | 224 | 8.337 | 8.353 |
+| Unambiguous same-position swaps, next round | 967 | 3.122 | 3.076 |
+| Complete packages held for three rounds | 78 | 17.779 | 17.779 |
+
+Means weight leagues equally. The full-package next-round comparison
+changed one choice. With historical ownership alone at +2%, the holdout
+means were 8.313 for packages and 3.175 for same-position swaps, versus 8.348
+and 3.038 without modifiers. The conflicting results are sufficient to
+keep Sports.ru historical ownership neutral. The holdout does not show a
+reliable increase in points from the revised weights.
+[Replay script](../../../scripts/franchise-analytics/calibrate_transfer_ranking.py).
 
 <a name="ffo-current-round"></a>
 

@@ -1098,8 +1098,8 @@ test("reliable strategy caps rotation-risk fringe players below safe scorers", (
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
 test("the worker algorithms favour an easy matchup but gate a projected bench player before ranking", () => {
   const outgoing = player("1", "Outgoing", "10", "MID", 5, [3]);
-  const easy = { ...player("2", "Easy", "20", "MID", 5, [5.9]), fixtureDifficulties: [1], historicalOwnershipPercent: 30 };
-  const hard = { ...player("3", "Hard", "30", "MID", 5, [6.2]), fixtureDifficulties: [5] };
+  const easy = { ...player("2", "Easy", "20", "MID", 5, [6.1]), priceSource: "SPORTS_RU" as const, fixtureDifficulties: [1], historicalOwnershipPercent: 30 };
+  const hard = { ...player("3", "Hard", "30", "MID", 5, [6.2]), priceSource: "SPORTS_RU" as const, fixtureDifficulties: [5] };
   const benched = { ...player("4", "Benched", "40", "MID", 5, [12]), sorareStartChance: { percent: 30, kickoff: transferKickoff, opponent: "Opponent" } };
   const unknown = { ...player("5", "Unknown", "50", "MID", 5, [11]), sorareStartChance: null };
   const positions = ["GK", "DEF", "DEF", "DEF", "DEF", "MID", "MID", "MID", "FWD", "FWD", "GK", "DEF", "MID", "FWD"] as const;
@@ -1112,7 +1112,7 @@ test("the worker algorithms favour an easy matchup but gate a projected bench pl
   const transferRound = { offset: 0, kickoffsByTeam: null };
   const plans = buildTransferPlanSuggestions({ pool, selections, rules, horizon: 1, transferCount: 1, transferRound });
   assert.deepEqual(plans.map((plan) => plan.moves[0].inPlayerId), ["2", "3"]);
-  assert.equal(plans[0].horizonDelta, 2.9);
+  assert.equal(plans[0].horizonDelta, 3.1);
   assert.equal(plans[1].horizonDelta, 3.2);
   const automatic = optimizeFantasySquad({ pool, selections, rules, horizon: 1, transferRound, maximumTransfers: 1 });
   assert.ok(automatic?.some(({ playerId }) => playerId === "2"));
@@ -1141,6 +1141,10 @@ test("start evidence is fixture-specific and missing ranking inputs are neutral"
   const rated = fantasyTransferRankingFactors({ ...candidate, ownershipPercent: 0, forecastConfidence: 1,
     historicalOwnershipPercent: 100, fixtureDifficulties: [1, 5] }, 2);
   assert.deepEqual(rated, { ownership: 1.03, historicalOwnership: 1.02, matchup: 1.04 });
+  const measuredInputs = { ...candidate, priceSource: "SPORTS_RU" as const, ownershipPercent: 0, forecastConfidence: 1,
+    historicalOwnershipPercent: 100, fixtureDifficulties: [1, 5] };
+  assert.deepEqual(fantasyTransferRankingFactors(measuredInputs, 2), { ownership: 1.02, historicalOwnership: 1, matchup: 1.01 });
+  assert.deepEqual(fantasyTransferRankingFactors({ ...measuredInputs, priceSource: "FPL" }, 2), rated);
 });
 
 test("upside strategy prefers the same-total option with the higher ceiling", () => {
