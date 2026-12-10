@@ -2231,6 +2231,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
             <div className="grid min-w-0 gap-1.5 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
             {displayedSuggestions.map((suggestion) => {
               const captain = suggestion.captainPlayerId ? playersById.get(suggestion.captainPlayerId) ?? null : null;
+              const comparisonSource = suggestion.usesFoForMissingAlt ? "ALT/FO" : suggestion.forecastSource;
               return (
                 <button
                   key={suggestion.id}
@@ -2301,11 +2302,11 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
 
                   <dl className="mt-1.5 grid grid-cols-2 gap-x-1.5 gap-y-0.5 rounded bg-slate-50 px-1.5 py-1 text-[9px] sm:grid-cols-4">
                     <div>
-                      <dt className="text-slate-500">{transferSuggestionRoundLabel(suggestion.forecastSource, 1, language)}</dt>
+                      <dt className="text-slate-500">{transferSuggestionRoundLabel(comparisonSource, 1, language)}</dt>
                       <dd className="font-semibold text-ink num-tabular">{signedScore(suggestion.round1Delta)}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-500">{transferSuggestionRoundLabel(suggestion.forecastSource, transferSuggestionHorizon, language)}</dt>
+                      <dt className="text-slate-500">{transferSuggestionRoundLabel(comparisonSource, transferSuggestionHorizon, language)}</dt>
                       <dd className="font-semibold text-ink num-tabular">{signedScore(suggestion.horizonDelta)}</dd>
                     </div>
                     <div>
@@ -2318,9 +2319,15 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                     </div>
                   </dl>
 
+                  {/* @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */}
+                  {suggestion.usesFoForMissingAlt ? (
+                    <p className="mt-1 text-[9px] text-slate-600">
+                      <I18nText en="Where your current players lack ALT, the comparison uses FO." ru="Где у игроков текущего состава нет ALT, для сравнения берём ФО." />
+                    </p>
+                  ) : null}
                   {captain ? <TransferSuggestionCaptain player={captain} source={suggestion.forecastSource} /> : null}
 
-                  <span className="sr-only"><I18nText en={`${suggestion.reason}. Click to apply.`} ru={`Прогнозный выигрыш ${signedScore(suggestion.horizonDelta)} по ${suggestion.forecastSource} за ${transferSuggestionHorizon} тур. Нажмите, чтобы применить.`} /></span>
+                  <span className="sr-only"><I18nText en={`${suggestion.reason}. Click to apply.`} ru={`Прогнозный выигрыш ${signedScore(suggestion.horizonDelta)} по ${comparisonSource} за ${transferSuggestionHorizon} тур. Нажмите, чтобы применить.`} /></span>
                 </button>
               );
             })}
@@ -3814,7 +3821,7 @@ function MarketProbabilityCell({ probability, tone, label }: { probability: numb
   );
 }
 
-function transferSuggestionRoundLabel(source: TransferSuggestionForecastSource, rounds: number, language: UiLanguage) {
+function transferSuggestionRoundLabel(source: TransferSuggestionForecastSource | "ALT/FO", rounds: number, language: UiLanguage) {
   return localizedText(language, `${source} ${rounds}R`, `${source === "FO" ? "ФО" : source} ${rounds}Т`);
 }
 

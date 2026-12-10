@@ -184,6 +184,9 @@ test("transfer suggestions expose FO, ALT, and FFO, while FFO remains a current-
   assert.match(squadPlannerSource, /TransferSuggestionPlayerCard/);
   assert.match(squadPlannerSource, /TransferSuggestionCaptain/);
   assert.match(squadPlannerSource, /captainPlayerId/);
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking
+  assert.match(squadPlannerSource, /suggestion\.usesFoForMissingAlt \? "ALT\/FO" : suggestion\.forecastSource/);
+  assert.match(squadPlannerSource, /Where your current players lack ALT, the comparison uses FO/);
   assert.doesNotMatch(squadPlannerSource, /Paid-transfer cost is not configured/);
   assert.doesNotMatch(squadPlannerSource, /The data-quality audit needs attention/);
   assert.doesNotMatch(squadPageSource, /transfer recommendations use the available forecasts/);

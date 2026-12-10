@@ -681,6 +681,44 @@ test("transfer plans use the selected FO, ALT, or FFO forecast without treating 
   assert.deepEqual(buildTransferPlanSuggestions({ ...base, forecastSource: "FFO", horizon: 3 }), []);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("ALT transfer comparisons use available FO for gaps on the existing roster", () => {
+  const rules = { ...defaultFantasySquadRules, budgetLimit: 12, maxPlayersPerTeam: 2 };
+  const outgoing = { ...player("1", "Current Mid", "10", "MID", 5, [3, 7, 9]), alternativeRoundPoints: [null, 2, 0] };
+  const retained = { ...player("2", "Current Def", "20", "DEF", 5, [2, 4, 6]), alternativeRoundPoints: [null, 4, 6] };
+  const upgrade = { ...player("3", "Projected starter", "30", "MID", 6, [5, 5, 5]), alternativeRoundPoints: [6, 4, 2] };
+  const noAlt = { ...player("4", "FO only", "40", "MID", 5, [20, 20, 20]), alternativeRoundPoints: [null, 20, 20] };
+  const noLaterAlt = { ...noAlt, playerId: "5", alternativeRoundPoints: [20, 20, null] };
+  const noStart = { ...upgrade, playerId: "6", alternativeRoundPoints: [10, 10, 10], sorareStartChance: null, rotationRisk: null };
+  const noBudget = { ...upgrade, playerId: "7", price: 8, alternativeRoundPoints: [9, 9, 9] };
+  const pool = [outgoing, retained, upgrade, noAlt, noLaterAlt, noStart, noBudget];
+  const input = {
+    pool,
+    selections: [selectionForPlayer(outgoing, 0), { ...selectionForPlayer(retained, 1), isLocked: true }],
+    rules,
+    forecastSource: "ALT" as const,
+    horizon: 3,
+    transferCount: 1,
+    freeTransfers: 1,
+    paidTransferPointCost: 0
+  };
+  const plans = buildTransferPlanSuggestions(input, transferTestNow);
+  assert.equal(plans.length, 1);
+  const [plan] = plans;
+  assert.equal(plan.forecastSource, "ALT");
+  assert.equal(plan.usesFoForMissingAlt, true);
+  assert.deepEqual(plan.moves.map(move => [move.outPlayerId, move.inPlayerId]), [["1", "3"]]);
+  assert.equal(plan.round1Delta, 3);
+  assert.equal(plan.horizonDelta, 7);
+  assert.equal(plan.moves[0].round3Delta, 7);
+  assert.equal(plan.bankAfter, 1);
+  assert.equal(nextAlternativeFantasyPoints(outgoing), null);
+  assert.deepEqual(outgoing.alternativeRoundPoints, [null, 2, 0]);
+
+  const noComparison = pool.map(item => item === retained ? { ...retained, roundPoints: [], predictedFp: null } : item);
+  assert.deepEqual(buildTransferPlanSuggestions({ ...input, pool: noComparison }, transferTestNow), []);
+});
+
 test("linked transfer plan can fund an upgrade that is invalid as a single move", () => {
   const rules = { ...defaultFantasySquadRules, budgetLimit: 10, maxPlayersPerTeam: 3 };
   const expensiveOut = player("1", "Old Forward", "10", "FWD", 8, [2, 2, 2, 2, 2]);

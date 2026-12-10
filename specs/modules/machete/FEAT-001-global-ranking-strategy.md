@@ -204,6 +204,13 @@ the next match. When expected minutes for the selected round are available,
 the historical estimate also requires at least 50 minutes. Manual picks and
 players already on the roster do not require this evidence.
 
+For standard ALT transfer comparisons, the current squad's missing ALT values
+use available FO for the same player and round. Use those values consistently
+before and after the transfer. Each incoming player needs actual ALT across
+the requested horizon and a projected start. Preserve numeric zero and require
+available inputs for a numeric comparison. Label recommendations using these
+inputs ALT/FO. The player's displayed ALT series stays unchanged.
+
 In Sports.ru RPL, the first scheduled match after a 56–100 day league break
 can use a preliminary club-history start forecast. Require complete, known
 starting XIs in the club's ten preceding matches of the same league season,

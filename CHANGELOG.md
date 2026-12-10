@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.30 - 2026-12-10
+
+- Restore ALT transfer recommendations when a player's existing squad has gaps in the alternative forecast. Label comparisons that use FO for those gaps.
+
 ## 0.4.29 - 2026-12-09
 
 - Rebuild the affected Sports.ru transfer pool after its calendar revision changes, including when a tour starts.

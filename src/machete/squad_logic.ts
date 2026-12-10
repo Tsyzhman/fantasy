@@ -455,6 +455,7 @@ export type TransferPlanSuggestion = {
   selections?: FantasySquadSelection[];
   id: string;
   forecastSource: TransferSuggestionForecastSource;
+  usesFoForMissingAlt?: true;
   moves: TransferPlanMove[];
   transferCount: number;
   priorityReplacementCount: number;
@@ -2002,13 +2003,24 @@ export function buildTransferPlanSuggestions(input: FantasyTransferPlanInput, no
   const currentSummary = summarizeFantasySquad(pool, selections, rules, horizon);
   const playersById = new Map(pool.map(player => [player.playerId, player]));
   const currentPlayers = selectedPlannerPlayers(playersById, selections);
-  const forecastByPlayerId = new Map([...playersById.values()].map((player) => [player.playerId, {
-    round1: playerForecastForRounds(player, forecastSource, 1),
-    round3: playerForecastForRounds(player, forecastSource, 3),
-    round5: playerForecastForRounds(player, forecastSource, 5),
-    horizon: playerForecastForRounds(player, forecastSource, horizon)
-  }]));
-  const currentLineup = lineupForecastBreakdown(currentPlayers, forecastByPlayerId);
+  const altComparisons = new Map<string, FantasyPlannerPlayer>();
+  if (forecastSource === "ALT") {
+    for (const player of currentPlayers) {
+      if (player.isProviderPlaceholder) continue;
+      const comparison = withAltTransferComparisonForecast(player);
+      if (comparison !== player) altComparisons.set(player.playerId, comparison);
+    }
+  }
+  const forecastByPlayerId = new Map([...playersById.values()].map((player) => {
+    const comparison = altComparisons.get(player.playerId) ?? player;
+    return [player.playerId, {
+      round1: playerForecastForRounds(comparison, forecastSource, 1),
+      round3: playerForecastForRounds(comparison, forecastSource, 3),
+      round5: playerForecastForRounds(comparison, forecastSource, 5),
+      horizon: playerForecastForRounds(comparison, forecastSource, horizon)
+    }];
+  }));
+  const currentLineup = lineupForecastBreakdown(currentPlayers, forecastByPlayerId, altComparisons);
   const validationContext: TransferPlanValidationContext | null =
     currentSummary.violations.length === 0
       ? {
@@ -2026,7 +2038,8 @@ export function buildTransferPlanSuggestions(input: FantasyTransferPlanInput, no
     })
     .filter((pair): pair is { selection: FantasySquadSelection; player: FantasyPlannerPlayer } => Boolean(pair))
     .filter((pair) => {
-      if (!hasTransferSuggestionForecast(pair.player, forecastSource, horizon)) return false;
+      const comparison = altComparisons.get(pair.player.playerId) ?? pair.player;
+      if (!hasTransferSuggestionForecast(comparison, forecastSource, horizon)) return false;
       if (pair.player.positionGroup !== "GK") return true;
 
       // A bench goalkeeper is never a transfer candidate. The starting goalkeeper
@@ -2071,6 +2084,7 @@ export function buildTransferPlanSuggestions(input: FantasyTransferPlanInput, no
           pool,
           playersById,
           forecastByPlayerId,
+          altComparisons,
           acceptSelections: input.acceptSelections,
           selections,
           rules,
@@ -2129,6 +2143,7 @@ function evaluateTransferPlan(input: {
   pool: FantasyPlannerPlayer[];
   playersById: ReadonlyMap<string, FantasyPlannerPlayer>;
   forecastByPlayerId: ReadonlyMap<string, LineupForecastBreakdown>;
+  altComparisons: ReadonlyMap<string, FantasyPlannerPlayer>;
   acceptSelections?: (selections: FantasySquadSelection[]) => boolean;
   selections: FantasySquadSelection[];
   rules: FantasySquadRules;
@@ -2139,7 +2154,7 @@ function evaluateTransferPlan(input: {
   rankingMultipliers: ReadonlyMap<string, number>;
   validationContext: TransferPlanValidationContext | null;
   currentSpent: number;
-  currentLineup: LineupForecastBreakdown;
+  currentLineup: LineupForecastBreakdown & { usesFoForMissingAlt: boolean };
   freeTransfers?: number | null;
   paidTransferPointCost?: number | null;
 }): TransferPlanSuggestion | null {
@@ -2166,7 +2181,7 @@ function evaluateTransferPlan(input: {
   const bankAfter = roundFantasyValue(input.rules.budgetLimit - squadCostAfter);
 
   const nextPlayers = selectedPlannerPlayers(input.playersById, nextSelections);
-  const nextLineup = lineupForecastBreakdown(nextPlayers, input.forecastByPlayerId);
+  const nextLineup = lineupForecastBreakdown(nextPlayers, input.forecastByPlayerId, input.altComparisons);
   const round1Delta = lineupBreakdownDelta(nextLineup.round1, input.currentLineup.round1);
   if (round1Delta === null) return null;
   const round3Delta = lineupBreakdownDelta(nextLineup.round3, input.currentLineup.round3);
@@ -2178,7 +2193,8 @@ function evaluateTransferPlan(input: {
   const moves: TransferPlanMove[] = [];
   for (const [index, pair] of input.outgoing.entries()) {
     const incoming = input.incoming[index];
-    const moveRound1Delta = transferSuggestionRoundDelta(incoming, pair.player, input.forecastSource, 1);
+    const comparison = input.altComparisons.get(pair.player.playerId) ?? pair.player;
+    const moveRound1Delta = transferSuggestionRoundDelta(incoming, comparison, input.forecastSource, 1);
     if (moveRound1Delta === null) return null;
     moves.push({
       outPlayerId: pair.player.playerId,
@@ -2190,8 +2206,8 @@ function evaluateTransferPlan(input: {
       inTeamName: incoming.teamName,
       priceDelta: roundFantasyValue(incoming.price - pair.player.price),
       round1Delta: moveRound1Delta,
-      round3Delta: transferSuggestionRoundDelta(incoming, pair.player, input.forecastSource, 3),
-      round5Delta: transferSuggestionRoundDelta(incoming, pair.player, input.forecastSource, 5)
+      round3Delta: transferSuggestionRoundDelta(incoming, comparison, input.forecastSource, 3),
+      round5Delta: transferSuggestionRoundDelta(incoming, comparison, input.forecastSource, 5)
     });
   }
 
@@ -2225,7 +2241,10 @@ function evaluateTransferPlan(input: {
   const planMultiplier = input.incoming.reduce((total, player) =>
     total + (input.rankingMultipliers.get(player.playerId) ?? 1), 0
   ) / input.incoming.length;
-  const reason = `${input.forecastSource} projected gain ${signedFantasyValue(horizonDelta)} over ${input.horizon} round${input.horizon === 1 ? "" : "s"}${priceDelta <= 0 ? ` while saving ${roundFantasyValue(-priceDelta)}` : ""}${differentialPick ? "; includes a low-owned differential pick" : ""}`;
+  const usesFoForMissingAlt = input.currentLineup.usesFoForMissingAlt || nextLineup.usesFoForMissingAlt
+    || (input.altComparisons.size > 0 && input.outgoing.some(({ player }) => input.altComparisons.has(player.playerId)));
+  const comparisonSource = usesFoForMissingAlt ? "ALT/FO" : input.forecastSource;
+  const reason = `${comparisonSource} projected gain ${signedFantasyValue(horizonDelta)} over ${input.horizon} round${input.horizon === 1 ? "" : "s"}${priceDelta <= 0 ? ` while saving ${roundFantasyValue(-priceDelta)}` : ""}${differentialPick ? "; includes a low-owned differential pick" : ""}`;
   const forecastScore = (netHorizonDelta ?? horizonDelta) + round1Delta * 0.7
     + (round3Delta ?? 0) * 0.15 + (round5Delta ?? 0) * 0.08;
   const score = forecastScore + Math.max(0, forecastScore) * (planMultiplier - 1)
@@ -2241,6 +2260,7 @@ function evaluateTransferPlan(input: {
     selections: nextSelections,
     id: `${input.forecastSource}:${id}`,
     forecastSource: input.forecastSource,
+    ...(usesFoForMissingAlt ? { usesFoForMissingAlt: true } : {}),
     moves,
     transferCount: moves.length,
     priorityReplacementCount,
@@ -2275,6 +2295,20 @@ function selectedPlannerPlayers(playersById: ReadonlyMap<string, FantasyPlannerP
     .filter((player): player is FantasyPlannerPlayer => Boolean(player));
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+function withAltTransferComparisonForecast(player: FantasyPlannerPlayer) {
+  const rounds = Math.max(player.alternativeRoundPoints?.length ?? 0, player.roundPoints.length, 1);
+  let usedFo = false;
+  const comparison = Array.from({ length: rounds }, (_, round) => {
+    const alternative = finiteTransferForecast(round === 0 ? nextAlternativeFantasyPoints(player) : player.alternativeRoundPoints?.[round]);
+    if (alternative !== null) return alternative;
+    const primary = finiteTransferForecast(player.roundPoints[round] ?? (round === 0 ? player.predictedFp : null));
+    usedFo ||= primary !== null;
+    return primary;
+  });
+  return usedFo ? { ...player, alternativeRoundPoints: comparison } : player;
+}
+
 function playerForecastForRounds(
   player: FantasyPlannerPlayer,
   forecastSource: TransferSuggestionForecastSource,
@@ -2307,13 +2341,15 @@ function sumXiForecast(
 
 function lineupForecastBreakdown(
   players: FantasyPlannerPlayer[],
-  forecastByPlayerId: ReadonlyMap<string, LineupForecastBreakdown>
-): LineupForecastBreakdown {
+  forecastByPlayerId: ReadonlyMap<string, LineupForecastBreakdown>,
+  altComparisons: ReadonlyMap<string, FantasyPlannerPlayer>
+): LineupForecastBreakdown & { usesFoForMissingAlt: boolean } {
   const xi = selectGreedyMaxFoXi(players, (player) => forecastByPlayerId.get(player.playerId)?.round1 ?? Number.NEGATIVE_INFINITY);
   if (!xi || xi.ids.size === 0) {
-    return { round1: 0, round3: 0, round5: 0, horizon: 0 };
+    return { round1: 0, round3: 0, round5: 0, horizon: 0, usesFoForMissingAlt: false };
   }
   return {
+    usesFoForMissingAlt: altComparisons.size > 0 && [...xi.ids].some(id => altComparisons.has(id)),
     round1: sumXiForecast(players, xi.ids, forecastByPlayerId, "round1"),
     round3: sumXiForecast(players, xi.ids, forecastByPlayerId, "round3"),
     round5: sumXiForecast(players, xi.ids, forecastByPlayerId, "round5"),
