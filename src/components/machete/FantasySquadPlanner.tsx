@@ -2245,11 +2245,21 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                         <I18nText en={`${suggestion.transferCount} transfer${suggestion.transferCount === 1 ? "" : "s"}`} ru={`${suggestion.transferCount} трансфер${suggestion.transferCount === 1 ? "" : suggestion.transferCount < 5 ? "а" : "ов"}`} />
                       </p>
                     </div>
-                    <span className="whitespace-nowrap rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 num-tabular">
+                    <span className={cn("whitespace-nowrap rounded px-2 py-1 text-xs font-semibold num-tabular",
+                      (suggestion.round1Delta ?? 0) > 0 ? "bg-emerald-50 text-emerald-700" : "bg-slate-50 text-slate-600")}>
                       {signedScore(suggestion.round1Delta)}
                     </span>
                   </div>
 
+                  {/* @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */}
+                  {suggestion.startingPositionRepairs?.map(({ position, before, after, minimum }) => (
+                    <p key={position} className="mt-1 rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">
+                      <I18nText
+                        en={`Projected starters · ${position} ${before} → ${after} (minimum ${minimum})`}
+                        ru={`Прогноз старта · ${{ GK: "ВР", DEF: "ЗЩ", MID: "ПЗ", FWD: "НП" }[position]} ${before} → ${after} (минимум ${minimum})`}
+                      />
+                    </p>
+                  ))}
                   {suggestion.priorityReplacementCount > 0 ? (
                     <p className="mt-1 rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">
                       <I18nText
@@ -2327,7 +2337,9 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                   ) : null}
                   {captain ? <TransferSuggestionCaptain player={captain} source={suggestion.forecastSource} /> : null}
 
-                  <span className="sr-only"><I18nText en={`${suggestion.reason}. Click to apply.`} ru={`Прогнозный выигрыш ${signedScore(suggestion.horizonDelta)} по ${comparisonSource} за ${transferSuggestionHorizon} тур. Нажмите, чтобы применить.`} /></span>
+                  <span className="sr-only"><I18nText en={`${suggestion.reason} Click to apply.`} ru={suggestion.horizonDelta === null
+                    ? "Замена помогает набрать минимум игроков с прогнозом старта. Нажмите, чтобы применить."
+                    : `Прогнозный выигрыш ${signedScore(suggestion.horizonDelta)} по ${comparisonSource} за ${transferSuggestionHorizon} тур. Нажмите, чтобы применить.`} /></span>
                 </button>
               );
             })}
@@ -3955,8 +3967,8 @@ function squadStrategyCopy(language: UiLanguage, strategy: FantasySquadStrategy)
   };
 }
 
-function signedScore(value: number) {
-  if (value > 0) return `+${formatScore(value)}`;
+function signedScore(value: number | null) {
+  if (value !== null && value > 0) return `+${formatScore(value)}`;
   return formatScore(value);
 }
 

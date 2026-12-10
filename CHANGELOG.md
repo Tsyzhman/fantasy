@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.31 - 2026-12-10
+
+- Prioritize transfers that fill the positional minimums for a starting lineup with projected starters.
+
 ## 0.4.30 - 2026-12-10
 
 - Restore ALT transfer recommendations when a player's existing squad has gaps in the alternative forecast. Label comparisons that use FO for those gaps.

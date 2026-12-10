@@ -630,7 +630,7 @@ test("transfer plans return at least three alternatives when three valid upgrade
   });
 
   assert.equal(plans.length, 3);
-  assert.equal(plans.every((plan) => plan.transferCount === 1 && plan.round1Delta > 0 && (plan.round5Delta ?? 0) > 0), true);
+  assert.equal(plans.every((plan) => plan.transferCount === 1 && (plan.round1Delta ?? 0) > 0 && (plan.round5Delta ?? 0) > 0), true);
 });
 
 test("transfer plans use the selected FO, ALT, or FFO forecast without treating FFO as a multi-round source", () => {
@@ -771,7 +771,7 @@ test("transfer plans put zero-FP starting outfield players ahead of higher raw g
   assert.equal(plans[0]?.priorityReplacementCount, 1);
 });
 
-test("transfer plans never replace the bench goalkeeper and consider the starter only at zero FP", () => {
+test("partial-roster transfer plans consider only a zero-FP starting goalkeeper", () => {
   const rules = { ...defaultFantasySquadRules, budgetLimit: 30, maxPlayersPerTeam: 3 };
   const zeroStartingGk = player("1", "Zero Starting GK", "10", "GK", 5, [0, 0, 0]);
   const benchGk = player("2", "Bench GK", "20", "GK", 5, [0, 0, 0]);
@@ -801,6 +801,87 @@ test("transfer plans never replace the bench goalkeeper and consider the starter
   });
 
   assert.deepEqual(nonZeroPlans, []);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("full-squad plans reserve a place for a projected starter at every provider minimum", () => {
+  const rules = { ...defaultFantasySquadRules, budgetLimit: 80 };
+  for (const position of ["GK", "DEF", "MID", "FWD"] as const) {
+    const minimum = rules.starterPositionLimits[position].min;
+    let remainingStarters = minimum - 1;
+    const squad = maxFoXiSquad().map((member) => member.positionGroup === position && remainingStarters-- <= 0
+      ? { ...member, sorareStartChance: { ...member.sorareStartChance!, percent: 5 } }
+      : member);
+    const selections = maxFoXiSelections(squad);
+    const repair = player("repair", "Projected starter", "repair", position, 5, [0.5, 0.5, 0.5]);
+    const majorUpgrade = player("luxury", "Points upgrade", "luxury", position === "MID" ? "FWD" : "MID", 5, [30, 30, 30]);
+    const pool = [...squad, repair, majorUpgrade];
+    const plans = buildTransferPlanSuggestions({ pool, selections, rules, horizon: 3, transferCount: 1, freeTransfers: 1, paidTransferPointCost: 0 }, transferTestNow);
+    const plan = plans[0];
+    assert.ok(plan?.selections, position);
+    assert.ok(plans.every((entry) => entry.projectedStartingSlotsGained === 1), position);
+    assert.deepEqual(plan.startingPositionRepairs, [{ position, before: minimum - 1, after: minimum, minimum }]);
+    assert.equal(plan.moves[0].inPlayerId, repair.playerId);
+    assert.ok(plan.selections.some((selection) => selection.playerId === repair.playerId && selection.isStarter));
+    assert.deepEqual(summarizeFantasySquad(pool, plan.selections, rules, 3).violations, []);
+    if (position === "DEF") {
+      const options = buildTransferPlanSuggestions({ pool, selections, rules, horizon: 3, transferCount: 2, maximumPlans: 2,
+        freeTransfers: 2, paidTransferPointCost: 0 }, transferTestNow);
+      assert.deepEqual(options.map((option) => option.transferCount), [2, 1]);
+      assert.ok(options.every((option) => option.projectedStartingSlotsGained === 1));
+    }
+  }
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("an eligible substitute or a different provider minimum can avoid a defender transfer", () => {
+  const squad = maxFoXiSquad().map((member) => ["d2", "d3"].includes(member.playerId)
+    ? { ...member, sorareStartChance: { ...member.sorareStartChance!, percent: 5 } }
+    : member);
+  const selections = maxFoXiSelections(squad);
+  const repair = player("repair", "Projected defender", "repair", "DEF", 5, [0.5, 0.5, 0.5]);
+  const upgrade = player("mid-upgrade", "Points upgrade", "mid-upgrade", "MID", 5, [30, 30, 30]);
+  const pool = [...squad, repair, upgrade];
+  const rules = { ...defaultFantasySquadRules, budgetLimit: 80 };
+  const input = { pool, selections, rules, horizon: 3, transferCount: 1, freeTransfers: 1, paidTransferPointCost: 0 };
+  const [withBench] = buildTransferPlanSuggestions(input, transferTestNow);
+  assert.equal(withBench.moves[0].inPlayerId, upgrade.playerId);
+  assert.ok(withBench.selections?.some((selection) => selection.playerId === "d4" && selection.isStarter));
+  assert.equal(withBench.projectedStartingSlotsGained, undefined);
+  const lockedBench = selections.map((selection) => selection.playerId === "d4" ? { ...selection, isLocked: true } : selection);
+  const [withLock] = buildTransferPlanSuggestions({ ...input, selections: lockedBench }, transferTestNow);
+  assert.equal(withLock.moves[0].inPlayerId, repair.playerId);
+  assert.ok(withLock.selections?.some((selection) => selection.playerId === "d4" && !selection.isStarter && selection.isLocked));
+  const twoDefenders = { ...rules, starterPositionLimits: { ...rules.starterPositionLimits, DEF: { min: 2, max: 5 } } };
+  const [withProviderMinimum] = buildTransferPlanSuggestions({ ...input, rules: twoDefenders, selections: lockedBench }, transferTestNow);
+  assert.equal(withProviderMinimum.moves[0].inPlayerId, upgrade.playerId);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("a free repair can replace a player missing both forecasts, and auto-pick keeps that legal XI", () => {
+  const squad = maxFoXiSquad().map((member) => {
+    if (member.playerId === "d2") return { ...member, roundPoints: [], predictedFp: null, sorareStartChance: null, rotationRisk: null };
+    if (["d3", "d4"].includes(member.playerId)) return { ...member, sorareStartChance: { ...member.sorareStartChance!, percent: 5 } };
+    return member;
+  });
+  const selections = maxFoXiSelections(squad).map((selection) => selection.playerId === "d3" || selection.playerId === "d4"
+    ? { ...selection, isLocked: true } : selection);
+  const rules = { ...defaultFantasySquadRules, budgetLimit: 80 };
+  const repair = player("repair", "Projected defender", "repair", "DEF", 5, [3, 3, 3]);
+  const pool = [...squad, repair];
+  const transferRound = { offset: 0, kickoffsByTeam: new Map(pool.map((member) => [member.teamId!, [Date.parse(transferKickoff)]])) };
+  const input = { pool, selections, rules, horizon: 3, transferRound, freeTransfers: 1, paidTransferPointCost: 4 };
+  const [plan] = buildTransferPlanSuggestions({ ...input, transferCount: 1 }, transferTestNow);
+  assert.equal(plan.moves[0].outPlayerId, "d2");
+  assert.equal(plan.moves[0].round1Delta, null);
+  assert.deepEqual(plan.startingPositionRepairs, [{ position: "DEF", before: 2, after: 3, minimum: 3 }]);
+  const [paidRepair] = buildTransferPlanSuggestions({ ...input, transferCount: 1, freeTransfers: 0 }, transferTestNow);
+  assert.ok((paidRepair.netHorizonDelta ?? 0) > 0);
+  assert.deepEqual(buildTransferPlanSuggestions({ ...input, transferCount: 1, freeTransfers: 0, paidTransferPointCost: 10 }, transferTestNow), []);
+  const optimized = optimizeFantasySquad({ ...input, maximumTransfers: 1 });
+  assert.ok(optimized?.some((selection) => selection.playerId === repair.playerId && selection.isStarter));
+  assert.deepEqual(summarizeFantasySquad(pool, optimized!, rules, 3).violations, []);
+  assert.equal(countFantasySquadTransfers(selections, optimized!), 1);
 });
 
 test("an eligible zero-FP starting goalkeeper stays below field-player transfers", () => {

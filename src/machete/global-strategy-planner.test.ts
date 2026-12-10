@@ -94,3 +94,19 @@ test("keeping the squad retains the best observed EP baseline, and cannot exceed
     }
   }
 });
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("global transfer ranking fills the provider's missing projected position before maximizing points", () => {
+  const roster = squad().map((member) => [5, 6, 7].includes(Number(member.playerId))
+    ? { ...member, sorareStartChance: { ...member.sorareStartChance!, percent: 5 } }
+    : member);
+  const selections = roster.map((member, index) => selectionForPlayer(member, index, ![1, 6, 11, 14].includes(index)));
+  const repair = player(20, "DEF", [3, 3]);
+  const pool = [...roster, repair, player(21, "MID", [35, 35])];
+  const result = buildGlobalTransferSuggestions({ pool, selections, rules, horizon: 1, globalStrategy: request, transferCount: 1,
+    freeTransfers: 1, paidTransferPointCost: 4 }, now);
+  assert.ok(result[0]?.globalStrategy);
+  assert.equal(result[0].moves[0].inPlayerId, repair.playerId);
+  assert.deepEqual(result[0].startingPositionRepairs, [{ position: "DEF", before: 2, after: 3, minimum: 3 }]);
+  assert.ok(result[0].selections?.some((selection) => selection.playerId === repair.playerId && selection.isStarter));
+});

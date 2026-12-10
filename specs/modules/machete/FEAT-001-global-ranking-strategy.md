@@ -204,6 +204,18 @@ the next match. When expected minutes for the selected round are available,
 the historical estimate also requires at least 50 minutes. Manual picks and
 players already on the roster do not require this evidence.
 
+For a full roster, compare legal starting XIs using the provider's
+`starterPositionLimits`, including the goalkeeper, and respect locked roles.
+Use projected starters already on the bench when they can fill a minimum.
+Rank legal transfer packages by how many missing projected starters they
+restore before comparing forecast points. When standard recommendations can
+restore the same coverage with fewer transfers, also offer that plan. A free
+repair can be offered with no numeric gain when the forecast comparison is
+unavailable. Paid repairs need a
+positive net forecast gain. Transfer cards show the affected position and
+coverage before and after the recommendation. Applying a recommendation or
+auto-picking replacements uses the same legal XI that was scored.
+
 For standard ALT transfer comparisons, the current squad's missing ALT values
 use available FO for the same player and round. Use those values consistently
 before and after the transfer. Each incoming player needs actual ALT across

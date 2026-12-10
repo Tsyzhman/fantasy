@@ -86,6 +86,10 @@ export function fantasyTransferStart(
   return recent && recent.starts >= 4 ? { source: "HISTORY", starts: recent.starts, observedLineups: recent.starts + recent.bench } : null;
 }
 
+export function fantasyProjectedStarterIds(pool: readonly FantasyPlannerPlayer[], round: FantasyTransferRound | undefined, now: number) {
+  return new Set(pool.filter((player) => fantasyTransferStart(player, round, now) !== null).map((player) => player.playerId));
+}
+
 export function validFantasyOwnership(value: number | null | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
 }
