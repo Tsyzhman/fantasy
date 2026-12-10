@@ -5,7 +5,7 @@ import { evaluateGlobalStrategy, evaluateGlobalStrategyPlan, scoreGlobalStrategy
 import { optimizeFantasySquadWithScores, optimizeFantasyStarters, summarizeFantasySquad, consensusRoundFantasyPoints, buildTransferPlanSuggestions,
   describeStartingPositionRepairs, projectedStartingPositionCounts, projectedStartingShortfall,
   optimizeFantasySquad, type FantasyPlannerPlayer, type FantasySquadSelection, type FantasySquadOptimizationInput, type FantasyTransferPlanInput, type TransferPlanSuggestion, type TransferSuggestionForecastSource, type FantasySquadRules } from "./squad_logic";
-import { fantasyProjectedStarterIds, fantasyTransferRankingFactors, fantasyTransferStart } from "./squad-transfer-ranking";
+import { fantasyProjectedStarterIds, fantasyTransferRankingFactors, fantasyTransferStart, selectTransferPlanAlternatives } from "./squad-transfer-ranking";
 
 export type GlobalStrategyAnalysis = {
   inputSignature?: string;
@@ -181,7 +181,6 @@ function transferStrategyScorer(
 }
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
-/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
 export function buildGlobalTransferSuggestions(input: FantasyTransferPlanInput, now: number, useConsensus = false): TransferPlanSuggestion[] {
   const request = input.globalStrategy;
   const evaluation = globalStrategyPoolEvaluation(input.pool, request, now);
@@ -253,9 +252,10 @@ export function buildGlobalTransferSuggestions(input: FantasyTransferPlanInput, 
     && (plan.moves > 0 || useConsensus) && (plan === baseline || evaluateGlobalStrategyPlan({ baseline, candidate: plan }, evaluation, request.config).eligible))
     .filter((plan) => plan.minimumShortfall < noop.minimumShortfall || plan.strategyScore > noop.strategyScore + GLOBAL_STRATEGY_EPSILON
       || (useConsensus && plan.moves === 0) || (plan === baseline && noopExceedsBudget))
-    .sort(compareStrategy).map((plan) => [plan.id, plan])).values()].slice(0, input.maximumPlans ?? 6);
+    .sort(compareStrategy).map((plan) => [plan.id, plan])).values()];
   const originalCost = input.selections.reduce((sum, selection) => sum + byId.get(selection.playerId)!.price, 0);
-  return selected.map((plan) => {
+  const maximumPlans = input.maximumPlans ?? 6;
+  const offers: TransferPlanSuggestion[] = (useConsensus ? selected.slice(0, maximumPlans) : selected).map((plan) => {
     const changed = plan.selections.filter((selection) => !initialIds.has(selection.playerId));
     const finalIds = new Set(plan.selections.map((selection) => selection.playerId));
     const outgoing = input.selections.filter((selection) => !finalIds.has(selection.playerId));
@@ -279,4 +279,5 @@ export function buildGlobalTransferSuggestions(input: FantasyTransferPlanInput, 
       reason: `По глобальному рейтингу: EP ${plan.expectedPoints.toFixed(2)}, база ${baseline.expectedPoints.toFixed(2)}, потеря ${Math.max(0, details.expectedPointsLoss).toFixed(2)} / ${details.maxExpectedPointsLoss.toFixed(2)}.`,
       risks: details.expectedPointsLoss > GLOBAL_STRATEGY_EPSILON ? ["Потеря ожидаемых очков ради стратегии"] : [], score: plan.strategyScore, globalStrategy: details, selections: plan.selections };
   });
+  return useConsensus ? offers : selectTransferPlanAlternatives(offers, maximumPlans);
 }

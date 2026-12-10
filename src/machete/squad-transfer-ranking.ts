@@ -1,7 +1,7 @@
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
 import { currentRotationRisk } from "./rotation-risk";
 import type { FantasyFixtureCalendar } from "./squad-fixture-calendar";
-import type { FantasyPlannerPlayer } from "./squad_logic";
+import type { FantasyPlannerPlayer, TransferPlanSuggestion } from "./squad_logic";
 
 export type FantasyTransferRound = {
   offset: number;
@@ -100,8 +100,7 @@ function fixtureSignal(difficulty: number | null | undefined) {
     : 0;
 }
 
-// Fantasy H2H calibrates Sports.ru. Other providers use the original weights.
-const sportsRuTransferWeights = { ownership: 0.02, historicalOwnership: 0, matchup: 0.02 };
+const sportsRuTransferWeights = { ownership: 0.02, historicalOwnership: 0, matchup: 0.20 };
 const defaultTransferWeights = { ownership: 0.03, historicalOwnership: 0.02, matchup: 0.08 };
 
 export function fantasyTransferRankingFactors(player: FantasyPlannerPlayer, horizon: number) {
@@ -124,4 +123,35 @@ export function fantasyTransferRankingFactors(player: FantasyPlannerPlayer, hori
 export function fantasyTransferRankingMultiplier(player: FantasyPlannerPlayer, horizon: number) {
   const factors = fantasyTransferRankingFactors(player, horizon);
   return factors.ownership * factors.historicalOwnership * factors.matchup;
+}
+
+export function transferPlanIncomingKey(plan: TransferPlanSuggestion) {
+  return plan.moves.map((move) => move.inPlayerId).sort().join("|");
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+export function selectTransferPlanAlternatives(ranked: TransferPlanSuggestion[], maximumPlans: number): TransferPlanSuggestion[] {
+  const primary = ranked[0];
+  if (!primary || maximumPlans < 1) return [];
+  if (maximumPlans === 1) return [primary];
+
+  const arrivals = transferPlanIncomingKey(primary);
+  const departures = primary.moves.map((move) => move.outPlayerId).sort().join("|");
+  const comparable = ranked.slice(1).filter((plan) => plan.transferCount === primary.transferCount
+    && (plan.projectedStartingSlotsGained ?? 0) === (primary.projectedStartingSlotsGained ?? 0));
+  const differentArrivals = comparable.filter((plan) => transferPlanIncomingKey(plan) !== arrivals);
+  const moreBank = differentArrivals.find((plan) => plan.bankAfter > primary.bankAfter);
+  const result = [primary];
+  const seen = new Set([arrivals + ":" + departures]);
+  for (const plan of [...(moreBank ? [moreBank] : []), ...differentArrivals, ...comparable]) {
+    const incoming = transferPlanIncomingKey(plan);
+    if (incoming === arrivals && plan.bankAfter === primary.bankAfter
+      && plan.round1Delta === primary.round1Delta && plan.horizonDelta === primary.horizonDelta) continue;
+    const key = incoming + ":" + plan.moves.map((move) => move.outPlayerId).sort().join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(plan);
+    if (result.length >= maximumPlans) break;
+  }
+  return result;
 }

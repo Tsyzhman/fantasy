@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.32 - 2026-12-10
+
+- Compare transfer packages of the same size, with a different set of incoming players and a higher bank balance when available.
+- Give Sports.ru fixture difficulty more weight in the legal starting lineup used for transfer ranking.
+
 ## 0.4.31 - 2026-12-10
 
 - Prioritize transfers that fill the positional minimums for a starting lineup with projected starters.

@@ -747,6 +747,27 @@ test("linked transfer plan can fund an upgrade that is invalid as a single move"
   assert.equal(linked.bankAfter, 0);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("transfer cards compare different packages with the leading transfer count and a budget trade-off", () => {
+  const outgoingMid = player("old-mid", "Current mid", "1", "MID", 5, [2, 2, 2]);
+  const outgoingFwd = player("old-fwd", "Current forward", "2", "FWD", 5, [2, 2, 2]);
+  const premiumMid = player("premium-mid", "Premium mid", "3", "MID", 8, [10, 10, 10]);
+  const budgetMid = player("budget-mid", "Budget mid", "4", "MID", 6, [8, 8, 8]);
+  const fundingFwd = player("funding-fwd", "Funding forward", "5", "FWD", 2, [4, 4, 4]);
+  const input = {
+    pool: [outgoingMid, outgoingFwd, premiumMid, budgetMid, fundingFwd],
+    selections: [selectionForPlayer(outgoingMid, 0), selectionForPlayer(outgoingFwd, 1)],
+    rules: { ...defaultFantasySquadRules, budgetLimit: 11 },
+    horizon: 3, transferCount: 2, freeTransfers: 2, paidTransferPointCost: 0
+  };
+  const plans = buildTransferPlanSuggestions({ ...input, maximumPlans: 2 }, transferTestNow);
+  assert.deepEqual(plans.map((plan) => plan.transferCount), [2, 2]);
+  assert.deepEqual(plans.map((plan) => plan.moves[0].inPlayerId), [premiumMid.playerId, budgetMid.playerId]);
+  assert.deepEqual(plans.map((plan) => plan.bankAfter), [1, 3]);
+  assert.deepEqual(plans.map((plan) => plan.round1Delta), [10, 8]);
+  assert.equal(buildTransferPlanSuggestions({ ...input, maximumPlans: 1 }, transferTestNow)[0].id, plans[0].id);
+});
+
 test("transfer plans put zero-FP starting outfield players ahead of higher raw gains", () => {
   const rules = { ...defaultFantasySquadRules, budgetLimit: 40, maxPlayersPerTeam: 3 };
   const zeroStarter = player("1", "Zero Def", "10", "DEF", 5, [0, 0, 0]);
@@ -825,10 +846,13 @@ test("full-squad plans reserve a place for a projected starter at every provider
     assert.ok(plan.selections.some((selection) => selection.playerId === repair.playerId && selection.isStarter));
     assert.deepEqual(summarizeFantasySquad(pool, plan.selections, rules, 3).violations, []);
     if (position === "DEF") {
-      const options = buildTransferPlanSuggestions({ pool, selections, rules, horizon: 3, transferCount: 2, maximumPlans: 2,
+      const cheaper = player("cheaper", "Budget midfielder", "budget", "MID", 4, [24, 24, 24]);
+      const options = buildTransferPlanSuggestions({ pool: [...pool, cheaper], selections, rules, horizon: 3, transferCount: 2, maximumPlans: 2,
         freeTransfers: 2, paidTransferPointCost: 0 }, transferTestNow);
-      assert.deepEqual(options.map((option) => option.transferCount), [2, 1]);
+      assert.deepEqual(options.map((option) => option.transferCount), [2, 2]);
       assert.ok(options.every((option) => option.projectedStartingSlotsGained === 1));
+      assert.ok(options[1].bankAfter > options[0].bankAfter);
+      assert.ok(options[1].moves.some((move) => move.inPlayerId === cheaper.playerId));
     }
   }
 });
@@ -1215,10 +1239,11 @@ test("reliable strategy caps rotation-risk fringe players below safe scorers", (
 });
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
-test("the worker algorithms favour an easy matchup but gate a projected bench player before ranking", () => {
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("the worker algorithms favour an easy matchup over a higher raw forecast and gate a projected bench player", () => {
   const outgoing = player("1", "Outgoing", "10", "MID", 5, [3]);
   const easy = { ...player("2", "Easy", "20", "MID", 5, [6.1]), priceSource: "SPORTS_RU" as const, fixtureDifficulties: [1], historicalOwnershipPercent: 30 };
-  const hard = { ...player("3", "Hard", "30", "MID", 5, [6.2]), priceSource: "SPORTS_RU" as const, fixtureDifficulties: [5] };
+  const hard = { ...player("3", "Hard", "30", "MID", 5, [7.2]), priceSource: "SPORTS_RU" as const, fixtureDifficulties: [5] };
   const benched = { ...player("4", "Benched", "40", "MID", 5, [12]), sorareStartChance: { percent: 30, kickoff: transferKickoff, opponent: "Opponent" } };
   const unknown = { ...player("5", "Unknown", "50", "MID", 5, [11]), sorareStartChance: null };
   const positions = ["GK", "DEF", "DEF", "DEF", "DEF", "MID", "MID", "MID", "FWD", "FWD", "GK", "DEF", "MID", "FWD"] as const;
@@ -1232,7 +1257,7 @@ test("the worker algorithms favour an easy matchup but gate a projected bench pl
   const plans = buildTransferPlanSuggestions({ pool, selections, rules, horizon: 1, transferCount: 1, transferRound });
   assert.deepEqual(plans.map((plan) => plan.moves[0].inPlayerId), ["2", "3"]);
   assert.equal(plans[0].horizonDelta, 3.1);
-  assert.equal(plans[1].horizonDelta, 3.2);
+  assert.equal(plans[1].horizonDelta, 4.2);
   const automatic = optimizeFantasySquad({ pool, selections, rules, horizon: 1, transferRound, maximumTransfers: 1 });
   assert.ok(automatic?.some(({ playerId }) => playerId === "2"));
   const noTransfers = optimizeFantasySquad({ pool, selections, rules, horizon: 1, transferRound, maximumTransfers: 0 });
@@ -1288,7 +1313,9 @@ test("start evidence is fixture-specific and missing ranking inputs are neutral"
   assert.deepEqual(rated, { ownership: 1.03, historicalOwnership: 1.02, matchup: 1.04 });
   const measuredInputs = { ...candidate, priceSource: "SPORTS_RU" as const, ownershipPercent: 0, forecastConfidence: 1,
     historicalOwnershipPercent: 100, fixtureDifficulties: [1, 5] };
-  assert.deepEqual(fantasyTransferRankingFactors(measuredInputs, 2), { ownership: 1.02, historicalOwnership: 1, matchup: 1.01 });
+  assert.deepEqual(fantasyTransferRankingFactors(measuredInputs, 2), { ownership: 1.02, historicalOwnership: 1, matchup: 1.1 });
+  assert.equal(fantasyTransferRankingFactors(measuredInputs, 1).matchup, 1.2);
+  assert.equal(fantasyTransferRankingFactors({ ...measuredInputs, fixtureDifficulties: [5] }, 1).matchup, 0.8);
   assert.deepEqual(fantasyTransferRankingFactors({ ...measuredInputs, priceSource: "FPL" }, 2), rated);
 });
 

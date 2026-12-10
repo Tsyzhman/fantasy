@@ -208,11 +208,12 @@ For a full roster, compare legal starting XIs using the provider's
 `starterPositionLimits`, including the goalkeeper, and respect locked roles.
 Use projected starters already on the bench when they can fill a minimum.
 Rank legal transfer packages by how many missing projected starters they
-restore before comparing forecast points. When standard recommendations can
-restore the same coverage with fewer transfers, also offer that plan. A free
+restore before comparing forecast points. Compare alternatives with the leading
+package's transfer count and recovered coverage. Prefer a different set of
+incoming players that leaves more budget in the bank. If no such package is
+available, prefer the next ranked different set of incoming players. A free
 repair can be offered with no numeric gain when the forecast comparison is
-unavailable. Paid repairs need a
-positive net forecast gain. Transfer cards show the affected position and
+unavailable. Paid repairs need a positive net forecast gain. Transfer cards show the affected position and
 coverage before and after the recommendation. Applying a recommendation or
 auto-picking replacements uses the same legal XI that was scored.
 
@@ -241,15 +242,18 @@ Rank eligible candidates by the existing forecast score multiplied by:
   The input comes from the last four completed provider rounds of the same contest and season
   from the existing pre-kickoff Squad archive. Require at least two valid readings
   for the same provider player ID. Count a kickoff and a player only once.
-- Matchup: ±2% for Sports.ru and ±8% for FPL and estimated prices across the
+- Matchup: ±20% for Sports.ru and ±8% for FPL and estimated prices across the
   position-adjusted fixture difficulty scale from 1 to 5. When using more than
   one round, the first has 75% of the weight and the remaining rounds share
   25%. A missing round rating is neutral.
 
-Missing ownership inputs are neutral. Use the same factors when shortlisting
-and ranking final plans. A multi-transfer plan uses the mean of its incoming
-players' combined factors. The weights affect recommendation order and leave
-raw FO, Alt, FFO, point gains, transfer costs and squad legality checks intact.
+Missing ownership inputs are neutral. For Sports.ru, weight each player's
+forecast contribution by the fixture factor and compare the total adjustment
+for the legal XIs before and after the package. Average incoming ownership
+factors separately. FPL and estimated-price packages use the mean of their
+incoming players' combined factors. The weights affect recommendation order
+and leave raw FO, Alt, FFO, point gains, transfer costs and squad legality
+checks intact. Transfer cards show the selected round's fixture difficulty.
 The history read is scoped by contest, shared across pool batches and bounded
 to four archived rounds. It creates no additional snapshots.
 
@@ -279,9 +283,11 @@ package's projected player-point gain as a ranking approximation. It does
 not reconstruct each manager's legal XI, available bank or club limit.
 
 Fit on 110 comparable decisions up to October 19. The grid retained a 2%
-current-ownership cap and neutral historical and matchup factors. Keep the
-2% matchup cap in Sports.ru as the product preference for close forecasts.
-For the October 23 to November 24 holdout, compared with the original
+current-ownership cap and neutral historical and matchup factors. The earlier
+Sports.ru configuration used a 2% matchup cap for close forecasts. The current
+20% cap expresses the product preference to give fixture difficulty more
+influence in the selected round. For the October 23 to November 24 holdout,
+the earlier configuration compared with the original
 3% / 2% / ±8% caps:
 
 | Replay slice | Decisions | Original mean gain | Revised mean gain |

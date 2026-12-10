@@ -2229,7 +2229,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
           )}
           <div className="mt-1.5 grid items-start gap-2 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)]">
             <div className="grid min-w-0 gap-1.5 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
-            {displayedSuggestions.map((suggestion) => {
+            {displayedSuggestions.map((suggestion, index) => {
               const captain = suggestion.captainPlayerId ? playersById.get(suggestion.captainPlayerId) ?? null : null;
               const comparisonSource = suggestion.usesFoForMissingAlt ? "ALT/FO" : suggestion.forecastSource;
               return (
@@ -2244,6 +2244,9 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                       <p className="text-xs font-semibold text-ink">
                         <I18nText en={`${suggestion.transferCount} transfer${suggestion.transferCount === 1 ? "" : "s"}`} ru={`${suggestion.transferCount} трансфер${suggestion.transferCount === 1 ? "" : suggestion.transferCount < 5 ? "а" : "ов"}`} />
                       </p>
+                      {index > 0 && suggestion.bankAfter > displayedSuggestions[0].bankAfter ? (
+                        <p className="text-[9px] text-slate-600"><I18nText en="Keeps more in the bank" ru="Больше в банке" /></p>
+                      ) : null}
                     </div>
                     <span className={cn("whitespace-nowrap rounded px-2 py-1 text-xs font-semibold num-tabular",
                       (suggestion.round1Delta ?? 0) > 0 ? "bg-emerald-50 text-emerald-700" : "bg-slate-50 text-slate-600")}>
@@ -3858,6 +3861,7 @@ function TransferSuggestionPlayerCard({
   const shortHorizon = calendarForecastHorizon(3, player.roundPoints.length);
   const selectedHorizon = shortHorizon > 1 ? transferSuggestionForecastHorizonPoints(player, source, shortHorizon) : null;
   const fixtures = fixtureChipPresentations(player.fixtures, player.fixtureDifficulties ?? [], 2, player.fixtureFullNames).slice(0, 2);
+  const roundDifficulty = direction === "in" ? player.fixtureDifficulties[0] : null;
   const selectedNextLabel = transferSuggestionRoundLabel(source, 1, language);
   const selectedHorizonLabel = transferSuggestionRoundLabel(source, shortHorizon, language);
   const directionLabel = direction === "out"
@@ -3887,8 +3891,13 @@ function TransferSuggestionPlayerCard({
         </p>
       ) : null}
       {fixtures.length > 0 ? (
-        <div className="mt-0.5 min-w-0 overflow-hidden">
+        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 overflow-hidden">
           <FdrRow fixtures={fixtures} className="flex-nowrap gap-0.5 overflow-hidden [&_.fdr-pill]:max-w-[3rem] [&_.fdr-pill]:px-1 [&_.fdr-pill]:text-[8px]" />
+          {typeof roundDifficulty === "number" && roundDifficulty >= 1 && roundDifficulty <= 5 ? (
+            <span className="whitespace-nowrap text-[9px] text-slate-600 num-tabular">
+              <I18nText en={`Round difficulty ${roundDifficulty}/5`} ru={`Сложность тура ${roundDifficulty}/5`} />
+            </span>
+          ) : null}
         </div>
       ) : null}
     </article>
