@@ -17,16 +17,23 @@ test("ambiguous names and conflicting birthdays are blocked",()=> {
   assert.equal(resolveSourcePlayer({...source,birthDate:"2001-01-01"},roster).reason,"BIRTH_DATE_CONFLICT");
   assert.equal(resolveSourcePlayer({...source,name:"Silva",slug:"silva",birthDate:null},roster).player,null);
 });
-test("manual birth-date reviews require the saved player, exact club and both observed dates", () => {
+test("manual birth-date reviews use the exact club and both dates, with an explicit opt-in for first binding", () => {
   for (const [id, review] of Object.entries(REVIEWED_SORARE_BIRTH_DATE_CONFLICTS)) {
     const provider = { ...source, id, birthDate: review.sourceBirthDate };
     const candidate = { ...roster[0], id: review.playerId, birthDate: new Date(review.canonicalBirthDate) };
     assert.equal(resolveSourcePlayer(provider, [candidate], review.playerId, review.teamId).reason, "MANUAL_VERIFIED_ID");
-    assert.equal(resolveSourcePlayer(provider, [candidate], undefined, review.teamId).reason, "BIRTH_DATE_CONFLICT");
+    assert.equal(resolveSourcePlayer(provider, [candidate], undefined, review.teamId).reason,
+      review.allowFirstBinding ? "MANUAL_VERIFIED_ID" : "BIRTH_DATE_CONFLICT");
     assert.equal(resolveSourcePlayer(provider, [candidate], review.playerId, 999n).reason, "BIRTH_DATE_CONFLICT");
     assert.equal(resolveSourcePlayer({ ...provider, birthDate: "1990-01-01" }, [candidate], review.playerId, review.teamId).reason, "BIRTH_DATE_CONFLICT");
     assert.equal(resolveSourcePlayer(provider, [{ ...candidate, birthDate: new Date("1990-01-01") }], review.playerId, review.teamId).reason, "BIRTH_DATE_CONFLICT");
     assert.equal(resolveSourcePlayer(provider, [], review.playerId, review.teamId).reason, "ID_NOT_IN_ACTIVE_ROSTER");
+    if (review.allowFirstBinding) {
+      assert.equal(resolveSourcePlayer({ ...provider, name: "Another player", slug: "another-player" }, [candidate], undefined, review.teamId).player, null);
+      assert.equal(resolveSourcePlayer(provider, [candidate], undefined, 999n).player, null);
+      assert.equal(resolveSourcePlayer(provider, [candidate, { ...candidate, id: 999n }], undefined, review.teamId).player, null);
+      assert.equal(resolveSourcePlayer(provider, [candidate], 999n, review.teamId).player, null);
+    }
   }
 });
 test("birthday supports abbreviated names but cannot map an unrelated same-birthday player",()=> {

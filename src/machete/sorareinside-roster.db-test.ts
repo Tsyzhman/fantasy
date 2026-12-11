@@ -5,7 +5,7 @@ import test, { after } from 'node:test';
 import { PrismaClient } from '@prisma/client';
 import { applyProbableLineupTeamPlan, type ProbableLineupTeamPlan } from './probable-lineup-sync';
 import { enqueueCurrentXiTeamsSnapshotRefresh } from './fantasy-player-pool-refresh-queue';
-import { loadSorareRosterEvidence, restoreSorareRosterMembers, type SorareRosterRepair } from './sorareinside-roster';
+import { restoreSorareRosterMembers, type SorareRosterRepair } from './sorareinside-roster';
 import { CoreSeasonRosterRepository } from '../core_data/repositories';
 import { loadLastPlayedClubMatch, refreshLastPlayedClubXi } from './sorareinside-last-played';
 import { loadSorareStartChances, readSorareStartChances, withdrawSorareStartChances } from './sorareinside-start-chances';
@@ -57,7 +57,7 @@ test('PostgreSQL: odds-only revisions, explicit zero and withdrawal are visible 
   } finally { await f.cleanup(); }
 });
 
-async function fixture() {
+async function fixture(crossCompetition = false) {
   const base = BigInt(randomInt(10000000, 90000000)) * 100n;
   const scope = { leagueId: base, season: `test-${randomUUID()}`, teamId: base + 1n };
   const ids = Array.from({ length: 12 }, (_, i) => base + 10n + BigInt(i));
@@ -67,14 +67,19 @@ async function fixture() {
   await db.leagueSeasonTeam.create({ data: { ...scope, metadata: { retained: true } } });
   await db.corePlayer.createMany({ data: ids.map((id, i) => ({ id, name: i === 1 ? 'Jorg Schreuders' : `Player ${i}` })) });
   await db.teamPlayerSeason.createMany({ data: ids.map((playerId, i) => ({ ...scope, playerId, active: i !== 1, isStarter: i !== 1, position: i === 0 ? 'GK' : 'MID' })) });
-  const contest = await db.fantasyContest.create({ data: { leagueId: scope.leagueId, season: scope.season, name: 'Test sports', lastSyncedAt: new Date() } });
-  const price = await db.fantasyPlayerPrice.create({ data: { ...scope, contestId: contest.id, playerId: ids[1],
+  const priceScope = { ...scope, leagueId: crossCompetition ? base + 2n : scope.leagueId };
+  if (crossCompetition) {
+    await db.coreLeague.create({ data: { id: priceScope.leagueId, name: 'Other competition' } });
+    await db.leagueSeason.create({ data: { leagueId: priceScope.leagueId, season: scope.season, isCurrent: true } });
+    await db.leagueSeasonTeam.create({ data: priceScope });
+  }
+  const contest = await db.fantasyContest.create({ data: { leagueId: priceScope.leagueId, season: scope.season, name: 'Test sports', lastSyncedAt: new Date() } });
+  const price = await db.fantasyPlayerPrice.create({ data: { ...priceScope, contestId: contest.id, playerId: ids[1],
     playerName: 'Jorg Schreuders', normalizedName: 'jorg schreuders', fotmobPlayerName: 'jorg schreuders',
     providerBirthDate: new Date('2004-09-09'), price: 5, lastSeenAt: new Date() } });
   await db.providerEntityMap.create({ data: { provider: 'SPORTS_RU', contestId: contest.id, providerSeason: scope.season,
     providerEntityType: 'FANTASY_PLAYER_PRICE', providerEntityId: price.id, internalEntityType: 'PLAYER', internalEntityId: String(ids[1]), status: 'MATCHED' } });
-  const evidence = await loadSorareRosterEvidence(db, [scope], new Date());
-  const repair: SorareRosterRepair = { evidence: evidence[0], source: { id: randomUUID(), name: 'Jorg Schreuders', slug: 'jorg-schreuders',
+  const repair: SorareRosterRepair = { playerId: ids[1], source: { id: randomUUID(), name: 'Jorg Schreuders', slug: 'jorg-schreuders',
     birthDate: '2004-09-09', position: 'Midfielder', index: 1 } };
   const targetPlayerIds = ids.slice(0, 11);
   const plan: ProbableLineupTeamPlan = { ...scope, source: 'SORAREINSIDE', sourceUrl: 'https://sorareinside.com/',
@@ -86,7 +91,7 @@ async function fixture() {
   const cleanup = async () => {
     await db.providerEntityMap.deleteMany({ where: { OR: [{ contestId: contest.id }, { providerEntityId: repair.source.id }] } });
     await db.fantasyPlayerPoolRefreshRequest.deleteMany({ where: { leagueId: scope.leagueId, season: scope.season } });
-    await db.coreLeague.delete({ where: { id: scope.leagueId } });
+    await db.coreLeague.deleteMany({ where: { id: { in: [scope.leagueId, priceScope.leagueId] } } });
     await db.coreTeam.delete({ where: { id: scope.teamId } });
     await db.corePlayer.deleteMany({ where: { id: { in: ids } } });
   };
@@ -99,12 +104,17 @@ async function fixture() {
   return { scope, ids, plan, repair, price, persist, cleanup };
 }
 
-test('PostgreSQL: complete XI restores a corroborated inactive member atomically and repeat creates no duplicate refresh', { skip }, async () => {
-  const f = await fixture();
+test('PostgreSQL: cross-competition proof restores an already flagged starter and refreshes the effective XI once', { skip }, async () => {
+  const f = await fixture(true);
   try {
+    await db.teamPlayerSeason.updateMany({ where: { ...f.scope, playerId: f.ids[1] }, data: { isStarter: true } });
+    await db.teamPlayerSeason.updateMany({ where: { ...f.scope, playerId: f.ids[11] }, data: { isStarter: false } });
     const apply = () => applyProbableLineupTeamPlan(db, f.plan, new Date(), (change, tx) => enqueueCurrentXiTeamsSnapshotRefresh(tx, change),
-      f.persist, tx => restoreSorareRosterMembers(tx, f.scope, [f.repair]));
-    assert.equal((await apply()).status, 'APPLIED');
+      f.persist, tx => restoreSorareRosterMembers(tx, f.scope, [f.repair], [f.scope.leagueId, f.price.leagueId]));
+    const outcome = await apply();
+    assert.equal(outcome.status, 'APPLIED');
+    assert.equal(outcome.startersSet, 0);
+    assert.equal(outcome.startersCleared, 0);
     const starters = await db.teamPlayerSeason.findMany({ where: { ...f.scope, isStarter: true } });
     assert.equal(starters.length, 11);
     assert.equal(starters.every(row => row.active), true);
@@ -120,6 +130,37 @@ test('PostgreSQL: complete XI restores a corroborated inactive member atomically
     assert.equal(await db.fantasyPlayerPoolRefreshRequest.count({ where: { leagueId: f.scope.leagueId, season: f.scope.season } }), 1);
     assert.equal(await db.providerEntityMap.count({ where: { providerEntityId: f.repair.source.id } }), 1);
   } finally { await f.cleanup(); }
+});
+
+test('PostgreSQL: a recorded appearance can restore a player and a newer appearance for a different club vetoes it', { skip }, async () => {
+  const f = await fixture();
+  const { scope } = f;
+  const otherClub = scope.teamId + 5n;
+  const oldMatchId = scope.teamId + 50n;
+  const newMatchId = oldMatchId + 1n;
+  try {
+    await db.fantasyPlayerPrice.update({ where: { id: f.price.id }, data: { lastSeenAt: new Date(Date.now() - 49 * 3600000) } });
+    await db.corePlayer.update({ where: { id: f.repair.playerId }, data: { birthDate: new Date(f.repair.source.birthDate!) } });
+    await db.coreTeam.create({ data: { id: otherClub, name: 'Different club' } });
+    await db.coreMatch.createMany({ data: [
+      { id: oldMatchId, homeTeamId: scope.teamId, matchDate: new Date(Date.now() - 2 * 86400000), finished: true },
+      { id: newMatchId, homeTeamId: otherClub, matchDate: new Date(Date.now() - 86400000), finished: true }
+    ] });
+    await db.matchPlayerStat.createMany({ data: [
+      { playerId: f.repair.playerId, teamId: scope.teamId, matchId: oldMatchId, minutes: 45 },
+      { playerId: f.repair.playerId, teamId: otherClub, matchId: newMatchId, minutes: 15 }
+    ] });
+    const apply = () => applyProbableLineupTeamPlan(db, f.plan, new Date(), (change, tx) => enqueueCurrentXiTeamsSnapshotRefresh(tx, change),
+      f.persist, tx => restoreSorareRosterMembers(tx, scope, [f.repair]));
+    await assert.rejects(apply(), /corroboration changed/);
+    await db.coreMatch.update({ where: { id: newMatchId }, data: { cancelled: true } });
+    assert.equal((await apply()).status, 'APPLIED');
+    assert.equal(await db.teamPlayerSeason.count({ where: { ...scope, active: true, isStarter: true } }), 11);
+  } finally {
+    await db.coreMatch.deleteMany({ where: { id: { in: [oldMatchId, newMatchId] } } });
+    await db.coreTeam.deleteMany({ where: { id: otherClub } });
+    await f.cleanup();
+  }
 });
 
 test('PostgreSQL: stale evidence and a failure after writing flags/metadata/queue roll back the entire XI transaction', { skip }, async () => {

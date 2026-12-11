@@ -38,14 +38,15 @@ export function resolveSourceTeam(source: SourceTeam, teams: IdentityTeam[], sav
 
 export function resolveSourcePlayer(source: SourcePlayer, roster: IdentityPlayer[], savedId?: bigint, teamId?: bigint): { player: IdentityPlayer | null; reason: string } {
   const reviewed=REVIEWED_SORARE_PLAYER_IDS[source.id];
-  const knownId=savedId??reviewed?.playerId;
+  const conflict = REVIEWED_SORARE_BIRTH_DATE_CONFLICTS[source.id];
+  const reviewedId = reviewed && (reviewed.teamId === undefined || reviewed.teamId === teamId) ? reviewed.playerId : undefined;
+  const knownId=savedId??reviewedId;
   if (knownId !== undefined) {
     if(savedId===undefined && source.birthDate!==reviewed.birthDate) return {player:null,reason:"REVIEWED_ID_BIRTH_DATE_CONFLICT"};
     const player=roster.find(p=>p.id===knownId);
     if (!player) return { player:null, reason:"ID_NOT_IN_ACTIVE_ROSTER" };
     const canonicalBirthDate = player.birthDate?.toISOString().slice(0, 10);
     if (source.birthDate && canonicalBirthDate && source.birthDate !== canonicalBirthDate) {
-      const conflict = REVIEWED_SORARE_BIRTH_DATE_CONFLICTS[source.id];
       if (conflict && conflict.playerId === savedId && conflict.teamId === teamId &&
           conflict.sourceBirthDate === source.birthDate && conflict.canonicalBirthDate === canonicalBirthDate) {
         return { player, reason: "MANUAL_VERIFIED_ID" };
@@ -53,6 +54,12 @@ export function resolveSourcePlayer(source: SourcePlayer, roster: IdentityPlayer
       return { player: null, reason: "BIRTH_DATE_CONFLICT" };
     }
     return {player,reason:savedId===undefined?"REVIEWED_UUID":"PROVIDER_ID"};
+  }
+  if (conflict?.allowFirstBinding && conflict.teamId === teamId && conflict.sourceBirthDate === source.birthDate) {
+    const { player } = resolveSourcePlayerByName({ ...source, birthDate: null }, roster);
+    if (player?.id === conflict.playerId && player.birthDate?.toISOString().slice(0, 10) === conflict.canonicalBirthDate) {
+      return { player, reason: "MANUAL_VERIFIED_ID" };
+    }
   }
   return resolveSourcePlayerByName(source,roster);
 }

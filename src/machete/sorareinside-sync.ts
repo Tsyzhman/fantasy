@@ -4,7 +4,8 @@ import { IncompleteSorareInsideLineupError, SorareInsideClient, nearestTeamGames
 import { isSourceTeamInScope, resolveSourcePlayer, resolveSourceTeam, type IdentityTeam } from "./sorareinside-identity";
 import { applyProbableLineupTeamPlan, type ProbableLineupTeamPlan } from "./probable-lineup-sync";
 import { enqueueCurrentXiTeamsSnapshotRefresh } from "./fantasy-player-pool-refresh-queue";
-import { corroboratedSorareRosterRepair, loadSorareRosterEvidence, restoreSorareRosterMembers, sorareRosterIdentity,
+import { corroboratedSorareRosterRepair, latestSorareAppearanceClubs, loadSorareRosterEvidence, matchesInactiveSorareStarter,
+  restoreSorareRosterMembers, sorareRosterIdentity,
   type SorareRosterRepair, type SorareRosterEvidence } from "./sorareinside-roster";
 import { loadLastPlayedClubMatch, refreshLastPlayedClubXi, type LastPlayedXiReport } from "./sorareinside-last-played";
 import { withdrawSorareStartChances } from "./sorareinside-start-chances";
@@ -51,9 +52,23 @@ async function syncLocked(db:PrismaClient,client:SorareInsideClient,apply:boolea
     return m.status==="MATCHED" && /^\d+$/.test(m.internalEntityId??"") ? BigInt(m.internalEntityId!) : -1n;
   };
   const catalog=new Map<string,IdentityTeam>();
-  for(const s of seasons) for(const t of s.teams) {
-    const id=String(t.team.id); const country=t.team.country??LEAGUE_COUNTRY[String(s.leagueId)]??null;
-    if(!catalog.get(id)?.country) catalog.set(id,{...t.team,country});
+  const activeClubByPlayerSeason = new Map<string, bigint | null>();
+  const leagueIdsBySeason = new Map<string, bigint[]>();
+  for (const s of seasons) {
+    const leagueIds = leagueIdsBySeason.get(s.season) ?? [];
+    leagueIds.push(s.leagueId);
+    leagueIdsBySeason.set(s.season, leagueIds);
+    for (const t of s.teams) {
+      const id = String(t.team.id);
+      const country = t.team.country ?? LEAGUE_COUNTRY[String(s.leagueId)] ?? null;
+      if (!catalog.get(id)?.country) catalog.set(id, { ...t.team, country });
+      for (const member of t.players) {
+        if (!member.active) continue;
+        const key = `${s.season}:${member.player.id}`;
+        const club = activeClubByPlayerSeason.get(key);
+        activeClubByPlayerSeason.set(key, club === undefined || club === t.team.id ? t.team.id : null);
+      }
+    }
   }
   const clubs=[...catalog.values()];
   const inScope:SourceTeamScope=source=>isSourceTeamInScope(source,clubs,source.id?savedId("TEAM",source.id):undefined);
@@ -113,19 +128,26 @@ async function syncLocked(db:PrismaClient,client:SorareInsideClient,apply:boolea
         });
         continue;
       }
-      const teamEvidence=evidenceByTeam.get(id)??[];
-      const repairs=new Map<string,SorareRosterRepair>();
+      const teamEvidence = (evidenceByTeam.get(id) ?? []).filter(row => row.season === scope.season);
+      const repairs = new Map<bigint, SorareRosterRepair>();
       const activeOtherClub=new Set(season.teams.filter(other=>other.team.id!==team.id)
         .flatMap(other=>other.players.filter(p=>p.active).map(p=>String(p.player.id))));
-      const roster=t.players.flatMap(member=> {
-        if(!member.active) {
-          const repair=lineup.players.map(source=>corroboratedSorareRosterRepair(source,member,scope,teamEvidence,
-            activeOtherClub.has(String(member.player.id)))).find(repair=>repair!==null);
-          if(!repair) return [];
-          repairs.set(String(member.player.id),repair);
-        }
-        return [sorareRosterIdentity({...member.player,birthDate:member.player.birthDate??births.get(String(member.player.id))??null},teamEvidence)];
+      const inactiveStarters = t.players.flatMap(member => {
+        if (member.active) return [];
+        const activeClub = activeClubByPlayerSeason.get(`${scope.season}:${member.player.id}`);
+        if (activeClub !== undefined && activeClub !== team.id) return [];
+        const source = lineup.players.find(player => matchesInactiveSorareStarter(player, member, scope, teamEvidence));
+        return source ? [{ source, member }] : [];
       });
+      const appearances = await latestSorareAppearanceClubs(db, inactiveStarters.map(({ member }) => member.player.id), now);
+      for (const { source, member } of inactiveStarters) {
+        const repair = corroboratedSorareRosterRepair(source, member, scope, teamEvidence, false, appearances.get(member.player.id));
+        if (repair) repairs.set(repair.playerId, repair);
+      }
+      const roster = t.players.filter(member => member.active || repairs.has(member.player.id))
+        .map(member => sorareRosterIdentity({
+          ...member.player, birthDate: member.player.birthDate ?? births.get(String(member.player.id)) ?? null
+        }, teamEvidence));
       const resolved=lineup.players.map(p=>({source:p,...resolveSourcePlayer(p,roster,savedId("PLAYER",p.id),team.id)}));
       entry.players=resolved.map(p=>({sourceId:p.source.id,name:p.source.name,playerId:p.player?String(p.player.id):null,reason:p.reason}));
       const targets=resolved.flatMap(p=>p.player?[p.player.id]:[]);
@@ -154,18 +176,18 @@ async function syncLocked(db:PrismaClient,client:SorareInsideClient,apply:boolea
       }
       // Two different optional identities resolving to one FotMob ID are ambiguous.
       const startPercentByPlayerId = Object.fromEntries([...percentages].filter((pair): pair is [string, number] => pair[1] !== null));
-      const selectedRepairs=targets.flatMap(playerId=>{const repair=repairs.get(String(playerId));return repair?[repair]:[];});
-      if(selectedRepairs.length) entry.restoredRosterPlayerIds=selectedRepairs.map(repair=>String(repair.evidence.playerId));
+      const selectedRepairs=targets.flatMap(playerId=>{const repair=repairs.get(playerId);return repair?[repair]:[];});
+      if(selectedRepairs.length) entry.restoredRosterPlayerIds=selectedRepairs.map(repair=>String(repair.playerId));
       const sourceLineup={source:"SORAREINSIDE" as const,sourceUrl:`https://sorareinside.com/lineup?lineupId=${lineup.id}`,sourceTeamCode:selected.team.id,sourceFixtureId:selected.game.id,sourceKickoff:selected.game.kickoff,sourceLineupId:lineup.id,teamName:selected.team.name,opponentName:selected.opponent.name,venue:selected.home?"HOME" as const:"AWAY" as const,formation:lineup.formation,sourceUpdatedText:lineup.updatedAt,players:lineup.players.map(p=>({name:p.name,fullName:p.slug.replaceAll("-"," "),providerCode:p.id,shirtNumber:null}))};
       const current=t.players.filter(p=>p.isStarter).map(p=>p.player.id);
-      const changed=current.length!==11 || targets.some(p=>!current.includes(p));
+      const changed=selectedRepairs.length>0 || current.length!==11 || targets.some(p=>!current.includes(p));
       const plan:ProbableLineupTeamPlan={source:"SORAREINSIDE",sourceUrl:sourceLineup.sourceUrl,leagueId:season.leagueId,leagueName:season.league.name,season:season.season,fetchedAt:now,sourceLineup,teamId:team.id,databaseTeamName:team.name,teamMatchedBy:"PROVIDER_CODE",teamConfidence:1,status:changed?"READY":"UNCHANGED",playerResolutions:[],currentStarterIds:current,targetPlayerIds:targets,startersToSet:targets.filter(p=>!current.includes(p)).length,startersToClear:current.filter(p=>!targets.includes(p)).length,problems:[]};
       plan.startPercentByPlayerId = startPercentByPlayerId;
       entry.status=plan.status;
       if(apply) try {
         const outcome=await applyProbableLineupTeamPlan(db,plan,new Date(),(change,tx)=>enqueueCurrentXiTeamsSnapshotRefresh(tx,change),async tx=> {
           for(const m of pending) await persistMapping(tx,m);
-        },async tx=>restoreSorareRosterMembers(tx,scope,selectedRepairs));
+        },async tx=>restoreSorareRosterMembers(tx,scope,selectedRepairs,leagueIdsBySeason.get(scope.season)));
         entry.status=outcome.status;
         for(const m of pending) reverse.set(`${m.type}:${m.internalId}`,m.sourceId);
       } catch(error) {

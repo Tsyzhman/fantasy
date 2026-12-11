@@ -59,15 +59,36 @@ test('Makhachkala transliteration resolves by the verified source slug', () => {
   assert.equal(resolveSourcePlayer(makhmud, [conflicting]).player, null);
 });
 
-test('inactive Groningen member needs corroborated name, full date, exact scope and no competing club', () => {
-  assert.equal(corroboratedSorareRosterRepair(source, member, scope, verified(), false)?.evidence.playerId, 1419385n);
+test('a different competition can corroborate an inactive starter for the same club and season', () => {
+  assert.equal(corroboratedSorareRosterRepair(source, member, scope, verified(), false)?.playerId, 1419385n);
+  assert.equal(corroboratedSorareRosterRepair(source, member, { ...scope, leagueId: 42n }, verified(), false)?.playerId, 1419385n);
   assert.equal(corroboratedSorareRosterRepair(source, member, scope, verified(), true), null);
   assert.equal(corroboratedSorareRosterRepair(source, { ...member, position: null }, scope, verified(), false), null);
-  assert.equal(corroboratedSorareRosterRepair(source, member, { ...scope, leagueId: 42n }, verified(), false), null);
+  assert.equal(corroboratedSorareRosterRepair(source, member, { ...scope, season: '2025/2026' }, verified(), false), null);
+  assert.equal(corroboratedSorareRosterRepair(source, member, { ...scope, teamId: 99n }, verified(), false), null);
   assert.equal(corroboratedSorareRosterRepair({ ...source, birthDate: null }, member, scope, verified(), false), null);
   assert.equal(corroboratedSorareRosterRepair({ ...source, birthDate: '2004-09-10' }, member, scope, verified(), false), null);
   assert.equal(corroboratedSorareRosterRepair({ ...source, name: 'Someone Else', slug: 'someone-else' }, member, scope, verified(), false), null);
   assert.equal(resolveSourcePlayer(source, [], 1419385n).reason, 'ID_NOT_IN_ACTIVE_ROSTER');
+});
+
+test('the latest club appearance corroborates an independently identified player without a fantasy price', () => {
+  const datedMember = { ...member, player: { ...member.player, birthDate: birth } };
+  assert.equal(corroboratedSorareRosterRepair(source, datedMember, scope, [], false, scope.teamId)?.playerId, member.player.id);
+  assert.equal(corroboratedSorareRosterRepair(source, datedMember, scope, [], false), null);
+  assert.equal(corroboratedSorareRosterRepair(source, member, scope, [], false, scope.teamId), null);
+  assert.equal(corroboratedSorareRosterRepair(source, datedMember, scope, verified(), false, 99n), null);
+});
+
+test('a reviewed date and a recent appearance can verify an inactive player with an undated local profile', () => {
+  const starter = { ...source, id: '988a3144-88a9-4ca2-8491-86c81b08aa06', name: 'Tyrese Noubissie',
+    slug: 'tyrese-noubissie', birthDate: '2009-05-13' };
+  const inactive = { ...member, player: { id: 1900030n, name: 'Tyrese Noubissie', birthDate: null } };
+  const strasbourg = { ...scope, teamId: 9848n };
+  assert.equal(corroboratedSorareRosterRepair(starter, inactive, strasbourg, [], false, 9848n)?.playerId, 1900030n);
+  assert.equal(corroboratedSorareRosterRepair(starter, inactive, strasbourg, [], false), null);
+  assert.equal(corroboratedSorareRosterRepair(starter, inactive, { ...strasbourg, teamId: 99n }, [], false, 99n), null);
+  assert.equal(corroboratedSorareRosterRepair({ ...starter, birthDate: '2009-05-14' }, inactive, strasbourg, [], false, 9848n), null);
 });
 
 test('a reviewed UUID cannot bypass independent name corroboration for an inactive member', () => {

@@ -10,8 +10,8 @@ XI from the latest finished FotMob match across competitions. All eleven must
 still be active for the club in the target fantasy pool. A stored forecast for
 a future kickoff retains priority.
 
-Only the eleven `starting_players` count; alternates and confidence percentages
-do not add extra starters. All eleven must map uniquely into the active roster.
+Only the eleven `starting_players` count. All eleven must map uniquely
+into the active roster after any corroborated membership repair.
 The same club forecast applies to that club's current fantasy league pools,
 including its Champions League pool. National-team contests are excluded.
 
@@ -57,7 +57,12 @@ are checked when available from FotMob or mapped fantasy prices. A unique
 birthday plus a meaningful matching name token can resolve abbreviated names;
 birthday alone never approves a binding. A stored ID
 is authoritative and cannot silently fall back to another same-name player.
-Unknown or ambiguous players are reported for review, preserving the entire XI.
+An inactive player with verified identity can be restored using a fresh mapped
+Sports.ru price for the same club and season in any current competition, or
+positive minutes for that club in the player's latest finished match within 30
+days. An active membership or newer appearance with another team blocks the
+repair. Unknown or ambiguous players are reported for review, preserving the
+entire previous XI.
 
 To resolve a reported UUID, verify the player using club and date of birth,
 then insert a MATCHED PLAYER map to the verified FotMob ID (matchedBy=MANUAL).

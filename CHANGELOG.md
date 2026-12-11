@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.33 - 2026-12-11
+
+- Restore verified SorareInside lineups when a current club roster is missing an active player found in another competition or a recent match.
+- Resolve reviewed date-of-birth discrepancies for Union Berlin, Fortuna Sittard and Levante.
+
 ## 0.4.32 - 2026-12-10
 
 - Compare transfer packages of the same size, with a different set of incoming players and a higher bank balance when available.

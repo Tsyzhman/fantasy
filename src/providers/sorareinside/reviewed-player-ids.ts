@@ -1,7 +1,11 @@
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#mapping */
 // Provider UUIDs verified against names, birth dates and canonical club rosters.
 // These seeds still require active roster membership; they cannot create players.
-export const REVIEWED_SORARE_PLAYER_IDS: Record<string,{playerId:bigint;birthDate:string}> = {
+export const REVIEWED_SORARE_PLAYER_IDS: Readonly<Record<string, {
+  playerId: bigint;
+  birthDate: string;
+  teamId?: bigint;
+}>> = {
   // João Victor Tornich = Alemão: https://www.lask.at/de/m/news/lask-bindet-leistungstraeger-langfristig
   "c4e7cfba-edb1-4214-8cfd-109a13249b45":{playerId:1437941n,birthDate:"2002-11-06"},
   // Marko Milovanović = Marezi: https://www.udalmeriasad.com/noticias/el-almeria-traspasa-a-milovanovic-al-portsmouth
@@ -13,16 +17,23 @@ export const REVIEWED_SORARE_PLAYER_IDS: Record<string,{playerId:bigint;birthDat
   // Faustino = Tino Anjorin: https://www.chelseafc.com/en/news/article/youth-cup-report--chelsea-millwall
   "f8ce190b-e498-4367-8685-3603fab2643e":{playerId:983199n,birthDate:"2001-11-23"},
   // Alejandro Pozo Pozo = Alex Pozo: https://www.fotmob.com/es/players/785855/alejandro-pozo
-  "4340cca6-8053-4f3d-9990-0f5e5926240d":{playerId:785855n,birthDate:"1999-02-22"}
+  "4340cca6-8053-4f3d-9990-0f5e5926240d":{playerId:785855n,birthDate:"1999-02-22"},
+  // Tyrese Noubissie: https://www.fff.fr/equipe-nationale/joueur/11185-noubissie-tyrese/fiche.html
+  "988a3144-88a9-4ca2-8491-86c81b08aa06": { playerId: 1900030n, teamId: 9848n, birthDate: "2009-05-13" },
+  // Halil İbrahim Balta: https://www.tff.org/Default.aspx?kisiId=2040321&pageId=526
+  "05144fbd-c425-4336-818e-09ea451af13e": { playerId: 2472509n, teamId: 4681n, birthDate: "2008-08-31" },
+  // Tomás Ferreira Rodrigues: https://www.fpf.pt/Portals/0/MINT_TPS16_Fev24.pdf#page=1
+  "37b22f0b-0de7-49b6-a997-4bc09f9915cc": { playerId: 1876835n, teamId: 7844n, birthDate: "2008-09-19" }
 };
 
-// Club and league records corroborate these existing UUID bindings. Keep both
+// Club and league records corroborate these UUID bindings. Keep both
 // observed dates in each review so a new discrepancy requires a new review.
 export const REVIEWED_SORARE_BIRTH_DATE_CONFLICTS: Readonly<Record<string, {
   playerId: bigint;
   teamId: bigint;
   sourceBirthDate: string;
   canonicalBirthDate: string;
+  allowFirstBinding?: true;
 }>> = {
   // Eduardo Anderson: https://www.fc-baltika.ru/team/eduardo-anderson/
   "daeafd83-49d3-4e64-9902-244d4655dc5e": {
@@ -55,5 +66,17 @@ export const REVIEWED_SORARE_BIRTH_DATE_CONFLICTS: Readonly<Record<string, {
   // Samuele Birindelli: https://www.acmonza.com/it/news/3734/
   "433dce04-fb95-4e5b-ac23-be947c9266c6": {
     playerId: 799497n, teamId: 6504n, sourceBirthDate: "1999-07-19", canonicalBirthDate: "1999-08-19"
+  },
+  // Emmanuel Latte Lath: https://www.fc-union-berlin.de/en/news/emmanuel-latte-lath-strengthens-union-on-loan-hwBs1s
+  "54be3a13-3f0f-4872-b000-a1f1d0e810b2": {
+    playerId: 783585n, teamId: 8149n, sourceBirthDate: "1999-01-01", canonicalBirthDate: "1999-01-02"
+  },
+  // Moussa Gbemou: https://eredivisie.nl/clubs/fortuna-sittard/spelers/moussa-gbemou/
+  "1b7259b0-c2ce-4bd3-84ac-239b704c579b": {
+    playerId: 1793215n, teamId: 6422n, sourceBirthDate: "2007-09-09", canonicalBirthDate: "2007-02-09", allowFirstBinding: true
+  },
+  // Marc Santos: https://www.levanteud.com/noticias/marc-santos-se-convierte-en-el-debutante-mas-joven-del-levante-ud
+  "1641f0c3-2b2e-4b28-92dc-6240800ec477": {
+    playerId: 2141146n, teamId: 8581n, sourceBirthDate: "2010-11-09", canonicalBirthDate: "2010-11-01", allowFirstBinding: true
   }
 };

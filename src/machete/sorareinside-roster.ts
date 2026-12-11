@@ -1,9 +1,11 @@
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#mapping */
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type { SourcePlayer } from '../providers/sorareinside/client';
+import { REVIEWED_SORARE_PLAYER_IDS } from '../providers/sorareinside/reviewed-player-ids';
 import { resolveSourcePlayerByName, type IdentityPlayer } from './sorareinside-identity';
 
 const MAX_PRICE_AGE_MS = 48 * 60 * 60_000;
+const MAX_APPEARANCE_AGE_MS = 30 * 24 * 60 * 60_000;
 const priceSelect = { id: true, provider: true, contestId: true, leagueId: true, season: true,
   teamId: true, playerId: true, fotmobPlayerName: true, providerBirthDate: true, lastSeenAt: true } as const;
 const mappingSelect = { provider: true, contestId: true, providerSeason: true, providerEntityType: true,
@@ -13,7 +15,7 @@ type Mapping = Prisma.ProviderEntityMapGetPayload<{ select: typeof mappingSelect
 export type SorareRosterEvidence = Price & { teamId: bigint; playerId: bigint; providerBirthDate: Date; fotmobPlayerName: string };
 type Scope = { leagueId: bigint; season: string; teamId: bigint };
 export type SorareRosterMember = { player: IdentityPlayer; active: boolean; position: string | null };
-export type SorareRosterRepair = { source: SourcePlayer; evidence: SorareRosterEvidence };
+export type SorareRosterRepair = { source: SourcePlayer; playerId: bigint };
 
 function priceKey(row: Pick<Price, 'contestId' | 'season' | 'id'>) { return `${row.contestId}:${row.season}:${row.id}`; }
 function day(date: Date) { return date.toISOString().slice(0, 10); }
@@ -60,42 +62,72 @@ export function sorareRosterIdentity(player: IdentityPlayer, evidence: readonly 
     aliases: [...new Set(rows.map(row => row.fotmobPlayerName))] };
 }
 
-export function corroboratedSorareRosterRepair(source: SourcePlayer, member: SorareRosterMember, scope: Scope,
-  evidence: readonly SorareRosterEvidence[], activeOtherClub: boolean): SorareRosterRepair | null {
-  if (member.active || !member.position || activeOtherClub || !source.birthDate) return null;
-  const rows = evidence.filter(row => row.leagueId === scope.leagueId && row.season === scope.season
-    && row.teamId === scope.teamId && row.playerId === member.player.id && day(row.providerBirthDate) === source.birthDate);
-  if (rows.length === 0) return null;
+export function matchesInactiveSorareStarter(source: SourcePlayer, member: SorareRosterMember, scope: Scope,
+  evidence: readonly SorareRosterEvidence[]): boolean {
+  if (member.active || !member.position || !source.birthDate) return false;
+  const rows = evidence.filter(row => row.season === scope.season && row.teamId === scope.teamId && row.playerId === member.player.id);
   const identity = sorareRosterIdentity(member.player, rows);
-  if (identity.birthDate && day(identity.birthDate) !== source.birthDate) return null;
-  // Recheck the name independently even when a saved source UUID exists.
-  if (resolveSourcePlayerByName(source, [identity]).player?.id !== member.player.id) return null;
-  return { source, evidence: rows[0] };
+  const reviewed = REVIEWED_SORARE_PLAYER_IDS[source.id];
+  const birthDate = identity.birthDate ? day(identity.birthDate)
+    : reviewed?.teamId === scope.teamId && reviewed.playerId === member.player.id ? reviewed.birthDate : null;
+  return birthDate === source.birthDate && resolveSourcePlayerByName(source, [identity]).player?.id === member.player.id;
+}
+
+export async function latestSorareAppearanceClubs(db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  playerIds: readonly bigint[], now: Date): Promise<Map<bigint, bigint>> {
+  if (playerIds.length === 0) return new Map();
+  const from = new Date(now.getTime() - MAX_APPEARANCE_AGE_MS);
+  const appearances = await db.$queryRaw<{ playerId: bigint; teamId: bigint }[]>`
+    SELECT DISTINCT ON (stats.player_id) stats.player_id AS "playerId", stats.team_id AS "teamId"
+    FROM match_player_stats stats
+    JOIN matches match ON match.id = stats.match_id
+    WHERE stats.player_id IN (${Prisma.join(playerIds)}) AND stats.minutes > 0
+      AND stats.team_id IN (match.home_team_id, match.away_team_id)
+      AND match.finished AND NOT match.cancelled AND match.match_date >= ${from} AND match.match_date < ${now}
+    ORDER BY stats.player_id, match.match_date DESC, match.id DESC`;
+  return new Map(appearances.map(({ playerId, teamId }) => [playerId, teamId]));
+}
+
+export function corroboratedSorareRosterRepair(source: SourcePlayer, member: SorareRosterMember, scope: Scope,
+  evidence: readonly SorareRosterEvidence[], activeOtherClub: boolean, latestClub?: bigint): SorareRosterRepair | null {
+  if (activeOtherClub || (latestClub !== undefined && latestClub !== scope.teamId)
+    || !matchesInactiveSorareStarter(source, member, scope, evidence)) return null;
+  const playerId = member.player.id;
+  const hasVerifiedPrice = evidence.some(row => row.season === scope.season && row.teamId === scope.teamId
+    && row.playerId === playerId && day(row.providerBirthDate) === source.birthDate);
+  return hasVerifiedPrice || latestClub === scope.teamId ? { source, playerId } : null;
 }
 
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
-export async function restoreSorareRosterMembers(tx: Prisma.TransactionClient, scope: Scope, repairs: SorareRosterRepair[]) {
-  if (repairs.length === 0) return;
+export async function restoreSorareRosterMembers(tx: Prisma.TransactionClient, scope: Scope, repairs: SorareRosterRepair[],
+  clubLeagueIds: bigint[] = [scope.leagueId]): Promise<boolean> {
+  if (repairs.length === 0) return false;
   const now = new Date();
-  const ids = repairs.map(repair => repair.evidence.playerId);
-  const prices = await tx.fantasyPlayerPrice.findMany({ where: { provider: 'SPORTS_RU', season: scope.season,
+  const ids = repairs.map(repair => repair.playerId);
+  const currentLeagues = await tx.leagueSeason.findMany({ where: { season: scope.season, isCurrent: true,
+    leagueId: { in: clubLeagueIds } }, select: { leagueId: true } });
+  const leagueId = { in: currentLeagues.map(row => row.leagueId) };
+  const prices = await tx.fantasyPlayerPrice.findMany({ where: { provider: 'SPORTS_RU', leagueId, season: scope.season,
     playerId: { in: ids }, lastSeenAt: { gte: new Date(now.getTime() - MAX_PRICE_AGE_MS) } }, select: priceSelect });
   const maps = await tx.providerEntityMap.findMany({ where: { provider: 'SPORTS_RU', providerEntityType: 'FANTASY_PLAYER_PRICE',
     internalEntityType: 'PLAYER', providerEntityId: { in: prices.map(row => row.id) } }, select: mappingSelect });
   const evidence = verifiedSorareRosterEvidence(prices, maps, now);
-  const members = await tx.teamPlayerSeason.findMany({ where: { leagueId: scope.leagueId, season: scope.season, playerId: { in: ids } },
-    select: { teamId: true, playerId: true, active: true, position: true, player: { select: { id: true, name: true, birthDate: true } } } });
+  const members = await tx.teamPlayerSeason.findMany({ where: { leagueId, season: scope.season, playerId: { in: ids },
+    seasonTeam: { active: true } }, select: { leagueId: true, teamId: true, playerId: true, active: true, position: true,
+    player: { select: { id: true, name: true, birthDate: true } } } });
+  const appearances = await latestSorareAppearanceClubs(tx, ids, now);
+  let restored = false;
   for (const repair of repairs) {
-    const currentEvidence = evidence.find(row => row.id === repair.evidence.id && row.playerId === repair.evidence.playerId
-      && row.teamId === scope.teamId && row.contestId === repair.evidence.contestId && row.season === scope.season
-      && row.leagueId === scope.leagueId && day(row.providerBirthDate) === day(repair.evidence.providerBirthDate));
-    const member = members.find(row => row.teamId === scope.teamId && row.playerId === repair.evidence.playerId);
-    const activeElsewhere = members.some(row => row.playerId === repair.evidence.playerId && row.teamId !== scope.teamId && row.active);
-    if (!currentEvidence || !member || activeElsewhere || (!member.active && !corroboratedSorareRosterRepair(repair.source, member, scope, [currentEvidence], false))) {
+    const member = members.find(row => row.leagueId === scope.leagueId && row.teamId === scope.teamId && row.playerId === repair.playerId);
+    const activeElsewhere = members.some(row => row.playerId === repair.playerId && row.teamId !== scope.teamId && row.active);
+    if (!member || activeElsewhere || (!member.active
+      && !corroboratedSorareRosterRepair(repair.source, member, scope, evidence, false, appearances.get(repair.playerId)))) {
       throw new Error('SorareInside: roster corroboration changed while applying');
     }
     if (member.active) continue;
     const result = await tx.teamPlayerSeason.updateMany({ where: { ...scope, playerId: member.playerId, active: false }, data: { active: true } });
     if (result.count !== 1) throw new Error('SorareInside: roster membership changed while applying');
+    restored = true;
   }
+  return restored;
 }

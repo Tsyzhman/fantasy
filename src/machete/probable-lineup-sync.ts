@@ -586,7 +586,7 @@ export async function applyProbableLineupTeamPlan(
   appliedAt = new Date(),
   onTeamsChanged?: StartingXiTeamsChangedListener,
   beforeApply?: (tx: Prisma.TransactionClient) => Promise<void>,
-  reconcileRoster?: (tx: Prisma.TransactionClient) => Promise<void>
+  reconcileRoster?: (tx: Prisma.TransactionClient) => Promise<boolean | void>
 ): Promise<ProbableLineupApplyResult> {
   if (!plan.teamId || !plan.databaseTeamName || (plan.status !== "READY" && plan.status !== "UNCHANGED")) {
     throw new Error(`${plan.sourceLineup.teamName} is not eligible for probable-lineup application (${plan.status}).`);
@@ -639,7 +639,7 @@ export async function applyProbableLineupTeamPlan(
     }) === "OLDER_MATCH") return unchanged("NEWER_COMPLETED_MATCH");
     if (plan.source === "SORAREINSIDE" && !(Date.parse(plan.sourceLineup.sourceKickoff ?? "") > Date.now())) throw new Error("SorareInside fixture has already started");
 
-    if (plan.source === "SORAREINSIDE") await reconcileRoster?.(tx);
+    const rosterRestored = plan.source === "SORAREINSIDE" && (await reconcileRoster?.(tx)) === true;
 
     const rosterRows = await tx.teamPlayerSeason.findMany({
       where: { leagueId: plan.leagueId, season: plan.season, teamId },
@@ -658,7 +658,7 @@ export async function applyProbableLineupTeamPlan(
     }
     const currentStarterIds = rosterRows.filter((row) => row.isStarter).map((row) => row.playerId);
     await beforeApply?.(tx);
-    if (sameBigIntSet(currentStarterIds, plan.targetPlayerIds)) {
+    if (!rosterRestored && sameBigIntSet(currentStarterIds, plan.targetPlayerIds)) {
       const previousLineup = jsonObject(seasonTeam.metadata).probableLineup;
       const samePlayedMatch = lastPlayed && seasonTeam.startingXiSourceMatchId === lastPlayed.id &&
         seasonTeam.startingXiSourceMatchDate?.getTime() === lastPlayed.date.getTime() &&
