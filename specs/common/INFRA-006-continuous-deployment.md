@@ -66,6 +66,8 @@ Use two running web generations and a graceful upstream reload rather than rebui
 
 ## Heavy background jobs {#heavy-jobs}
 
+The production worker sets `MALLOC_ARENA_MAX=2` to limit glibc allocation arenas. Full franchise collection reserves 3,584 MiB plus 1,024 MiB of host headroom. The optional fixed Node import of a verified export uses a 1,792 MiB cap plus the same host headroom. Both use the same host, volume and calculation locks. Only the import accepts a read-only snapshot mount. Its smaller budget cannot be used with a custom command or collection.
+
 On the Linux production worker, full player-pool refreshes, isolated model forecast recalculation and the three-hour franchise collector share one process-lifetime exclusive `flock` at `/app/storage/franchises/.heavy-job.lock`. Calculation children retain their PID, Node IPC and signals. Waiting jobs remain outside Node and cannot retain a calculation working set. Exit or forced termination releases the kernel lock; the lock file itself is retained. Existing per-scheduler coalescing, hourly pool slots, six-hour model cadence, source/deployment exclusion and atomic publication remain in place. The collector starts every three hours at minute 10; the shared lock also protects delayed or long-running cycles. Operator collection uses `ops/franchises-sync.sh`. A configured `FANTASY_HEAVY_JOB_LOCK_PATH` identifies the same lock for all three entry points. Local non-Linux launches retain their existing behavior.
 
 Franchise source recovery reads at most 100 identities and 25 missing squad payloads per batch. Existing source files do not trigger JSON payload reads. Preserve the previous ready snapshot on failure and verify old collector processes are absent before removing stale collection markers.
@@ -109,6 +111,8 @@ An explicit current-run prestaged transport mode may wait for the same artifact 
 <a name="recovery"></a>
 
 ## Rollout and recovery {#recovery}
+
+The host runs `fantasy-temp-clean.timer` daily at 06:35 Europe/Moscow. Under the deployment lock, `scripts/clean-production-temp.py` removes only exact Fantasy Scout image and source upload archives in `/tmp` owned by the deployment user. Both the release and the unchanged regular file must be at least 48 hours old. Retained releases, hard links, symbolic links, busy files, partial transfers, database storage, backups, user uploads and other projects remain untouched. Preview is the default, deletion requires `--apply`. A busy promotion takes priority.
 
 Keep the prior web, worker and relay until the candidate has passed internal and public health. If promotion fails, restore the old Caddy upstream before deleting the candidate, restore canonical container names and restart only the old worker. The old web must remain available. Retain the current and one stopped rollback release; remove only unused project relay volumes and bounded candidate/extraction containers. Never prune another application's resources.
 

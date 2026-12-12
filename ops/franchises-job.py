@@ -3,6 +3,8 @@
 
 @spec spec://common/INFRA-006-continuous-deployment#heavy-jobs
 """
+import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -15,15 +17,19 @@ SOURCE_ROOT = '/app/storage/franchises'
 # 61k-observation Python peak to 1.35 GiB (Windows synthetic fixture). Keep room for the waiting Node parent,
 # native allocations, import and cgroup file cache, plus a separate host reserve.
 JOB_MEMORY_MIB = 3584
+# Import of a finished export has no Python/collector process. The December
+# 98,440-squad snapshot used <1 GiB RSS for decoding plus a full report.
+PUBLISH_MEMORY_MIB = 1792
 HOST_HEADROOM_MIB = 1024
 
 
-def require_memory(available):
-    required = (JOB_MEMORY_MIB + HOST_HEADROOM_MIB) * 1024**2
+def require_memory(available, *, publish=False):
+    cap = PUBLISH_MEMORY_MIB if publish else JOB_MEMORY_MIB
+    required = (cap + HOST_HEADROOM_MIB) * 1024**2
     if available < required:
         raise RuntimeError(
-            f'Franchise job requires {JOB_MEMORY_MIB + HOST_HEADROOM_MIB} MiB available host memory '
-            f'for its {JOB_MEMORY_MIB} MiB cap and {HOST_HEADROOM_MIB} MiB host headroom; '
+            f'Franchise job requires {cap + HOST_HEADROOM_MIB} MiB available host memory '
+            f'for its {cap} MiB cap and {HOST_HEADROOM_MIB} MiB host headroom; '
             f'available {available // 1024**2} MiB')
 
 
@@ -44,9 +50,21 @@ def configuration(worker, postgres):
     return {'image': worker['Image'], 'volume': mounts[0]['Name'], 'network': next(iter(networks)), 'environment': environment, 'lock': lock}
 
 
-def job_command(config, env_file, command=None, mounts=()):
+def job_command(config, env_file, command=None, mounts=(), *, publication=None):
+    cap = JOB_MEMORY_MIB
+    if publication is not None:
+        if command is not None or mounts:
+            raise ValueError('Publication runs only the fixed import command')
+        path = pathlib.Path(publication)
+        if (not path.is_absolute() or path.resolve(strict=True) != path or not path.is_file()
+                or ',' in str(path) or not path.name.endswith('.json.gz') or not 0 < path.stat().st_size <= 64 * 1024**2):
+            raise ValueError('Invalid publication file')
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        mounts = (f'type=bind,src={path},dst=/tmp/franchise-publication.json.gz,readonly',)
+        command = ['node', 'scripts/franchises.cjs', '--publish-only', digest]
+        cap = PUBLISH_MEMORY_MIB
     args = ['docker', 'run', '--rm', '--init', '--name', JOB_NAME,
-            '--memory', f'{JOB_MEMORY_MIB}m', '--memory-swap', f'{JOB_MEMORY_MIB}m', '--cpus', '2', '--pids-limit', '128',
+            '--memory', f'{cap}m', '--memory-swap', f'{cap}m', '--cpus', '2', '--pids-limit', '128',
             '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--no-healthcheck',
             '--network', config['network'], '--env-file', str(env_file),
             '--mount', f"type=volume,src={config['volume']},dst={SOURCE_ROOT}"]
@@ -56,9 +74,9 @@ def job_command(config, env_file, command=None, mounts=()):
                    'flock', '--exclusive', '--no-fork', config['lock']] + (command or ['node', 'scripts/franchises.cjs', '--sync'])
 
 
-def run_job(command=None, mounts=(), input_bytes=None):
+def run_job(command=None, mounts=(), input_bytes=None, *, publication=None):
     available = next(int(line.split()[1]) * 1024 for line in pathlib.Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
-    require_memory(available)
+    require_memory(available, publish=publication is not None)
     def inspect(name):
         return json.loads(subprocess.check_output(['docker', 'container', 'inspect', name]))[0]
     config = configuration(inspect('fantasy-scout-worker'), inspect('fantasy-scout-postgres'))
@@ -70,7 +88,7 @@ def run_job(command=None, mounts=(), input_bytes=None):
                 if '\n' in value or '\r' in value:
                     raise ValueError('Multiline container environment is unsupported')
                 target.write(key + '=' + value + '\n')
-        args = job_command(config, temporary, command, mounts)
+        args = job_command(config, temporary, command, mounts, publication=publication)
         if input_bytes is not None:
             args.insert(2, '-i')
         return subprocess.run(args, input=input_bytes, timeout=5550).returncode
@@ -80,4 +98,6 @@ def run_job(command=None, mounts=(), input_bytes=None):
 
 
 if __name__ == '__main__':
-    raise SystemExit(run_job())
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--publish-only', metavar='ABSOLUTE_SNAPSHOT_PATH', help='Import an already verified export from the same source volume')
+    raise SystemExit(run_job(publication=parser.parse_args().publish_only))

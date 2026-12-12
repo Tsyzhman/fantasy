@@ -17,6 +17,30 @@ const fixture = (): Snapshot => ({
   purchases: [], xfoExamples: [], freeze: { events: [], basis: [] }, checks: {},
 });
 
+test("v3 restores full facts before normal scope validation and rejects ambiguous layouts", () => {
+  const keys = ["franchise", "manager", "team", "slug", "round", "personal_only", "own", "delta"];
+  const data = () => ({
+    ...fixture(), version: 3 as const,
+    columns: { squads: keys, purchases: keys },
+    squads: [[5, "Антон", "123", "a", 1, false, 0, null]],
+    purchases: [[-1, "Антон", "123", "a", 1, true, null, -0.5]],
+  });
+  const decoded = validateSnapshot(data());
+  assert.deepEqual(decoded.squads[0], { franchise: 5, manager: "Антон", team: "123", slug: "a", round: 1, personal_only: false, own: 0, delta: null });
+  assert.equal(decoded.purchases[0].personal_only, true);
+  assert.equal(decoded.purchases[0].delta, -0.5);
+  for (const bad of ["__proto__", "constructor", "team"]) {
+    const invalid = data();
+    invalid.columns.squads = [...keys.slice(0, -1), bad];
+    assert.throws(() => validateSnapshot(invalid), /columns/);
+  }
+  const short = data(); short.purchases[0].pop();
+  assert.throws(() => validateSnapshot(short), /packed/);
+  const duplicate = data(); duplicate.squads.push([...duplicate.squads[0]]);
+  assert.throws(() => validateSnapshot(duplicate), /Duplicate squad/);
+  assert.throws(() => validateSnapshot({ ...fixture(), version: 3 }), /columns/);
+});
+
 test("one source may belong to two report groups without duplicate observations", () => {
   const s = fixture();
   assert.equal(validateSnapshot(s), s);

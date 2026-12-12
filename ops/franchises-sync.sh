@@ -4,4 +4,4 @@ set -euo pipefail
 mkdir -p /home/deploy/.cache
 exec 9>/home/deploy/.cache/fantasy-franchises.lock
 flock -n 9 || exit 0
-exec python3 "$(dirname "$(readlink -f "$0")")/franchises-job.py"
+exec python3 "$(dirname "$(readlink -f "$0")")/franchises-job.py" "$@"

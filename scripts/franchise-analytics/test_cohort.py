@@ -78,6 +78,11 @@ class FranchiseCohortTests(unittest.TestCase):
                 analyze.aggregate();enrich.main();research_hypotheses.main();export_snapshot.main()
             self.assertEqual((root / 'freezes.json').read_bytes(), before)
             result = json.loads(gzip.decompress((root / 'snapshot.json.gz').read_bytes()))
+            self.assertEqual(result['version'], 3)
+            for name in ('squads', 'purchases'):
+                keys = result['columns'][name]
+                self.assertEqual(len(keys), len(set(keys)))
+                result[name] = [dict(zip(keys, row, strict=True)) for row in result[name]]
             report = json.loads((root / 'report-data.json').read_text('utf-8'))
             validation = json.loads((root / 'validation.json').read_text('utf-8'))
             hypotheses = json.loads((root / 'nonbudget-hypotheses.json').read_text('utf-8'))

@@ -43,6 +43,9 @@ const requiredTrackedFiles = [
   "scripts/fpl-vpn-relay.mjs",
   "scripts/prune-production-artifacts.sh",
   "scripts/prune-production-backups.py",
+  "scripts/clean-production-temp.py",
+  "ops/systemd/fantasy-temp-clean.service",
+  "ops/systemd/fantasy-temp-clean.timer",
   "scripts/verify-release-source.mjs",
   "scripts/verify-release-version.mjs",
   "src/app/api/machete/squads/formula-adaptations/route.ts"

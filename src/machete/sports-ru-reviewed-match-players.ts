@@ -5,6 +5,9 @@ import { normalizeName } from "@/lib/text";
 // Each identity was cross-checked against the national association or league
 // and the FotMob player page. These are existing club-season roster entries.
 const reviewedPlayers = [
+  // https://www.uefa.com/uefaeuropaleague/match/2050158/lineups/
+  // https://www.fotmob.com/en-GB/players/1789699/harold-william
+  { leagueId: 73n, teamId: 8678n, playerId: 1789699n, name: "Harold William", statId: "harold_william", birthDate: "2007-05-31" },
   // https://datencenter.dfb.de/datencenter/personen/noah-codjo-evora/spieler
   { leagueId: 54n, teamId: 9823n, playerId: 1845066n, name: "Noah Codjo-Evora", statId: "noah_codjo_evora", birthDate: "2007-08-16" },
   // https://www.ligaportugal.pt/backoffice/assets/Estoril_Praia_Vitoria_SC_Jornada_13_6d4c8e7a08.pdf

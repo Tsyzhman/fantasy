@@ -2,6 +2,9 @@
 
 ## 0.4.34 - 2026-12-12
 
+- Preserve verified football defaults during provider discovery failures while retaining the individual quality gates, reviewed player identities and explicit provider diagnostics.
+- Store franchise snapshot columns once, stream rows to gzip and support guarded publication of an existing export without re-running collection.
+- Limit the production worker's native allocation arenas and schedule daily removal of expired release uploads under the deployment lock.
 - Read standard Sports.ru projection breakdowns from the displayed player snapshot and keep the compact list separate. Older snapshots and personal formulas retain the existing calculation path.
 - Limit the football calibration cache to 32 entries and load only the statistics used in training.
 - Bound KHL history reads in PostgreSQL and compute rolling forecasts from eligible matches without rebuilding player cards.

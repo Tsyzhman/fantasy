@@ -30,7 +30,7 @@ import { replaceFantasyProviderSchedule } from "./fantasy-provider-schedule";
 
 const FPL_LOCK_KEY = "fantasy-scout:fpl:price-sync";
 const FPL_JOB_TYPE = "FPL_PRICE_SYNC";
-const FPL_PRICE_SYNC_FORMAT_VERSION = "provider-schedule-ownership-identity-v5";
+const FPL_PRICE_SYNC_FORMAT_VERSION = "provider-schedule-ownership-identity-v6";
 
 export type FplPriceSyncResult = {
   status: "SYNCED" | "SKIPPED";
@@ -390,13 +390,13 @@ async function resolveFplMappings(tx: Prisma.TransactionClient, contestId: strin
     playerIdsByName.set(key, ids);
   }
   const rosterCandidates = await tx.teamPlayerSeason.findMany({
-    where: { leagueId: FPL_LEAGUE_ID, season: FPL_SEASON, active: true },
-    select: { playerId: true, teamId: true, position: true }
+    where: { leagueId: FPL_LEAGUE_ID, season: FPL_SEASON },
+    select: { playerId: true, teamId: true, position: true, active: true }
   });
-  const rosterByPlayerId = new Map<string, Array<{ teamId: bigint; position: string | null }>>();
+  const rosterByPlayerId = new Map<string, FplSeasonMembership[]>();
   for (const roster of rosterCandidates) {
     const values = rosterByPlayerId.get(String(roster.playerId)) ?? [];
-    values.push({ teamId: roster.teamId, position: roster.position });
+    values.push({ teamId: roster.teamId, position: roster.position, active: roster.active });
     rosterByPlayerId.set(String(roster.playerId), values);
   }
   const players = new Map<string, FplMapping>();
@@ -431,22 +431,31 @@ async function resolveFplMappings(tx: Prisma.TransactionClient, contestId: strin
     const identity = fplTeamEntityIdentity(team);
     entityMaps.push({ ...identity, internalEntityType: "TEAM", internalEntityId: internalId ? String(internalId) : null, confidence: mapping.confidence, matchedBy: mapping.matchedBy, status: mapping.status });
   }
+  const claimed = new Set(existingMaps
+    .filter(map => map.internalEntityType === "PLAYER" && map.internalEntityId)
+    .map(map => map.internalEntityId));
+  const names = new Map<string, number>();
+  for (const row of rows) {
+    const key = normalizeFantasyPlayerIdentityName(row.fullName);
+    names.set(key, (names.get(key) ?? 0) + 1);
+  }
   for (const row of rows) {
     const map = existing.get(`PLAYER:${row.providerPlayerId}:PLAYER`);
     const existingInternalId = map?.status === "MATCHED" ? validBigInt(map.internalEntityId) : null;
-    const exactNameCandidates = playerIdsByName.get(normalizeFantasyPlayerIdentityName(row.fullName)) ?? [];
-    const exactRosterCandidates = exactNameCandidates.filter((playerId) => {
-      const roster = rosterByPlayerId.get(String(playerId)) ?? [];
-      const mappedTeam = teams.get(row.providerTeamId)?.internalId;
-      return mappedTeam !== null && mappedTeam !== undefined && roster.some((entry) => entry.teamId === mappedTeam && positionMatches(entry.position, row.position));
-    });
-    const identityFromRoster = exactRosterCandidates.length === 1 ? exactRosterCandidates[0] : null;
-    const internalId = existingInternalId ?? identityFromRoster;
+    const name = normalizeFantasyPlayerIdentityName(row.fullName);
+    const exactNameCandidates = playerIdsByName.get(name) ?? [];
+    const identity = fplPlayerEntityIdentity(row);
+    const protectedMap = map && (map.status !== "UNMATCHED" || map.internalEntityId || map.matchedBy);
+    const candidate = protectedMap ? null : resolveFplSeasonPlayer(
+      exactNameCandidates, rosterByPlayerId, teams.get(row.providerTeamId)?.internalId,
+      row.position, row.fullName, names.get(name) === 1 && !claimed.has(String(exactNameCandidates[0]))
+    );
+    const internalId = existingInternalId ?? candidate?.id ?? null;
     const mapping: FplMapping = internalId
-      ? { internalId, confidence: existingInternalId ? map?.confidence ?? 1 : 1, matchedBy: existingInternalId ? map?.matchedBy ?? "EXISTING_PROVIDER_MAP" : "FPL_EXACT_NAME_TEAM_POSITION", status: "MATCHED" }
+      ? { internalId, confidence: existingInternalId ? map?.confidence ?? 1 : 1, matchedBy: candidate?.method ?? map?.matchedBy ?? "EXISTING_PROVIDER_MAP", status: "MATCHED" }
       : { internalId: null, confidence: 0, matchedBy: null, status: "UNMATCHED" };
     players.set(row.providerPlayerId, mapping);
-    const identity = fplPlayerEntityIdentity(row);
+    if (protectedMap && !existingInternalId) continue;
     entityMaps.push({ ...identity, internalEntityType: "PLAYER", internalEntityId: internalId ? String(internalId) : null, confidence: mapping.confidence, matchedBy: mapping.matchedBy, status: mapping.status });
   }
   return {
@@ -478,6 +487,25 @@ function fplPriceUpdate(row: FplPriceRow, teamName: string, teamId: bigint | nul
     selectedByPercent: row.selectedByPercent,
     lastSeenAt: now
   };
+}
+
+type FplSeasonMembership = { teamId: bigint; position: string | null; active: boolean };
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#player-identity */
+export function resolveFplSeasonPlayer(
+  exactIds: bigint[], memberships: ReadonlyMap<string, FplSeasonMembership[]>,
+  club: bigint | null | undefined, position: string, fullName: string, unclaimed = true
+) {
+  if (!club || !exactIds.length) return null;
+  const atClub = (entry: FplSeasonMembership) => entry.teamId === club && positionMatches(entry.position, position);
+  const active = exactIds.filter(id => memberships.get(String(id))?.some(row => row.active && atClub(row)));
+  if (active.length === 1) return { id: active[0], method: "FPL_EXACT_NAME_TEAM_POSITION" };
+  // FPL can list an academy player before the active squad feed catches up.
+  // A historical link is evidence of identity only, never of current availability.
+  if (!unclaimed || active.length || exactIds.length !== 1 || normalizeFantasyPlayerIdentityName(fullName).split(" ").length < 2) return null;
+  const rows = memberships.get(String(exactIds[0])) ?? [];
+  return rows.some(atClub) && !rows.some(row => row.active)
+    ? { id: exactIds[0], method: "FPL_EXACT_NAME_SEASON_TEAM_POSITION" } : null;
 }
 
 function positionMatches(position: string | null, fplPosition: string) {

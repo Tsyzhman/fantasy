@@ -399,6 +399,18 @@ function parseFixtureIds(values: string[]) {
   }
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export function eligiblePlannerDefault(readiness: PlannerReadiness | undefined | null) {
+  if (!readiness || readiness.ready) return readiness?.ready === true;
+  // Keep the upstream failure in reasons. A published provider snapshot can
+  // replace only missing discovery evidence, never a failed or stale audit.
+  return readiness.audit?.plannerGatePassed === true && readiness.sportsRuInputs?.verified === true
+    && readiness.activePlayers > 0 && readiness.upcomingFixtures > 0
+    && readiness.reasons.length > 0 && readiness.reasons.every(reason =>
+      reason === "NO_INCREMENTAL_INGESTION" || reason === "INCREMENTAL_INGESTION_NOT_COMPLETED"
+      || reason === "INCREMENTAL_INGESTION_STALE" || reason === "INGESTION_FIXTURE_COUNT_MISMATCH");
+}
+
 export function selectPlannerSeason(
   requestedSeason: string | undefined,
   seasons: SharedLeagueSeasonOption[],
@@ -414,7 +426,7 @@ export function selectPlannerSeason(
   }
 
   const option = [...seasons]
-    .filter((candidate) => readinessByScope.get(plannerReadinessKey(candidate))?.ready === true)
+    .filter((candidate) => eligiblePlannerDefault(readinessByScope.get(plannerReadinessKey(candidate))))
     .sort(compareNewestSeason)[0] ?? null;
   return {
     option,
@@ -434,7 +446,7 @@ export function evaluatePlannerDefaultScope(
   const configured = scopeKey !== null && configuredScopeKeys.has(scopeKey);
   return {
     leagueId,
-    healthy: selection.readiness?.ready === true && configured,
+    healthy: eligiblePlannerDefault(selection.readiness) && configured,
     reason: !selection.option ? "NO_FORECAST_READY_SEASON" as const : configured ? null : "DEFAULT_PLANNER_SCOPE_NOT_CONFIGURED" as const,
     scope: selection.option ? { leagueId, season: selection.option.season } : null,
     configured,

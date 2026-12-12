@@ -1,0 +1,22 @@
+# @spec spec://common/INFRA-006-continuous-deployment#recovery
+[Unit]
+Description=Clean old Fantasy Scout deployment uploads
+ConditionPathIsDirectory=/var/www/fantasy-scout-releases
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/fantasy-scout/clean-production-temp.py --apply
+TimeoutStartSec=90
+NoNewPrivileges=true
+PrivateTmp=false
+PrivateDevices=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/tmp /home/deploy/.cache
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true

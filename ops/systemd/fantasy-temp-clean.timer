@@ -1,0 +1,12 @@
+# @spec spec://common/INFRA-006-continuous-deployment#recovery
+[Unit]
+Description=Daily Fantasy Scout temporary archive cleanup
+
+[Timer]
+OnCalendar=*-*-* 06:35:00 Europe/Moscow
+Persistent=true
+AccuracySec=1min
+Unit=fantasy-temp-clean.service
+
+[Install]
+WantedBy=timers.target

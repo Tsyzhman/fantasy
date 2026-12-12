@@ -4,37 +4,66 @@ import { resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
-import type { Snapshot } from "@/franchises/analytics";
+import type { Fact, Snapshot } from "@/franchises/analytics";
 
 let cached: { path: string; mtime: number; value: Snapshot } | null = null;
 let loading: Promise<Snapshot> | null = null;
 export function snapshotRevision() { return cached ? `${cached.path}:${cached.mtime}` : null; }
 export const MAX_SNAPSHOT_BYTES = 192 * 1024 * 1024;
 export const MAX_COMPRESSED_SNAPSHOT_BYTES = 64 * 1024 * 1024;
-export function validateSnapshot(value: Snapshot): Snapshot {
+type PackedSnapshot = Omit<Snapshot, "squads" | "purchases"> & {
+  version: 3;
+  columns: { squads: string[]; purchases: string[] };
+  squads: unknown[][];
+  purchases: unknown[][];
+};
+
+/** @spec spec://modules/franchises/FEAT-005-franchise-analytics#data */
+function unpackRows(columns: string[], rows: unknown[]): Fact[] {
+  if (!Array.isArray(columns) || columns.length > 64 ||
+      !columns.every((key) => typeof key === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(key) && !(key in Object.prototype) && key !== "prototype") ||
+      new Set(columns).size !== columns.length ||
+      !["franchise", "slug", "round", "team", "manager", "personal_only"].every((key) => columns.includes(key)))
+    throw new Error("Invalid franchise columns");
+
+  // Reuse the pairs and release each packed row as soon as it has been expanded.
+  const entries = columns.map((key): [string, unknown] => [key, null]);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!Array.isArray(row) || row.length !== columns.length)
+      throw new Error("Invalid packed franchise row");
+    for (let k = 0; k < columns.length; k++) entries[k][1] = row[k];
+    rows[i] = Object.fromEntries(entries);
+  }
+  return rows as Fact[];
+}
+
+export function validateSnapshot(input: Snapshot | PackedSnapshot): Snapshot {
+  if (!Array.isArray(input.squads) || !Array.isArray(input.purchases) || !Array.isArray(input.rounds))
+    throw new Error("Unsupported franchise snapshot");
+  if (input.squads.length > 250000 || input.purchases.length > 500000 || input.rounds.length > 1000)
+    throw new Error("Franchise snapshot exceeds bounds");
+  let value: Snapshot;
+  if (input.version === 3 && "columns" in input && input.columns) {
+    const { columns, squads, purchases, ...metadata } = input;
+    value = { ...metadata, squads: unpackRows(columns.squads, squads), purchases: unpackRows(columns.purchases, purchases) };
+  } else if (input.version === 3 || "columns" in input) {
+    throw new Error("Invalid franchise columns");
+  } else value = input;
   if (
-    ![1, 2].includes(value.version) ||
-    (value.version === 2 && value.personalHistory !== true) ||
+    ![1, 2, 3].includes(value.version) ||
+    (value.version >= 2 && value.personalHistory !== true) ||
     (value.xfoCaptainMultiplier !== undefined &&
       value.xfoCaptainMultiplier !== 1 &&
       value.xfoCaptainMultiplier !== 2) ||
     value.season !== "2026/2027" ||
-    !Array.isArray(value.squads) ||
-    !Array.isArray(value.purchases) ||
     !Array.isArray(value.franchises) ||
     !value.freeze ||
     !Array.isArray(value.freeze.basis) ||
     !Array.isArray(value.freeze.events) ||
-    !Array.isArray(value.rounds) ||
     !Array.isArray(value.xfoExamples)
   )
     throw new Error("Unsupported franchise snapshot");
-  if (
-    value.squads.length > 250000 ||
-    value.purchases.length > 500000 ||
-    value.rounds.length > 1000
-  )
-    throw new Error("Franchise snapshot exceeds bounds");
   const keys = new Set<string>();
   const franchises = new Set(value.franchises.map((f) => f.id));
   if (franchises.size !== value.franchises.length || franchises.size > 100)

@@ -2,6 +2,7 @@
 import importlib.util
 import os
 import pathlib
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +18,25 @@ def worker():
 
 
 class JobRuntimeTests(unittest.TestCase):
+    def test_publication_is_readonly_cannot_collect_and_keeps_host_reserve(self):
+        config = job.configuration(worker(), worker())
+        with tempfile.TemporaryDirectory() as root:
+            path = pathlib.Path(root).resolve() / 'verified.json.gz'
+            path.write_bytes(b'export')
+            command = job.job_command(config, '/private/env', publication=path)
+            self.assertEqual(command[-4:-1], ['node', 'scripts/franchises.cjs', '--publish-only'])
+            self.assertNotIn('--sync', command)
+            self.assertIn(f'type=bind,src={path},dst=/tmp/franchise-publication.json.gz,readonly', command)
+            self.assertEqual(command[command.index('--memory') + 1], '1792m')
+            self.assertIn('/app/storage/franchises/.heavy-job.lock', command)
+            with self.assertRaises(ValueError):
+                job.job_command(config, '/private/env', ['--sync'], publication=path)
+        with self.assertRaises(RuntimeError):
+            job.require_memory(2816 * 1024**2 - 1, publish=True)
+        job.require_memory(2816 * 1024**2, publish=True)
+        with self.assertRaises(RuntimeError):
+            job.require_memory(2816 * 1024**2)
+
     def test_one_off_uses_the_same_immutable_image_volume_and_calculation_lock(self):
         with patch.dict(os.environ, {}, clear=True):
             config = job.configuration(worker(), worker())

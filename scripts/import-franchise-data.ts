@@ -6,7 +6,7 @@ import {
   open,
   unlink,
 } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
@@ -41,6 +41,9 @@ async function main() {
   const json = async (name: string) =>
     JSON.parse(await readFile(resolve(root, name), "utf8"));
   try {
+    const publish = process.argv[2] === "--publish-only";
+    if (publish && (process.argv.length !== 4 || !/^[0-9a-f]{64}$/.test(process.argv[3])))
+      throw new Error("Publication requires a snapshot digest");
     if (process.argv.includes("--restore") || process.argv.includes("--sync")) {
       // Resume completed H2H rounds from our database after replacing a container or cache.
       console.log(JSON.stringify(await restoreFranchiseSources(db, root)));
@@ -64,9 +67,11 @@ async function main() {
           "Franchise collector did not finish; the previous published snapshot remains available.",
         );
     }
-    const payload = await readFile(resolve(root, "snapshot.json.gz"));
+    const payload = await readFile(publish ? "/tmp/franchise-publication.json.gz" : resolve(root, "snapshot.json.gz"));
     if (payload.length > MAX_COMPRESSED_SNAPSHOT_BYTES)
       throw new Error("Compressed snapshot exceeds bounds");
+    const sha256 = createHash("sha256").update(payload).digest("hex");
+    if (publish && sha256 !== process.argv[3]) throw new Error("Publication digest mismatch");
     const snapshot = validateSnapshot(
       JSON.parse(
         gunzipSync(payload, { maxOutputLength: MAX_SNAPSHOT_BYTES }).toString(
@@ -76,6 +81,22 @@ async function main() {
     );
     const season = snapshot.season;
     const fetchedAt = new Date(snapshot.acquisition.to);
+    if (publish) {
+      const previous = await db.franchiseAnalyticsSnapshot.findUnique({ where: { season }, select: { generatedAt: true } });
+      const latest = await db.franchiseH2hRound.findFirst({ where: { season }, orderBy: { fetchedAt: "desc" }, select: { fetchedAt: true } });
+      if (snapshot.version !== 3 || !snapshot.squads.length || !Number.isFinite(+fetchedAt) ||
+          snapshot.checks.unique_squads !== snapshot.squads.length || snapshot.checks.duplicate_selections !== 0 ||
+          snapshot.checks.future_history !== 0 || snapshot.checks.missing_active_state !== 0 ||
+          +fetchedAt > Date.now() || (latest && latest.fetchedAt > fetchedAt) ||
+          (previous && previous.generatedAt >= new Date(snapshot.generated)))
+        throw new Error("Refusing stale or incomplete franchise publication");
+      const fingerprint = createHash("sha256");
+      for (const filename of ["squad-index.json", "leagues.json", "franchises.json", "freezes.json", "source/decisions.pkl", "source/purchases.pkl"]) {
+        for await (const chunk of createReadStream(resolve(root, filename))) fingerprint.update(chunk);
+      }
+      if (snapshot.checks.sourceFingerprint !== fingerprint.digest("hex"))
+        throw new Error("Export inputs differ from the current franchise volume");
+    }
     const leagues = (await json("leagues.json")) as {
       slug: string;
       rounds: { round: number }[];
@@ -163,7 +184,7 @@ async function main() {
     const data = {
       version: snapshot.version,
       payload,
-      sha256: createHash("sha256").update(payload).digest("hex"),
+      sha256,
       generatedAt: new Date(snapshot.generated),
       squads: snapshot.squads.length,
     };

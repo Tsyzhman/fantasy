@@ -46,6 +46,11 @@ class ExportEligibilityTests(unittest.TestCase):
             with patch.object(export_snapshot, 'ROOT', root), patch.object(export_snapshot, 'stream', side_effect=lambda name: iter(tables[name])), patch.object(export_snapshot, 'read_squads', side_effect=lambda root, expand=False: iter(sources)), contextlib.redirect_stdout(io.StringIO()):
                 export_snapshot.main()
             result = json.loads(gzip.decompress((root / 'snapshot.json.gz').read_bytes()))
+            self.assertEqual(result['version'], 3)
+            for name in ('squads', 'purchases'):
+                keys = result['columns'][name]
+                self.assertEqual(len(keys), len(set(keys)))
+                result[name] = [dict(zip(keys, row, strict=True)) for row in result[name]]
             enriched = json.loads((root / 'report-data.json').read_text('utf-8'))
             self.assertEqual(json.loads((root / 'freezes.json').read_text('utf-8')), before)
         self.assertEqual(len(result['squads']), 5)

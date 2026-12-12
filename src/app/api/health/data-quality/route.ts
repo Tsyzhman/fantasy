@@ -6,10 +6,13 @@ import { readDataQualityAuditScheduleConfig } from "@/machete/data_quality_sched
 import { evaluatePlannerDefaultScope, loadPlannerReadinessByScope, plannerReadinessKey } from "@/machete/planner_readiness";
 import { loadSharedLeagueSeasonOptions } from "@/machete/shared_read_model";
 import { loadActiveFantasySourceScopes } from "@/server/fantasy-source-registry";
+import { latestFantasyPlayerPoolSnapshot, parseFantasyPlayerPoolSnapshotMetadata } from "@/machete/fantasy-player-pool-snapshots";
+import { withSportsRuPlannerInputs } from "@/machete/verified-planner-inputs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export async function GET() {
   if (!isDatabaseConfigured()) {
     return NextResponse.json({ status: "error", reason: "DATABASE_NOT_CONFIGURED" }, { status: 503 });
@@ -62,6 +65,25 @@ export async function GET() {
       maximumAgeHours: config.maximumRunAgeHours
     });
     const configuredScopeKeys = new Set(config.scopes.map(plannerReadinessKey));
+    const contests = await prisma.fantasyContest.findMany({
+      where: { provider: "SPORTS_RU", OR: config.scopes.map(({ leagueId, season }) => ({ leagueId, season })) },
+      select: { id: true, leagueId: true, season: true, scheduleRevision: true }
+    });
+    // Reuse planner verification, including both revision checks. Bound the
+    // load on the web pool even when all configured competitions need it.
+    for (let i = 0; i < contests.length; i += 2) {
+      await Promise.all(contests.slice(i, i + 2).map(async contest => {
+        const key = plannerReadinessKey(contest);
+        const readiness = plannerReadiness.get(key);
+        if (!readiness || readiness.ready || !contest.scheduleRevision) return;
+        const snapshot = await latestFantasyPlayerPoolSnapshot(prisma, { contestId: contest.id, variant: "CURRENT_XI" });
+        const metadata = snapshot?.playersCount ? parseFantasyPlayerPoolSnapshotMetadata(snapshot.metadata) : null;
+        if (!metadata || metadata.providerScheduleRevision !== contest.scheduleRevision) return;
+        const verified = await withSportsRuPlannerInputs(prisma, readiness,
+          { ...contest, contestId: contest.id }, metadata.readiness.sportsRuInputs ?? null);
+        plannerReadiness.set(key, verified);
+      }));
+    }
     const plannerDefaults = [...configuredLeagueIds].map((leagueId) =>
       evaluatePlannerDefaultScope(
         leagueId,
@@ -72,7 +94,14 @@ export async function GET() {
     );
     const healthy = results.every((result) => result.healthy) && plannerDefaults.length > 0 && plannerDefaults.every((result) => result.healthy);
     return NextResponse.json(
-      { status: healthy ? "ok" : "error", healthy, results, plannerDefaults },
+      { status: healthy ? "ok" : "error", healthy, results, plannerDefaults,
+        sources: config.scopes.map(scope => {
+          const readiness = plannerReadiness.get(plannerReadinessKey(scope));
+          return {
+            leagueId: String(scope.leagueId), season: scope.season, ingestion: readiness?.ingestion?.status ?? null,
+            reasons: readiness?.reasons ?? [], sportsRuInputs: readiness?.sportsRuInputs ?? null
+          };
+        }) },
       { status: healthy ? 200 : 503 }
     );
   } catch (error) {

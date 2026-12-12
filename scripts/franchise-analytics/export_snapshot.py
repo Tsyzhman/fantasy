@@ -2,8 +2,23 @@
 from analyze import ROOT,stream,clean,date_iso,date_ru,avg
 from xfo import match_xfo,h2h_score,compare_xi
 from sources import read_squads,franchise_squad_keys
-import json,gzip,collections,datetime as dt,os
+import json,gzip,collections,datetime as dt,os,hashlib
 import pandas as pd
+
+def snapshot_chunks(snapshot):
+ """Encode large tables one row at a time, keeping gzip writes bounded."""
+ encode=json.JSONEncoder(ensure_ascii=False,separators=(',',':'),allow_nan=False).encode
+ yield '{'
+ for n,(name,value) in enumerate(snapshot.items()):
+  yield (',' if n else '')+encode(name)+':'
+  if name not in ('squads','purchases'):
+   yield encode(value)
+   continue
+  yield '['
+  for i,row in enumerate(value):
+   yield (',' if i else '')+encode(row)
+  yield ']'
+ yield '}'
 
 def main():
  d=json.loads((ROOT/'report-data.json').read_text('utf-8'))
@@ -13,7 +28,6 @@ def main():
  decisions=pd.read_pickle(ROOT/'source/decisions.pkl')[columns]
  buys=pd.read_pickle(ROOT/'source/purchases.pkl')
  leagues=json.loads((ROOT/'leagues.json').read_text('utf-8'))
- mapping={(r['league_id'],str(r['provider_player_id'])):r for r in stream('price-mapping') if r['player_id']}
  matches={r['id']:r for r in stream('matches') if r['season']=='2026/2027' and r['finished'] and not r['cancelled']}
  txg={(r['match_id'],r['team_id']):r['xg'] for r in stream('team-stats')}
  playerids=set(int(x) for x in decisions.player_id.dropna())
@@ -57,15 +71,20 @@ def main():
    if len(group)>2:
     del group[min(group,key=lambda k:abs((group[k]['actual'] or 0)-group[k]['xfo']))]
  player_examples=[example for group in example_groups.values() for example in group.values()]
- decisions['xfo']=vals
- decisions['xfo_filled']=filled_vals
+ # Group indices once instead of allocating a DataFrame for every XI.
+ del stats,txg,playerids,matches,xcache
  xby={};xrows=[]
- for (fid,slug,rn,team),g in decisions[decisions.is_xi].groupby(['franchise','slug','round','team']):
-  done=rounds.get((slug,rn),{}).get('finished',False);cap=g[g.is_cap];known=g.xfo.notna();full=bool(done and len(g)==11 and known.all() and len(cap)==1)
-  comparison=[{'xfo':r['xfo'],'is_cap':r['is_cap'],'score':scores.get((slug,rn,str(team),str(r['h2h_id'])))} for r in g.to_dict('records')]
+ xi=decisions.is_xi.to_numpy();captains=decisions.is_cap.to_numpy();ids=decisions.h2h_id.to_numpy()
+ for (fid,slug,rn,team),indices in decisions.groupby(['franchise','slug','round','team'],sort=False).indices.items():
+  starters=[i for i in indices if xi[i]]
+  if not starters:continue
+  done=rounds.get((slug,rn),{}).get('finished',False)
+  known=[vals[i] for i in starters if pd.notna(vals[i])]
+  comparison=[{'xfo':vals[i],'is_cap':captains[i],'score':scores.get((slug,rn,str(team),str(ids[i])))} for i in starters]
   xfo,actual=compare_xi(comparison,done)
-  x={'franchise':int(fid),'slug':slug,'round':int(rn),'team':str(team),'xfo':xfo,'xfo_actual':actual,'xfo_gap':actual-xfo if actual is not None else None,'xfo_known':int(known.sum()),'xfo_filled':int(g.xfo_filled.sum()),'xfo_complete':full and actual is not None,'finished':done,'xfo_player_mean':float(g.xfo.mean()) if known.any() else None}
+  x={'franchise':int(fid),'slug':slug,'round':int(rn),'team':str(team),'xfo':xfo,'xfo_actual':actual,'xfo_gap':actual-xfo if actual is not None else None,'xfo_known':len(known),'xfo_filled':sum(filled_vals[i] for i in starters),'xfo_complete':actual is not None,'finished':done,'xfo_player_mean':sum(known)/len(known) if known else None}
   xrows.append(x);xby[(int(fid),slug,int(rn),str(team))]=x
+ del decisions,xi,captains,ids,vals,filled_vals,scores
  for r in d['squads']:
   empty={'finished':rounds[(r['slug'],r['round'])]['finished'],'xfo':None,'xfo_actual':None,'xfo_gap':None,'xfo_known':0,'xfo_filled':0,'xfo_complete':False}
   r.update(xby.get((r['franchise'],r['slug'],r['round'],str(r['team'])),empty))
@@ -89,19 +108,31 @@ def main():
    compact_examples.append(e);seen_names.add(e['name'])
    if len(seen_names)==2:break
  freeze=json.loads((ROOT/'freezes.json').read_text('utf-8'))
- snapshot={'version':1,'season':'2026/2027','generated':dt.datetime.now(dt.timezone.utc).isoformat(),'acquisition':d['acquisition'],'franchises':[{'id':f['franchise'],'name':f['name']} for f in d['franchises']],'leagues':d['league_names'],'rounds':list(rounds.values()),'squads':[{k:r.get(k) for k in keep} for r in d['squads']],'freeze':{k:freeze[k] for k in ['events','basis']},'purchases':clean(buys[[c for c in ['franchise','manager','slug','round','team','h2h_id','name','pos','own','delta','form5','form5_gap','trend','minutes5','fdr_pre','fo','alt','ffo','triple_model_low','source','minutes_change','attack_change','underreturn','cold_with_followup','early_success','outcome_next3'] if c in buys]].to_dict('records')),'xfoExamples':player_examples,'checks':d['checks']}
- snapshot['franchises']=[{k:f[k] for k in ['id','name','kind'] if k in f} for f in franchises]
- snapshot['version']=2
- snapshot['personalHistory']=True
- snapshot['xfoExamples']=compact_examples
- for row,personal in zip(snapshot['purchases'],buys.personal_only):row['personal_only']=bool(personal)
- snapshot['xfoCaptainMultiplier']=1
+ purchase_fields=[c for c in ['franchise','manager','slug','round','team','h2h_id','name','pos','own','delta','form5','form5_gap','trend','minutes5','fdr_pre','fo','alt','ffo','triple_model_low','source','minutes_change','attack_change','underreturn','cold_with_followup','early_success','outcome_next3'] if c in buys]
+ purchase_fields.append('personal_only')
+ # V3 stores field names once. Keep nulls, zeros, all personal rows and full precision.
+ snapshot={
+  'version':3,'season':'2026/2027','generated':dt.datetime.now(dt.timezone.utc).isoformat(),
+  'acquisition':d['acquisition'],'personalHistory':True,'xfoCaptainMultiplier':1,
+  'franchises':[{k:f[k] for k in ['id','name','kind'] if k in f} for f in franchises],
+  'leagues':d['league_names'],'rounds':list(rounds.values()),
+  'columns':{'squads':keep,'purchases':purchase_fields},
+  'squads':([r.get(k) for k in keep] for r in d['squads']),
+  'purchases':(clean(row) for row in buys[purchase_fields].itertuples(index=False,name=None)),
+  'freeze':{k:freeze[k] for k in ['events','basis']},'xfoExamples':compact_examples,'checks':d['checks']
+ }
+ if (ROOT/'squad-index.json').is_file():
+  fingerprint=hashlib.sha256()
+  for filename in ['squad-index.json','leagues.json','franchises.json','freezes.json','source/decisions.pkl','source/purchases.pkl']:
+   with (ROOT/filename).open('rb') as src:
+    for block in iter(lambda:src.read(1024*1024),b''):fingerprint.update(block)
+  snapshot['checks']={**d['checks'],'sourceFingerprint':fingerprint.hexdigest()}
  d['xfoCaptainMultiplier']=1
  # Stream encoding to gzip instead of retaining another full raw payload in RAM.
  size=0;tmp=ROOT/'snapshot.json.gz.tmp'
  try:
   with gzip.open(tmp,'wb',compresslevel=6) as target:
-   for chunk in json.JSONEncoder(ensure_ascii=False,separators=(',',':'),allow_nan=False).iterencode(snapshot):
+   for chunk in snapshot_chunks(snapshot):
     encoded=chunk.encode('utf-8');size+=len(encoded)
     if size>192*1024*1024:raise ValueError('Snapshot exceeds 192 MB bound')
     target.write(encoded)

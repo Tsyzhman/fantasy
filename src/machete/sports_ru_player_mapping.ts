@@ -5,9 +5,11 @@ import { normalizeName } from "@/lib/text";
 
 import { normalizeFantasyPosition, type FantasyPositionGroup } from "./squad_logic";
 import { normalizeFantasyPlayerIdentityName } from "./player-identity";
+import { reviewedSportsIdentity } from "./reviewed-sports-identities";
 
 type SportsRuPriceLike = {
   id: string;
+  season?: string;
   playerName: string;
   normalizedName: string;
   teamName: string;
@@ -1127,7 +1129,8 @@ export function buildSportsRuCatalogCandidates(
   const hint = normalizeFantasyPlayerIdentityName(price.fotmobPlayerName ?? "");
   const candidates = buildSportsRuMappingCandidates(price, players
     .filter(player => player.birthDate && dateOnly(player.birthDate) === dateOnly(price.providerBirthDate!)
-      && scoreNameMatch(hint, normalizeFantasyPlayerIdentityName(player.name)) >= autoNameConfidenceThreshold)
+      && (reviewedSportsIdentity(price, team.teamId, player)
+        || scoreNameMatch(hint, normalizeFantasyPlayerIdentityName(player.name)) >= autoNameConfidenceThreshold))
     .map(player => ({ playerId: player.id, teamId: team.teamId, position: price.position, player, team: team.team })),
   team.teamId);
   // Resolve catalog ambiguity before removing identities claimed by another
@@ -1145,7 +1148,10 @@ export function scoreSportsRuCandidate(
   const fotmobHintName = normalizeFantasyPlayerIdentityName(price.fotmobPlayerName ?? "");
   const fotmobName = normalizeFantasyPlayerIdentityName(entry.player.name);
   const sportsNameScore = scoreNameMatch(sportsName, fotmobName);
-  const fotmobHintScore = scoreNameMatch(fotmobHintName, fotmobName);
+  const reviewed = authoritativeTeamId !== null && entry.teamId === authoritativeTeamId
+    && reviewedSportsIdentity(price, authoritativeTeamId, entry.player, entry.playerId)
+    && catalogIdentityEvidenceIsFresh(price);
+  const fotmobHintScore = reviewed ? 1 : scoreNameMatch(fotmobHintName, fotmobName);
   const birthDateMatches = Boolean(
     price.providerBirthDate
     && entry.player.birthDate

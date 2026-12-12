@@ -338,6 +338,9 @@ for required_file in \
   scripts/fpl-vpn-relay.mjs \
   scripts/prune-production-artifacts.sh \
   scripts/prune-production-backups.py \
+  scripts/clean-production-temp.py \
+  ops/systemd/fantasy-temp-clean.service \
+  ops/systemd/fantasy-temp-clean.timer \
   src/app/api/machete/squads/formula-adaptations/route.ts
 do
   [[ -f "$target/$required_file" ]] || {
@@ -728,6 +731,7 @@ docker create \
   "${worker_limits[@]}" \
   --restart unless-stopped \
   --env-file "$worker_env" \
+  -e MALLOC_ARENA_MAX=2 \
   -e INGESTION_WORKER_IN_PROCESS=true \
   -e FPL_PRICE_SYNC_ENABLED=false \
   -e PROBABLE_LINEUP_SYNC_ENABLED=false \
@@ -769,10 +773,14 @@ sudo install -m 0755 "$target/ops/monitoring/analyze_caddy_access_log.py" /usr/l
 sudo install -m 0755 "$target/ops/monitoring/run-caddy-access-audits.sh" /usr/local/lib/fantasy-scout/run-caddy-access-audits.sh
 sudo install -m 0644 "$target/ops/systemd/fantasy-access-audit.service" /etc/systemd/system/fantasy-access-audit.service
 sudo install -m 0644 "$target/ops/systemd/fantasy-access-audit.timer" /etc/systemd/system/fantasy-access-audit.timer
+sudo install -m 0755 "$target/scripts/clean-production-temp.py" /usr/local/lib/fantasy-scout/clean-production-temp.py
+sudo install -m 0644 "$target/ops/systemd/fantasy-temp-clean.service" /etc/systemd/system/fantasy-temp-clean.service
+sudo install -m 0644 "$target/ops/systemd/fantasy-temp-clean.timer" /etc/systemd/system/fantasy-temp-clean.timer
 sudo systemctl daemon-reload
 sudo systemctl enable --now fantasy-khl-statistics.timer
 sudo systemctl enable --now fantasy-franchises.timer
 sudo systemctl enable --now fantasy-access-audit.timer
+sudo systemctl enable --now fantasy-temp-clean.timer
 if ! sudo systemctl start fantasy-access-audit.service; then
   echo "ACCESS_AUDIT_WARNING: inspect the truthful rolling SLO snapshot; release remains healthy." >&2
 fi

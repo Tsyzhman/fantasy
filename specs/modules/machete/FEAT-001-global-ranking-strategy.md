@@ -130,6 +130,8 @@ round contract.
 
 ### Verified inputs for football Squad {#forecast-input-readiness}
 
+Default-season health can use verified Sports.ru inputs instead of incomplete discovery only when the current XI snapshot matches the calendar revision and verification still passes at read time. Keep reporting the ingestion reasons. The audit must pass its planner gate and freshness checks. Missing players, missing fixtures or a failed coverage check remain blocking for that default.
+
 The calendar and current roster come from the successfully synchronized
 Sports.ru contest. When the latest FotMob import cannot attest to the season,
 the planner can use the current Sports.ru inputs if upcoming fixture identities
@@ -379,6 +381,8 @@ boundaries. Authenticated requests from an older tab to
 <a name="player-identity"></a>
 
 ### Player identity and availability {#player-identity}
+
+An unclaimed FPL record may use a historical same-season EPL membership only for a globally unique full name, a unique bootstrap name, matching club and compatible position, with no active membership or protected mapping. Reviewed Sports.ru spellings require the same season, statistical identity, canonical player, club and birth date. A confirmed match appearance does not activate a roster entry.
 
 Provider/core player-name comparison folds non-decomposing Latin letters using
 their CLDR Latin-ASCII equivalents (including ø/o, ł/l, æ/ae and ß/ss), before

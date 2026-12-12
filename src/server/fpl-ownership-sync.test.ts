@@ -74,8 +74,8 @@ test("FPL full-name mapping accepts provider position groups and retains exact c
     update: async () => ({}), updateMany: async () => ({ count: 0 }), deleteMany: async () => ({ count: 0 }) };
   const players = identities.map((entry, i) => ({ id: BigInt(i + 100), name: entry.name }));
   players.push({ id: 107n, name: "Ambiguous Name" });
-  const roster = identities.map((entry, i) => ({ playerId: BigInt(i + 100), teamId: entry.teamId, position: entry.role }));
-  roster.push({ playerId: 107n, teamId: 1n, position: "CM" });
+  const roster = identities.map((entry, i) => ({ playerId: BigInt(i + 100), teamId: entry.teamId, position: entry.role, active: true }));
+  roster.push({ playerId: 107n, teamId: 1n, position: "CM", active: true });
   const tx = {
     $executeRaw: async () => 1, fantasyContest: { ...empty, upsert: async () => ({ id: "fpl" }) },
     fantasyProviderSyncRun: empty, fantasyPlayerPrice: empty,

@@ -2,7 +2,11 @@
 
 # Technical map {#root}
 
+The football identity registry in `src/machete/reviewed-sports-identities.ts` and the operator repair in `scripts/reconcile-reviewed-football.ts` implement the Machete player identity contract. Preview is the default. Reviewed corrections never promote a footballer to the active roster.
+
 ## Franchise analytics
+`ops/franchises-sync.sh` and `ops/franchises-job.py` run the bounded collector and supervised import. `scripts/import-franchise-data.ts` validates the export against the shared sources before publishing. The decoder in `src/server/franchises/snapshot.ts` supports versions 1 to 3.
+
 `src/franchises/`, `src/server/franchises/`, `src/app/franchises/`, `src/app/api/franchises/`, `scripts/franchise-analytics/` — подготовка снимка, алгоритмическая агрегация по дистанции, общий UI и xФО. Namespace: `spec://modules/franchises/FEAT-005-franchise-analytics#root`. Независим от ограничений франшизы Machete; использует общий session auth и статистику core_data.
 
 ## Sports trends и Telegram deadline
@@ -107,6 +111,8 @@ Sports fantasy weeks: `src/khl/fantasy-calendar.ts` resolves agreeing club obser
 <a name="release-transport"></a>
 
 ## Release transport {#release-transport}
+
+`scripts/clean-production-temp.py` and `ops/systemd/fantasy-temp-clean.{service,timer}` own daily removal of stale staging archives under `spec://common/INFRA-006-continuous-deployment#recovery`. The promoter installs one timer on the production host.
 
 `.github/workflows/check.yml`, `scripts/verify-release-revision.mjs` and `scripts/release-validation.test.mjs` own reusable exact-revision release validation. `scripts/prepare-deploy-ssh.py` and its direct tests prepare private SSH configuration from an independently trusted host key under `spec://common/INFRA-006-continuous-deployment#contracts`.
 
