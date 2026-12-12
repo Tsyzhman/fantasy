@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ExpiringPromiseCache } from "./expiring-promise-cache";
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("calibration misses share work but do not evict newer results or persist for six hours", async () => {
+  const cache = new ExpiringPromiseCache<string, number | null>({ maxEntries: 2, cacheNull: false });
+  let release!: (value: null) => void;
+  const pending = cache.getOrCreate("league", 10, () => new Promise<null>(resolve => { release = resolve; }), 0);
+  assert.equal(cache.getOrCreate("league", 10, async () => 1, 1), pending);
+  assert.equal(await cache.getOrCreate("league", 10, async () => 2, 11), 2);
+  release(null);
+  await pending;
+  assert.equal(await cache.getOrCreate("league", 10, async () => 3, 12), 2);
+  assert.equal(await cache.getOrCreate("missing", 10, async () => null, 12), null);
+  assert.equal(cache.size, 1);
+  assert.equal(await cache.getOrCreate("missing", 10, async () => 4, 13), 4);
+});
+
 test("expiring promise cache coalesces concurrent loaders", async () => {
   const cache = new ExpiringPromiseCache<string, number>();
   let calls = 0;

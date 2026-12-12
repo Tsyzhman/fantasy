@@ -1,8 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { PrismaClient } from "@prisma/client";
+import { loadSnapshotProjectionDetails } from "./fantasy-player-pool-snapshots";
+import { defaultFantasyHistorySettings, fantasyHistorySettingsKey } from "./squad-history-settings";
 import type { FantasyPlannerPlayer } from "./squad_logic";
 import { fantasyPlayerProjectionDetails, toFantasyPlayerPoolListItem } from "./squad-player-dto";
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("personal formulas bypass shared projection details before accessing the snapshot", async () => {
+  for (const preference of [
+    { alternativeProjectionFormulaConfig: { version: 1 } },
+    { alternativeFormulaEnabled: true, alternativeFormulaDef: "goals * 10" }
+  ]) {
+    const db = {
+      userScoringPreference: { findUnique: async () => preference }
+    } as unknown as PrismaClient;
+    assert.equal(await loadSnapshotProjectionDetails(db, {
+      userId: "test", provider: "SPORTS_RU", contestId: "contest", snapshotId: "ready",
+      historySettingsKey: fantasyHistorySettingsKey(defaultFantasyHistorySettings), playerId: "7"
+    }), null);
+  }
+});
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 test("squad list DTO preserves provider identity, strips breakdowns and keeps projection metrics", () => {

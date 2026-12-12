@@ -65,10 +65,10 @@ export async function runDeadlineDeliveryTick(
   const leaseUntil = new Date(now.getTime() + OUTBOX_LEASE_MS);
   const claimed = await prisma.$queryRaw<ClaimedOutboxRow[]>`
     UPDATE "telegram_outbox"
-    SET "state" = 'SENDING', "lease_token" = ${leaseToken}, "lease_until" = ${leaseUntil}, "updated_at" = ${now}
+    SET "state" = 'SENDING', "lease_token" = ${leaseToken}, "lease_until" = (${leaseUntil}::timestamptz AT TIME ZONE 'UTC'), "updated_at" = (${now}::timestamptz AT TIME ZONE 'UTC')
     WHERE "id" IN (
       SELECT "id" FROM "telegram_outbox"
-      WHERE "state" = 'PENDING' AND "next_attempt_at" <= ${now} AND "attempts" < ${OUTBOX_MAX_ATTEMPTS}
+      WHERE "state" = 'PENDING' AND "next_attempt_at" <= (${now}::timestamptz AT TIME ZONE 'UTC') AND "attempts" < ${OUTBOX_MAX_ATTEMPTS}
       ORDER BY "next_attempt_at" ASC
       LIMIT ${batch}
       FOR UPDATE SKIP LOCKED
@@ -200,10 +200,10 @@ export async function recoverAbandonedOutbox(prisma: PrismaClient, now = new Dat
   return prisma.$executeRaw`
     UPDATE "telegram_outbox"
     SET "state" = 'DELIVERY_UNKNOWN', "lease_token" = NULL, "lease_until" = NULL,
-      "last_error" = 'DELIVERY_LEASE_EXPIRED', "updated_at" = ${now}
+      "last_error" = 'DELIVERY_LEASE_EXPIRED', "updated_at" = (${now}::timestamptz AT TIME ZONE 'UTC')
     WHERE "id" IN (
       SELECT "id" FROM "telegram_outbox"
-      WHERE "state" = 'SENDING' AND ("lease_until" <= ${now} OR "lease_until" IS NULL)
+      WHERE "state" = 'SENDING' AND ("lease_until" <= (${now}::timestamptz AT TIME ZONE 'UTC') OR "lease_until" IS NULL)
       LIMIT ${DEADLINE_MAX_BATCH} FOR UPDATE SKIP LOCKED
     )
   `;

@@ -36,6 +36,8 @@ Contracts: `spec://modules/machete/FEAT-006-sports-popularity#root`, `spec://mod
 
 ## Modules and code ownership
 
+`src/machete/fantasy-player-pool-snapshots.ts` owns the compact player list and optional per-player projection details for each Sports.ru snapshot. `src/app/api/machete/squads/projection-details/route.ts` serves the selected revision for eligible requests and retains the planner fallback. `src/machete/fantasy_projection_service.ts` owns training-season selection and the bounded calibration cache under `spec://modules/machete/FEAT-001-global-ranking-strategy#contracts`.
+
 `src/components/use-modal-focus.ts` owns shared modal keyboard focus containment, restoration and body scroll lifetime under `spec://common/PROP-002-editorial-sport-design#contracts`. The isolated `e2e/ui-keyboard.config.ts` browser suite exercises real table/planner components without production accounts or database writes.
 
 `src/server/deadline-reports/publication.ts` owns transaction fencing before report/outbox publication under `spec://modules/telegram/INFRA-005-deadline-pipeline#recovery`; campaign/version/lease checks precede side effects.
@@ -91,6 +93,8 @@ Shared visual system: `src/app/globals.css`, `src/components/app-header.tsx`, th
 `npm run check` runs version verification, tests, lint, typecheck, and production build in sequence because Next type generation and `.next` writes must not race.
 
 ## KHL
+
+`src/server/khl/player-history.ts` owns the bounded per-player SQL windows shared by the table and rolling forecast. The display selects played matches and official scores independently. The model pairs scores with the exact eligible match, including DNP in its ten-match participation history. Contracts in `INFRA-002#protocol-aggregates` and `FEAT-013#rolling-beta`.
 
 Isolated `src/khl/`, `src/server/khl/`, `src/components/khl/`, `src/app/machete/khl/`, `src/app/api/machete/khl/` and tables `khl_*`. Adapters: `src/providers/sports-ru-hockey/`, `khl-mobile/`, `khl-xg/`, `fonbet/hockey-*`. Contracts in `specs/modules/khl/` (FEAT-011/012/013, INFRA-001/002/003). Football core_data and scoring remain independent. KHL flags are turned off until production readiness.
 

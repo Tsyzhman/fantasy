@@ -2107,6 +2107,7 @@ test("forecast explanation exposes positive factors and playing-time risks", () 
   assert.equal(explanation.risks.includes("Low forecast confidence"), true);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 test("squad planner normalizes saved forecast horizon on load", async () => {
   const prisma = {
     sportsRuFantasyContest: { findFirst: async () => null },
@@ -2140,7 +2141,7 @@ test("squad planner normalizes saved forecast horizon on load", async () => {
     userScoringPreference: { findUnique: async () => null },
     playerSnapshot: { findMany: async () => [] },
     leagueSeasonTeam: { findMany: async () => [] },
-    coreMatch: { findMany: async () => [], count: async () => 0 },
+    coreMatch: { findMany: async () => [], groupBy: async () => [], count: async () => 0 },
     macheteLeague: { findFirst: async () => null }
   };
 

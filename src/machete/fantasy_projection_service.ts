@@ -1,5 +1,7 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 import type { PrismaClient } from "@prisma/client";
 
+import { ExpiringPromiseCache } from "@/lib/expiring-promise-cache";
 import type { ActiveScoringModel } from "@/lib/scoring";
 
 import { buildFantasyBacktestObservations, runFantasyBacktest } from "./fantasy_backtest";
@@ -13,12 +15,9 @@ export type LoadedFantasyProjectionCalibration = {
   trainedAt: string;
 };
 
-type CacheEntry = {
-  expiresAt: number;
-  promise: Promise<LoadedFantasyProjectionCalibration | null>;
-};
-
-const calibrationCache = new Map<string, CacheEntry>();
+const calibrationCache = new ExpiringPromiseCache<string, LoadedFantasyProjectionCalibration | null>({
+  maxEntries: 32, cacheNull: false
+});
 const calibrationCacheMilliseconds = 6 * 60 * 60 * 1000;
 const minimumTrainingMatches = 100;
 
@@ -32,20 +31,9 @@ export async function loadFantasyProjectionCalibration(
   }
 ) {
   const cacheKey = `${input.leagueId}:${input.currentSeason}:${input.modelCacheKey}`;
-  const now = Date.now();
-  const cached = calibrationCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) return cached.promise;
-
-  const promise = buildFantasyProjectionCalibration(prisma, input);
-  calibrationCache.set(cacheKey, { expiresAt: now + calibrationCacheMilliseconds, promise });
-  try {
-    const result = await promise;
-    if (!result) calibrationCache.delete(cacheKey);
-    return result;
-  } catch (error) {
-    calibrationCache.delete(cacheKey);
-    throw error;
-  }
+  return calibrationCache.getOrCreate(cacheKey, calibrationCacheMilliseconds, () =>
+    buildFantasyProjectionCalibration(prisma, input)
+  );
 }
 
 async function buildFantasyProjectionCalibration(
@@ -56,7 +44,8 @@ async function buildFantasyProjectionCalibration(
     scoringModel: ActiveScoringModel;
   }
 ): Promise<LoadedFantasyProjectionCalibration | null> {
-  const seasonRows = await prisma.coreMatch.findMany({
+  const seasonRows = await prisma.coreMatch.groupBy({
+    by: ["season"],
     where: {
       leagueId: input.leagueId,
       finished: true,
@@ -64,15 +53,16 @@ async function buildFantasyProjectionCalibration(
       matchDate: { not: null },
       season: { not: null }
     },
-    select: { season: true, matchDate: true },
-    distinct: ["season"],
-    orderBy: { matchDate: "desc" },
+    _count: { _all: true },
+    orderBy: [{ _max: { matchDate: "desc" } }, { season: "desc" }],
     take: 6
   });
-  const seasonCandidates = uniqueStrings([
-    ...seasonRows.map((row) => row.season).filter((season): season is string => Boolean(season && season !== input.currentSeason)),
-    ...seasonRows.map((row) => row.season).filter((season): season is string => Boolean(season === input.currentSeason))
-  ]);
+  // The aggregate is only an upper bound. Recheck after excluding season totals.
+  const seasons = seasonRows.flatMap(row => row.season && row._count._all >= minimumTrainingMatches ? [row.season] : []);
+  const seasonCandidates = [
+    ...seasons.filter(season => season !== input.currentSeason),
+    ...seasons.filter(season => season === input.currentSeason)
+  ];
 
   for (const trainingSeason of seasonCandidates) {
     const matches = await prisma.coreMatch.findMany({
@@ -83,7 +73,17 @@ async function buildFantasyProjectionCalibration(
         cancelled: false,
         matchDate: { not: null }
       },
-      include: { playerStats: true, teamStats: true },
+      select: {
+        status: true, matchDate: true, homeTeamId: true, awayTeamId: true, homeScore: true, awayScore: true,
+        teamStats: { select: { teamId: true, xg: true } },
+        playerStats: { select: {
+          matchId: true, playerId: true, teamId: true, opponentTeamId: true, isHome: true,
+          started: true, substitutedIn: true, minutes: true, position: true, rating: true,
+          goals: true, assists: true, yellowCards: true, redCards: true, saves: true, goalsConceded: true,
+          cleanSheet: true, xg: true, xgot: true, xa: true, shots: true, shotsOnTarget: true,
+          keyPasses: true, tacklesWon: true, interceptions: true, clearances: true, recoveries: true
+        } }
+      },
       orderBy: [{ matchDate: "asc" }, { id: "asc" }]
     });
     const competitionMatches = matches.filter((match) => match.status !== "SEASON_AGGREGATE");
@@ -103,8 +103,4 @@ async function buildFantasyProjectionCalibration(
   }
 
   return null;
-}
-
-function uniqueStrings(values: string[]) {
-  return [...new Set(values)];
 }

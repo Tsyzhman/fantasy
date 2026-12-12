@@ -6,12 +6,14 @@ import { prisma } from "@/lib/db";
 import { isFantasySquadLeague, macheteLeagueDisplayName } from "@/lib/leagues/display";
 import { FPL_PROVIDER } from "@/lib/providers/fpl";
 import { fantasyPlayerProjectionDetails } from "@/machete/squad-player-dto";
-import { parseFantasyHistorySettings } from "@/machete/squad-history";
+import { loadSnapshotProjectionDetails } from "@/machete/fantasy-player-pool-snapshots";
+import { fantasyHistorySettingsKey, parseFantasyHistorySettings } from "@/machete/squad-history";
 import { loadCachedFantasySquadPlayerPool } from "@/machete/squad_planner";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 export const GET = withApiHandler(async (request: Request) => {
   const auth = await requireApiUser();
   if (auth.response) return auth.response;
@@ -42,6 +44,12 @@ export const GET = withApiHandler(async (request: Request) => {
     select: { id: true }
   });
   if (!contest) return jsonError("CONTEST_NOT_SYNCED", "The selected fantasy provider contest is not synchronized yet.", 503);
+
+  const details = await loadSnapshotProjectionDetails(prisma, {
+    userId: auth.user.id, provider, contestId: contest.id, playerId: String(playerId),
+    snapshotId: params.get("snapshotId")?.trim() ?? null, historySettingsKey: fantasyHistorySettingsKey(historySettings)
+  });
+  if (details) return NextResponse.json(details, { headers: { "Cache-Control": "private, no-store" } });
 
   const displayName = macheteLeagueDisplayName({
     id: String(leagueSeason.leagueId),

@@ -36,8 +36,9 @@ export function toFantasyPlayerPoolListItem(
   return withoutRetiredFantasyForecasts(compact);
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 export function fantasyPlayerProjectionDetails(
-  player: FantasyPlannerPlayer
+  player: FantasyPlayerProjectionDetails
 ): FantasyPlayerProjectionDetails {
   return {
     playerId: player.playerId,

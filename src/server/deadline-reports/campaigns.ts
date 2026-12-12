@@ -214,7 +214,7 @@ export async function planDeadlineCampaigns(
               WHERE started."campaign_id" = unsent."campaign_id" AND started."user_id" = unsent."user_id"
                 AND started."report_kind" = unsent."report_kind" AND started."state" IN ('SENT', 'SENDING', 'DELIVERY_UNKNOWN')
             ) THEN 'CANCELLED' ELSE 'STALE' END,
-              "lease_token" = NULL, "lease_until" = NULL, "updated_at" = ${now}
+              "lease_token" = NULL, "lease_until" = NULL, "updated_at" = (${now}::timestamptz AT TIME ZONE 'UTC')
             WHERE unsent."campaign_id" = ${planned.id} AND unsent."state" IN ('PENDING', 'FAILED', 'STALE')
           `;
         }
@@ -281,11 +281,11 @@ export async function claimDueStageJob(prisma: PrismaClient, now: Date): Promise
   await prisma.$executeRaw`
     UPDATE "deadline_stage_jobs"
     SET "status" = CASE WHEN "attempts" < ${STAGE_MAX_ATTEMPTS} THEN 'QUEUED' ELSE 'FAILED' END,
-        "next_attempt_at" = ${now}, "lease_token" = NULL, "lease_until" = NULL,
-        "last_error" = 'STAGE_LEASE_EXPIRED', "updated_at" = ${now}
+        "next_attempt_at" = (${now}::timestamptz AT TIME ZONE 'UTC'), "lease_token" = NULL, "lease_until" = NULL,
+        "last_error" = 'STAGE_LEASE_EXPIRED', "updated_at" = (${now}::timestamptz AT TIME ZONE 'UTC')
     WHERE "id" IN (
       SELECT "id" FROM "deadline_stage_jobs"
-      WHERE "status" = 'RUNNING' AND "lease_until" < ${now}
+      WHERE "status" = 'RUNNING' AND "lease_until" < (${now}::timestamptz AT TIME ZONE 'UTC')
       LIMIT 500 FOR UPDATE SKIP LOCKED
     )
   `;
@@ -295,14 +295,14 @@ export async function claimDueStageJob(prisma: PrismaClient, now: Date): Promise
     UPDATE "deadline_stage_jobs"
     SET "status" = 'RUNNING',
         "lease_token" = ${token},
-        "lease_until" = ${leaseUntil},
+        "lease_until" = (${leaseUntil}::timestamptz AT TIME ZONE 'UTC'),
         "fence" = "fence" + 1,
         "attempts" = "attempts" + 1,
-        "started_at" = COALESCE("started_at", ${now}),
-        "updated_at" = ${now}
+        "started_at" = COALESCE("started_at", (${now}::timestamptz AT TIME ZONE 'UTC')),
+        "updated_at" = (${now}::timestamptz AT TIME ZONE 'UTC')
     WHERE "id" = (
       SELECT queued."id" FROM "deadline_stage_jobs" queued
-      WHERE queued."status" = 'QUEUED' AND queued."next_attempt_at" <= ${now} AND queued."due_at" <= ${now} AND queued."attempts" < ${STAGE_MAX_ATTEMPTS}
+      WHERE queued."status" = 'QUEUED' AND queued."next_attempt_at" <= (${now}::timestamptz AT TIME ZONE 'UTC') AND queued."due_at" <= (${now}::timestamptz AT TIME ZONE 'UTC') AND queued."attempts" < ${STAGE_MAX_ATTEMPTS}
         AND EXISTS (
           SELECT 1 FROM "deadline_campaigns" campaign
           WHERE campaign."id" = queued."campaign_id" AND campaign."input_version" = queued."input_version"

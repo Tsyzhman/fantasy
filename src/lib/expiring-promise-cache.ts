@@ -7,6 +7,7 @@ type CacheEntry<Value> = {
 export type ExpiringPromiseCacheOptions<Value> = {
   maxEntries?: number;
   maxBytes?: number;
+  cacheNull?: boolean;
   estimateBytes?: (value: Value) => number;
 };
 
@@ -27,6 +28,7 @@ export class ExpiringPromiseCache<Key, Value> {
   private readonly entries = new Map<Key, CacheEntry<Value>>();
   private readonly maxEntries: number;
   private readonly maxBytes: number;
+  private readonly cacheNull: boolean;
   private readonly estimateBytes: ((value: Value) => number) | undefined;
   private totalBytes = 0;
   private hits = 0;
@@ -44,6 +46,7 @@ export class ExpiringPromiseCache<Key, Value> {
       : maxEntriesOrOptions;
     this.maxEntries = options.maxEntries ?? 20;
     this.maxBytes = options.maxBytes ?? Number.POSITIVE_INFINITY;
+    this.cacheNull = options.cacheNull ?? true;
     this.estimateBytes = options.estimateBytes;
     if (!Number.isInteger(this.maxEntries) || this.maxEntries < 1) {
       throw new Error("ExpiringPromiseCache maxEntries must be a positive integer.");
@@ -79,6 +82,12 @@ export class ExpiringPromiseCache<Key, Value> {
           this.buildMs = elapsed;
           this.totalBuildMs += elapsed;
           if (this.entries.get(key) === entry) {
+            // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
+            // Share in-flight reads even when an empty result needs a retry.
+            if (value === null && !this.cacheNull) {
+              this.entries.delete(key);
+              return value;
+            }
             const bytes = this.estimatedValueBytes(value);
             entry.bytes = bytes;
             this.totalBytes += bytes;

@@ -1,0 +1,5 @@
+{
+  "mode": "online",
+  "sqlSha256": "ba20a666adc73d94c1b154d6b58c4f260fbd318631a7046fef29ab8699149269",
+  "compatibility": "Nullable JSONB without a default or backfill. The old web and worker can keep reading and inserting compact payloads. Missing details use the existing calculation path until normal snapshot refresh."
+}

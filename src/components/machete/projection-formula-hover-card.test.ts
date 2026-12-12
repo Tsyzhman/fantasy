@@ -5,6 +5,19 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ProjectionDetailsBody, projectionFormulaDetailsHref } from "./ProjectionFormulaHoverCard";
+import { projectionSourceForSnapshot } from "./FantasySquadPlanner";
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("background refresh changes the projection cache key and retains the selected scope", () => {
+  const source = "/api/machete/squads?leagueId=48&season=2026%2F2027&snapshotId=first&historyWindow=LAST_5";
+  const updated = projectionSourceForSnapshot(source, "second");
+  assert.equal(projectionSourceForSnapshot(source, "first"), source);
+  assert.notEqual(projectionFormulaDetailsHref(updated, "7"), projectionFormulaDetailsHref(source, "7"));
+  const details = new URL(projectionFormulaDetailsHref(updated, "7")!, "https://fantasy.local");
+  assert.deepEqual(details.searchParams.getAll("snapshotId"), ["second"]);
+  assert.equal(details.searchParams.get("leagueId"), "48");
+  assert.equal(details.searchParams.get("historyWindow"), "LAST_5");
+});
 
 test("projection detail URL preserves history filters and drops squad state", () => {
   const href = projectionFormulaDetailsHref(

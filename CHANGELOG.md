@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.34 - 2026-12-12
+
+- Read standard Sports.ru projection breakdowns from the displayed player snapshot and keep the compact list separate. Older snapshots and personal formulas retain the existing calculation path.
+- Limit the football calibration cache to 32 entries and load only the statistics used in training.
+- Bound KHL history reads in PostgreSQL and compute rolling forecasts from eligible matches without rebuilding player cards.
+- Write KHL workbook rows incrementally to reduce memory use during exports.
+- Interpret deadline jobs and Telegram delivery leases in UTC across PostgreSQL session time zones.
+
 ## 0.4.33 - 2026-12-11
 
 - Restore verified SorareInside lineups when a current club roster is missing an active player found in another competition or a recent match.

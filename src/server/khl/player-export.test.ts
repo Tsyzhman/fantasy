@@ -23,7 +23,12 @@ test('XLSX contains all 603 unique players on each period sheet, real numbers, m
   assert.equal(new Set(sheet.getColumn(1).values.slice(2)).size,603);
   assert.equal(sheet.getCell('A604').value,'player-602');
  }
+ // @spec spec://modules/khl/FEAT-012-khl-squad#table
  const sheet=book.getWorksheet('Игроки')!;
+ assert.equal(sheet.views[0].state,'frozen');
+ assert.equal(sheet.getCell('M2').numFmt,'0.##%');
+ assert.ok(sheet.getCell('F1').note);
+ assert.ok(sheet.autoFilter);
  assert.equal(sheet.getCell('B2').value,'=SUM(A1:A2)');assert.equal(sheet.getCell('B2').type,ExcelJS.ValueType.String);
  assert.equal(sheet.getCell('F2').value,6.123456);assert.equal(sheet.getCell('F2').numFmt,'0.##');assert.equal(sheet.getCell('H2').value,null);
  const season=book.getWorksheet('Текущий сезон')!;

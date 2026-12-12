@@ -266,6 +266,14 @@ function playerPoolSnapshotIdFromHref(href: string | undefined) {
   }
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+export function projectionSourceForSnapshot(href: string | undefined, snapshotId: string | null) {
+  if (!href || !snapshotId || playerPoolSnapshotIdFromHref(href) === snapshotId) return href;
+  const url = new URL(href, "https://fantasy.local");
+  url.searchParams.set("snapshotId", snapshotId);
+  return `${url.pathname}?${url.searchParams.toString()}`;
+}
+
 function playerPoolSnapshotStatusHref(href: string) {
   try {
     const source = new URL(href, "https://fantasy.local");
@@ -422,6 +430,13 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   const leagueNavigationPending = Boolean(pendingLeagueId && pendingLeagueId !== leagueId);
   const [appliedHistorySettings, setAppliedHistorySettings] = useState(historySettings);
   const [playerPoolRequestHref, setPlayerPoolRequestHref] = useState(playerPoolHref);
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
+  // Pin tooltip requests to the rendered rows, without restarting pagination.
+  const [projectionSnapshotId, setProjectionSnapshotId] = useState(() => playerPoolSnapshotIdFromHref(playerPoolHref));
+  const projectionDetailsSourceHref = useMemo(
+    () => projectionSourceForSnapshot(playerPoolRequestHref, projectionSnapshotId),
+    [playerPoolRequestHref, projectionSnapshotId]
+  );
   const [activeRoundOffset, setActiveRoundOffset] = useState(0);
   const activeRoundId = rounds[activeRoundOffset]?.id;
   const transferRound = useMemo(
@@ -916,6 +931,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         const detailPlayersForRender = accumulatedDetailPlayers;
         const batchCalendar = parseFantasyFixtureCalendar(payload.fixtureCalendar);
         startPlayerPoolTransition(() => {
+          if (effectivePageInfo.stage === "DETAILS") setProjectionSnapshotId(effectivePageInfo.snapshotId);
           if (batchCalendar) {
             fixtureCalendarRef.current = batchCalendar;
             fixtureCalendarSnapshotIdRef.current = pinnedSnapshotId;
@@ -1059,6 +1075,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         }
         if (cancelled || refreshedPlayers.length === 0) return;
         startPlayerPoolTransition(() => {
+          setProjectionSnapshotId(targetSnapshotId);
           setSourcePlayers((current) => {
             const merged = mergeFantasyPlayerPools(current, refreshedPlayers);
             sourcePlayersRef.current = merged;
@@ -1162,6 +1179,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     const poolUrl = new URL(playerPoolHref, window.location.origin);
     applyFantasyHistorySearchParams(poolUrl.searchParams, nextSettings);
     poolUrl.searchParams.delete("snapshotId");
+    setProjectionSnapshotId(null);
     activePlayerPoolSnapshotIdRef.current = null;
     playerPoolInitialLoadCompleteRef.current = false;
     setPlayerPoolRequestHref(`${poolUrl.pathname}?${poolUrl.searchParams.toString()}`);
@@ -2768,7 +2786,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                   onAdd={replacePlayerFromPool}
                   onRemove={removePlayer}
                   replacementSource={poolReplacementSource}
-                  projectionDetailsSourceHref={playerPoolRequestHref}
+                  projectionDetailsSourceHref={projectionDetailsSourceHref}
                   detailedFormulaTooltips={detailedFormulaTooltips}
                   initialVisibleColumns={initialVisiblePlayerPoolColumns}
                   initialColumnWidths={initialPlayerPoolColumnWidths}

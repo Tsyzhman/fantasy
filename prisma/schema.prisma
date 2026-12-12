@@ -2566,11 +2566,13 @@ model FantasyPlayerPoolSnapshot {
 }
 
 model FantasyPlayerPoolSnapshotPlayer {
-  id         String   @id @default(cuid())
-  snapshotId String   @map("snapshot_id")
-  playerId   String   @map("player_id")
-  payload    Json
-  createdAt  DateTime @default(now()) @map("created_at")
+  id                String   @id @default(cuid())
+  snapshotId        String   @map("snapshot_id")
+  playerId          String   @map("player_id")
+  payload           Json
+  /// @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
+  projectionDetails Json?    @map("projection_details")
+  createdAt         DateTime @default(now()) @map("created_at")
 
   snapshot FantasyPlayerPoolSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
 

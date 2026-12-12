@@ -16,7 +16,10 @@ import { defaultFantasyHistorySettings, fantasyHistorySettingsKey } from "@/mach
 import { withoutRetiredFantasyForecasts } from "@/machete/retired-fantasy-forecasts";
 import { parseFantasyFixtureCalendar } from "@/machete/squad-fixture-calendar";
 import { COMPONENT_PROJECTION_VERSION } from "@/machete/squad-projection";
-import { toFantasyPlayerPoolListItem, type FantasyPlayerPoolListItem } from "@/machete/squad-player-dto";
+import {
+  fantasyPlayerProjectionDetails, toFantasyPlayerPoolListItem,
+  type FantasyPlayerPoolListItem, type FantasyPlayerProjectionDetails
+} from "@/machete/squad-player-dto";
 import { sportsRuTransferRules } from "@/machete/squad_logic";
 import {
   loadFantasySquadPlannerData,
@@ -129,6 +132,7 @@ export async function refreshFantasyPlayerPoolSnapshots(
   return result;
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 export async function buildAndPublishFantasyPlayerPoolSnapshot(
   prisma: PrismaClient,
   scope: SnapshotScope,
@@ -155,7 +159,7 @@ export async function buildAndPublishFantasyPlayerPoolSnapshot(
       throw new Error("Starting XI changed while CURRENT_XI was being calculated; stale revision was not published.");
     }
 
-    const players = data.players.map(toFantasyPlayerPoolListItem);
+    const players = data.players.map(snapshotPlayer);
     if (players.length === 0) throw new Error("The planner returned an empty player pool.");
     const dataFreshness = await loadFantasyPlayerPoolDataFreshness(prisma, scope.league);
     return publishFullFantasyPlayerPoolSnapshot(prisma, {
@@ -285,7 +289,7 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
   const teamIds = new Set(changedTeamIds.map(String));
   const players = data.players
     .filter((player) => Boolean(player.teamId && teamIds.has(player.teamId)))
-    .map(toFantasyPlayerPoolListItem);
+    .map(snapshotPlayer);
   if (players.length === 0) {
     throw new Error(`The planner returned no players for teams ${[...teamIds].join(", ")}.`);
   }
@@ -357,6 +361,31 @@ export async function loadFantasyPlayerPoolSnapshotPlayers(
       return player ? [player] : [];
     })
   };
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+export async function loadSnapshotProjectionDetails(
+  prisma: PrismaClient,
+  input: {
+    userId: string; provider: string; contestId: string; historySettingsKey: string;
+    snapshotId: string | null; playerId: string;
+  }
+): Promise<FantasyPlayerProjectionDetails | null> {
+  if (input.provider !== "SPORTS_RU" || !input.snapshotId || input.snapshotId.length > 128) return null;
+  if (!await userCanUseCurrentXiFantasyPlayerPoolSnapshot(prisma, input.userId, input.historySettingsKey)) return null;
+  const row = await prisma.fantasyPlayerPoolSnapshotPlayer.findUnique({
+    where: {
+      snapshotId_playerId: { snapshotId: input.snapshotId, playerId: input.playerId },
+      snapshot: {
+        provider: input.provider, contestId: input.contestId, historySettingsKey: input.historySettingsKey,
+        variant: FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI, status: FANTASY_PLAYER_POOL_SNAPSHOT_STATUS_READY
+      }
+    },
+    select: { projectionDetails: true }
+  });
+  const details = row?.projectionDetails;
+  if (!details || typeof details !== "object" || Array.isArray(details) || details.playerId !== input.playerId) return null;
+  return fantasyPlayerProjectionDetails(details as unknown as FantasyPlayerProjectionDetails);
 }
 
 export async function userCanUseCurrentXiFantasyPlayerPoolSnapshot(
@@ -534,20 +563,60 @@ async function requireCurrentProviderSchedule(tx: Prisma.TransactionClient, scop
   }
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+function snapshotPlayer(player: FantasySquadPlannerData["players"][number]) {
+  return { payload: toFantasyPlayerPoolListItem(player), details: fantasyPlayerProjectionDetails(player) };
+}
+
+type SnapshotPlayer = ReturnType<typeof snapshotPlayer>;
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+export async function insertSnapshotPlayers(
+  tx: Prisma.TransactionClient,
+  snapshotId: string,
+  players: readonly SnapshotPlayer[],
+  copy?: { previousSnapshotId: string; teamIds: string[] }
+) {
+  if (copy) {
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO "fantasy_player_pool_snapshot_players" ("id", "snapshot_id", "player_id", "payload", "projection_details", "created_at")
+      SELECT ${snapshotId} || ':' || previous."player_id", ${snapshotId}, previous."player_id", previous."payload", previous."projection_details", NOW()
+      FROM "fantasy_player_pool_snapshot_players" AS previous
+      WHERE previous."snapshot_id" = ${copy.previousSnapshotId}
+        AND COALESCE(previous."payload"->>'teamId', '') NOT IN (${Prisma.join(copy.teamIds)})
+    `);
+  }
+  // Keep the temporary serialized copy bounded during full and team refreshes.
+  const batchSize = 64;
+  for (let i = 0; i < players.length; i += batchSize) {
+    await tx.fantasyPlayerPoolSnapshotPlayer.createMany({
+      data: players.slice(i, i + batchSize).map(({ payload, details }) => ({
+        id: `${snapshotId}:${payload.playerId}`, snapshotId, playerId: payload.playerId,
+        payload: jsonInput(payload), projectionDetails: jsonInput(details)
+      }))
+    });
+  }
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 async function publishFullFantasyPlayerPoolSnapshot(
   prisma: PrismaClient,
   input: {
     scope: SnapshotScope;
     variant: FantasyPlayerPoolSnapshotVariant;
     sourceXiRevision: string | null;
-    players: FantasyPlayerPoolListItem[];
+    players: SnapshotPlayer[];
     metadata: FantasyPlayerPoolSnapshotMetadata;
   }
 ) {
   const calculatedAt = new Date();
-  // JSON serialization already normalizes the payload; parsing it into a full
-  // second player pool before serializing again only duplicates the working set.
-  const payloadHash = createHash("sha256").update(JSON.stringify(input.players)).digest("hex");
+  // Preserve the hash of the compact JSON array without a full-pool string.
+  const digest = createHash("sha256").update("[");
+  input.players.forEach(({ payload }, index) => {
+    if (index) digest.update(",");
+    digest.update(JSON.stringify(payload));
+  });
+  const payloadHash = digest.update("]").digest("hex");
   const snapshotId = randomUUID();
   const revision = `${calculatedAt.toISOString()}:${payloadHash.slice(0, 16)}`;
   const snapshot = await prisma.$transaction(async (tx) => {
@@ -575,20 +644,14 @@ async function publishFullFantasyPlayerPoolSnapshot(
         calculatedAt
       }
     });
-    await tx.fantasyPlayerPoolSnapshotPlayer.createMany({
-      data: input.players.map((player) => ({
-        id: `${snapshotId}:${player.playerId}`,
-        snapshotId,
-        playerId: player.playerId,
-        payload: jsonInput(player)
-      }))
-    });
+    await insertSnapshotPlayers(tx, snapshotId, input.players);
     await pruneFantasyPlayerPoolSnapshotRevisions(tx, input.scope.contestId, input.variant);
     return created;
   }, { maxWait: 10_000, timeout: publishTransactionTimeoutMs });
   return snapshot;
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 async function publishIncrementalTeamsFantasyPlayerPoolSnapshot(
   prisma: PrismaClient,
   input: {
@@ -597,7 +660,7 @@ async function publishIncrementalTeamsFantasyPlayerPoolSnapshot(
     variant: typeof FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI;
     sourceXiRevision: string;
     teamIds: string[];
-    players: FantasyPlayerPoolListItem[];
+    players: SnapshotPlayer[];
     metadata: FantasyPlayerPoolSnapshotMetadata;
   }
 ) {
@@ -643,20 +706,8 @@ async function publishIncrementalTeamsFantasyPlayerPoolSnapshot(
         calculatedAt
       }
     });
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "fantasy_player_pool_snapshot_players" ("id", "snapshot_id", "player_id", "payload", "created_at")
-      SELECT ${snapshotId} || ':' || previous."player_id", ${snapshotId}, previous."player_id", previous."payload", NOW()
-      FROM "fantasy_player_pool_snapshot_players" AS previous
-      WHERE previous."snapshot_id" = ${input.previousSnapshotId}
-        AND COALESCE(previous."payload"->>'teamId', '') NOT IN (${Prisma.join(input.teamIds)})
-    `);
-    await tx.fantasyPlayerPoolSnapshotPlayer.createMany({
-      data: input.players.map((player) => ({
-        id: `${snapshotId}:${player.playerId}`,
-        snapshotId,
-        playerId: player.playerId,
-        payload: jsonInput(player)
-      }))
+    await insertSnapshotPlayers(tx, snapshotId, input.players, {
+      previousSnapshotId: input.previousSnapshotId, teamIds: input.teamIds
     });
     const playersCount = await tx.fantasyPlayerPoolSnapshotPlayer.count({ where: { snapshotId } });
     const updated = await tx.fantasyPlayerPoolSnapshot.update({
