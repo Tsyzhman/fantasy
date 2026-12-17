@@ -137,7 +137,10 @@ stage with its own parent ID may match via the existing canonical league rules
 when the provider's country, name and stage identity agree. A match page
 does not attest to the league calendar or current squad. Keep discovery errors
 and known-ID outcomes separate, including missing protocols and postponements.
-When a verified final contains a standard lineup without individual statistics,
+When a match page or verified fixture establishes both clubs, reject a third
+team or opponent in the statistics before any write. Preserve the existing
+placeholder behavior for legacy flat imports without a match header.
+When a verified final contains a standard or simple lineup without individual statistics,
 record both verified team sheets separately in recovery evidence. Keep unknown
 player IDs null. Do not infer minutes, ratings, current memberships or complete
 statistics from a starter or substitute listing. A match data 404 with a stale

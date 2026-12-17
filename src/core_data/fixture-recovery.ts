@@ -33,7 +33,9 @@ function reportedLineup(page: unknown) {
   const data = asRecord(page);
   const general = asRecord(data.general);
   const lineup = asRecord(asRecord(data.content).lineup);
-  if (lineup.lineupType !== "standard" || !general.matchId || String(lineup.matchId) !== String(general.matchId)) return null;
+  if (asRecord(asRecord(data.header).status).finished !== true ||
+      (lineup.lineupType !== "standard" && lineup.lineupType !== "simple") ||
+      !general.matchId || String(lineup.matchId) !== String(general.matchId)) return null;
   const seen = new Set<number>();
   const ids = (players: unknown[]) => players.map(entry => {
     const raw = asRecord(entry).id;

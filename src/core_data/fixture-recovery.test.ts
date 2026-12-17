@@ -8,7 +8,7 @@ import { syncMissingFotMobPlayerSeasonArchives } from "@/providers/fotmob/sync-p
 import { disputedKickoff, protocolCounts, verifyKnownFixture, verifyReplacement, type KnownFixture } from "./fixture-recovery";
 import { buildIncrementalScopes } from "./ingestion-jobs";
 import { parse_payload, parse_shots } from "./parsers";
-import { supersededLiveShots } from "./ingestion";
+import { persist_match_payload, supersededLiveShots } from "./ingestion";
 
 const utcTime = new Date("2026-12-12T19:00Z");
 const row: KnownFixture = {
@@ -26,11 +26,13 @@ test("verified team sheets remain separate from player statistics and suppress a
     id, starters: Array.from({ length: 11 }, (_, i) => ({ id: id * 100 + i })), subs: [{ id: 0, optaId: "789" }]
   });
   const sheet = { lineupType: "standard", matchId: 12, homeTeam: team(101), awayTeam: team(102) };
-  const inspect = (lineup: typeof sheet) => protocolCounts({ ...page, content: { lineup } });
+  const inspect = (lineup: typeof sheet) => protocolCounts({ ...page, header: { ...page.header, status: { finished: true } }, content: { lineup } });
   const actual = inspect(sheet);
   assert.equal(actual.players, 0);
   assert.deepEqual(actual.lineup_without_stats?.[0].substitutes, [null]);
   assert.equal(actual.lineup_without_stats?.[1].starters[2], 10202);
+  assert.equal(inspect({ ...sheet, lineupType: "simple" }).lineup_without_stats?.[0].starters.length, 11);
+  assert.equal(protocolCounts({ ...page, content: { lineup: sheet } }).lineup_without_stats, null);
   assert.equal(inspect({ ...sheet, lineupType: "predicted" }).lineup_without_stats, null);
   assert.equal(inspect({ ...sheet, matchId: 88 }).lineup_without_stats, null);
   assert.equal(inspect({ ...sheet, awayTeam: team(101) }).lineup_without_stats, null);
@@ -95,6 +97,17 @@ test("final protocols match by UTC date even after a delayed kickoff, never acro
   assert.throws(() => verifyKnownFixture({ ...final, homeScore: 3 }, actual), /score/);
   assert.throws(() => verifyKnownFixture({ ...final, finished: false }, actual), /status/);
   assert.throws(() => verifyKnownFixture({ ...final, homeTeamId: 102n, awayTeamId: 101n }, actual), /teams/);
+});
+
+test("match imports reject a third club in player statistics before any write", async () => {
+  const payload = { ...page, content: { playerStats: {
+    "4901": { id: 4901, name: "Away player", teamId: 5906, minutes: 90 }
+  } } };
+  assert.equal(parse_payload(payload).playerStats[0].teamId, 5906n);
+  for (const expectedFixture of [undefined, row]) {
+    await assert.rejects(persist_match_payload({} as PrismaClient, payload, { expectedFixture }),
+      /contains statistics for unrelated team 5906/);
+  }
 });
 
 test("a finished but shallow page cannot displace Sports.ru", () => {

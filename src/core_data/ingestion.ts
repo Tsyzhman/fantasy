@@ -295,6 +295,23 @@ export async function persist_match_payload(
   };
 
   const normalized = normalizeParsedMatchPayloadLinks(enriched);
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+  // A positive but unrelated provider ID must not create a third club or
+  // cross-contaminate player histories. Missing IDs remain unknown.
+  const { homeTeamId, awayTeamId } = normalized.parsed.match;
+  // Legacy flat imports can carry unresolved placeholder links. Only
+  // match pages and verified fixtures establish an authoritative pair.
+  const headerTeams = asRecord(asRecord(canonicalPayload).header).teams;
+  const hasPair = Array.isArray(headerTeams) && headerTeams.length === 2;
+  if ((options.expectedFixture || hasPair) && homeTeamId && awayTeamId) {
+    for (const stat of [...normalized.parsed.teamStats, ...normalized.parsed.playerStats]) {
+      for (const club of [stat.teamId, stat.opponentTeamId]) {
+        if (club && club !== homeTeamId && club !== awayTeamId) {
+          throw new Error(`FotMob match ${matchId} contains statistics for unrelated team ${club}`);
+        }
+      }
+    }
+  }
   if (options.expectedFixture) {
     const { provisional: _provisional, ...verified } = verifyKnownFixture(options.expectedFixture, canonicalPayload);
     Object.assign(normalized.parsed.match, verified);
