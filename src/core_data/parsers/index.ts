@@ -1,6 +1,7 @@
 import { firstKnownPlayerName } from "@/lib/players/display-name";
 import { extract_match_shots } from "@/providers/fotmob/shots";
 import { extract_team_match_stats } from "@/providers/fotmob/team-match-stats";
+import { reportedLineup } from "../fixture-recovery";
 
 import {
   asRecord,
@@ -177,16 +178,30 @@ export function parse_team_stats(payload: unknown): TeamMatchStatsData[] {
     }));
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export function parse_player_stats(payload: unknown): PlayerMatchStatsData[] {
   const match = parse_match_metadata(payload);
   const teams = extractTeams(payload);
+  const sheet = reportedLineup(rawPayloadFromDetails(payload));
+  const listedTeam = new Map<bigint, bigint>();
+  if (sheet && match.homeTeamId && match.awayTeamId && match.homeTeamId !== match.awayTeamId &&
+      sheet[0].team === String(match.homeTeamId) && sheet[1].team === String(match.awayTeamId)) {
+    for (const side of sheet) {
+      for (const id of [...side.starters, ...side.substitutes]) {
+        if (id !== null) listedTeam.set(BigInt(id), BigInt(side.team));
+      }
+    }
+  }
 
   return directPlayerStats(payload)
     .map((value): PlayerMatchStatsData | null => {
       const stat = asRecord(value);
       const playerId = sourceIdToBigInt(firstString(stat.playerId, stat.player_id, stat.id), "player");
       if (!playerId) return null;
-      const teamId = sourceIdToBigInt(firstString(stat.teamId, stat.team_id, stat._teamId, asRecord(stat.team).id), "team");
+      const reportedTeam = sourceIdToBigInt(firstString(stat.teamId, stat.team_id, stat._teamId, asRecord(stat.team).id), "team");
+      // Some finals return 0 for an entire club despite an identified team
+      // sheet. Recover only the same positive ID, never a name or Opta key.
+      const teamId = reportedTeam === 0n ? listedTeam.get(playerId) ?? null : reportedTeam;
       const isHome = teamId !== null && teams.home?.id === teamId ? true : teamId !== null && teams.away?.id === teamId ? false : null;
       const opponentTeamId = teamId !== null && teams.home?.id === teamId ? teams.away?.id ?? null : teamId !== null && teams.away?.id === teamId ? teams.home?.id ?? null : null;
 

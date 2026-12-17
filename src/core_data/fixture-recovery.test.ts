@@ -36,8 +36,16 @@ test("verified team sheets remain separate from player statistics and suppress a
   assert.equal(inspect({ ...sheet, lineupType: "predicted" }).lineup_without_stats, null);
   assert.equal(inspect({ ...sheet, matchId: 88 }).lineup_without_stats, null);
   assert.equal(inspect({ ...sheet, awayTeam: team(101) }).lineup_without_stats, null);
+  const parseTeam = (teamId: number) => parse_payload({ ...page,
+    header: { ...page.header, status: { started: true, finished: true } },
+    content: { lineup: sheet, playerStats: { "10100": { id: 10100, name: "Player", teamId, minutes: 81 } } }
+  }).playerStats[0];
+  assert.equal(parseTeam(0).teamId, 101n);
+  assert.equal(parseTeam(0).opponentTeamId, 102n);
+  assert.equal(parseTeam(5906).teamId, 5906n);
   sheet.awayTeam.starters[0].id = sheet.homeTeam.starters[0].id;
   assert.equal(inspect(sheet).lineup_without_stats, null);
+  assert.equal(parseTeam(0).teamId, null);
 });
 
 test("linked calendars trigger a recheck for a different date even if the hour is unknown", () => {

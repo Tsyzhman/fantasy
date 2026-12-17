@@ -140,6 +140,9 @@ and known-ID outcomes separate, including missing protocols and postponements.
 When a match page or verified fixture establishes both clubs, reject a third
 team or opponent in the statistics before any write. Preserve the existing
 placeholder behavior for legacy flat imports without a match header.
+A zero team ID in player statistics may be resolved from a verified final
+team sheet for the same positive player ID listed once. A positive conflicting
+club ID remains an error.
 When a verified final contains a standard or simple lineup without individual statistics,
 record both verified team sheets separately in recovery evidence. Keep unknown
 player IDs null. Do not infer minutes, ratings, current memberships or complete

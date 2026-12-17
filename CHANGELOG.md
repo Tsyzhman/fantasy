@@ -5,6 +5,7 @@
 - Handle a stale FotMob homepage after a deployment. On a match data 404, verify the same match page and its changed build before caching it. Access denials and rate limits remain terminal.
 - Retain confirmed team sheets in recovery evidence separately from missing individual performances and scores.
 - Reject statistics attributed to a third club before updating a match or its players.
+- Resolve a zero club ID from an unambiguous player ID on the same verified final team sheet.
 
 ## 0.4.36 - 2026-12-17
 

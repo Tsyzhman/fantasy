@@ -29,7 +29,7 @@ export type RecoveryEvidence = {
 
 // A team sheet without playerStats is evidence of a lineup, not of minutes,
 // a season roster or a complete performance. Never use an Opta key as an ID.
-function reportedLineup(page: unknown) {
+export function reportedLineup(page: unknown) {
   const data = asRecord(page);
   const general = asRecord(data.general);
   const lineup = asRecord(asRecord(data.content).lineup);
