@@ -10,6 +10,7 @@ import { GET as history } from "@/app/api/players/[snapshotId]/stats/route";
 import { persist_match_payload } from "@/core_data/ingestion";
 import { prisma } from "@/lib/db";
 import { createAgentKey, revokeAgentKey } from "@/server/agent-api/keys";
+import { storeHistoricDetail } from "./history";
 
 after(() => prisma.$disconnect());
 
@@ -66,6 +67,14 @@ test("REST reads the full retained protocol by FotMob IDs with separate scope, n
   for (let i = 0; i < 2; i++) await persist_match_payload(prisma, page, { season, leagueId: BigInt(league) });
   assert.equal(await prisma.rawMatchPayload.count({ where: { matchId: BigInt(mid) } }), 0);
   assert.equal(await prisma.matchPlayerDetail.count({ where: { matchId: BigInt(mid) } }), 1);
+  await prisma.$transaction(async tx => {
+    await tx.$executeRaw`SET LOCAL TIME ZONE 'Europe/Moscow'`;
+    const saved = await tx.coreMatch.findUniqueOrThrow({ where: { id: BigInt(mid) } });
+    const incoming = { matchId: saved.id, players: {}, finished: true, round: "other" };
+    assert.equal(await storeHistoricDetail(tx, { ...saved, updatedAt: new Date(+saved.updatedAt - 1) }, incoming), null);
+    const retained = await storeHistoricDetail(tx, saved, incoming);
+    assert.equal(retained?.round, "3");
+  });
   await prisma.leagueSeason.update({ where: { leagueId_season: { leagueId: BigInt(league), season } }, data: { isCurrent: true } });
   const create = (offset: number, status: string) => prisma.coreMatch.create({
     data: { id: BigInt(mid + offset), leagueId: BigInt(league), season, round: "4", status,

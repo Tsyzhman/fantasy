@@ -1,5 +1,5 @@
 /** @spec spec://modules/agents/FEAT-016-personal-agent-api#football-stats */
-import type { MatchPlayerDetail } from "@prisma/client";
+import type { MatchPlayerDetail, Prisma } from "@prisma/client";
 import { createFotMobClient } from "@/core_data/fotmob_client";
 import { type KnownFixture } from "@/core_data/fixture-recovery";
 import { verifiedHistoricDetail } from "@/core_data/player-detail";
@@ -16,16 +16,25 @@ async function recover(match: HistoryInput) {
   const page = await client.getKnownMatchPage!(String(match.id));
   const detail = verifiedHistoricDetail(match, match.playerStats, page);
   if (!detail) return null;
-  // Do not hold a database connection while contacting the provider. Recheck
-  // the exact fixture revision before attaching data, and let ingestion win.
-  return prisma.$transaction(async tx => {
-    const locked = await tx.$queryRaw<{ id: bigint }[]>`
-      SELECT id FROM matches WHERE id = ${match.id} AND updated_at = ${match.updatedAt}
-        AND finished AND NOT cancelled FOR SHARE`;
-    if (!locked.length) return null;
-    await tx.matchPlayerDetail.createMany({ data: [detail], skipDuplicates: true });
-    return tx.matchPlayerDetail.findUnique({ where: { matchId: match.id } });
+  return prisma.$transaction(tx => storeHistoricDetail(tx, match, detail));
+}
+
+/** @spec spec://modules/agents/FEAT-016-personal-agent-api#football-stats */
+export async function storeHistoricDetail(tx: Prisma.TransactionClient, match: Pick<KnownFixture, "id" | "updatedAt">,
+  detail: NonNullable<ReturnType<typeof verifiedHistoricDetail>>) {
+  // Prisma binds Date as timestamptz, while updated_at stores UTC without
+  // a zone. Compare the exact revision after the network request.
+  if (detail.matchId !== match.id || !detail.finished) return null;
+  const locked = await tx.$queryRaw<{ id: bigint }[]>`
+    SELECT id FROM matches WHERE id = ${match.id} AND updated_at = (${match.updatedAt} AT TIME ZONE 'UTC')
+      AND finished AND NOT cancelled FOR SHARE`;
+  if (!locked.length) return null;
+  // Never replace a final that ingestion published while the request ran.
+  await tx.matchPlayerDetail.updateMany({
+    where: { matchId: match.id, finished: false }, data: { ...detail, fetchedAt: new Date() }
   });
+  await tx.matchPlayerDetail.createMany({ data: [detail], skipDuplicates: true });
+  return tx.matchPlayerDetail.findUnique({ where: { matchId: match.id } });
 }
 
 // Only the individual match endpoint may repair a previously retired final.

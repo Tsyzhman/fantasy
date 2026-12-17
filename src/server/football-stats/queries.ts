@@ -154,7 +154,7 @@ export async function calendar(input: Input) {
 export async function singleMatch(input: Input) {
   const row = await prisma.coreMatch.findFirst({ where: { ...visible, id: id(input.matchId) }, select: protocol() });
   if (!row) missing("Match");
-  if (!row.playerDetail && row.finished && !row.cancelled) row.playerDetail = await restoreDetail(row);
+  if (!row.playerDetail?.finished && row.finished && !row.cancelled) row.playerDetail = await restoreDetail(row);
   return matchResult(row);
 }
 
