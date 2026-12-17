@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.37 - 2026-12-17
+
+- Handle a stale FotMob homepage after a deployment. On a match data 404, verify the same match page and its changed build before caching it. Access denials and rate limits remain terminal.
+- Retain confirmed team sheets in recovery evidence separately from missing individual performances and scores.
+
 ## 0.4.36 - 2026-12-17
 
 - Accept a same-day kickoff delay when verified FotMob and Sports.ru finals agree on the match identity, competition, teams and score. Keep the actual time and preserve deadline precision.

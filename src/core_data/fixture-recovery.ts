@@ -20,19 +20,48 @@ export type RecoveryEvidence = {
   promoted_sports: string[];
   // Counts advertised in the original protocol, for reconciliation against
   // normalized rows after the raw final payload has been retired.
-  protocol_counts: Record<string, { players: number; shots: number | null; events: number | null }>;
+  protocol_counts: Record<string, ReturnType<typeof protocolCounts>>;
   fixture_only: string[];
   provisional: string[];
   unresolved: string[];
   failed: { id: string; reason: string }[];
 };
 
+// A team sheet without playerStats is evidence of a lineup, not of minutes,
+// a season roster or a complete performance. Never use an Opta key as an ID.
+function reportedLineup(page: unknown) {
+  const data = asRecord(page);
+  const general = asRecord(data.general);
+  const lineup = asRecord(asRecord(data.content).lineup);
+  if (lineup.lineupType !== "standard" || !general.matchId || String(lineup.matchId) !== String(general.matchId)) return null;
+  const seen = new Set<number>();
+  const ids = (players: unknown[]) => players.map(entry => {
+    const raw = asRecord(entry).id;
+    const id = typeof raw === "number" || (typeof raw === "string" && /^[1-9]\d*$/.test(raw)) ? Number(raw) : 0;
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    seen.add(id);
+    return id;
+  });
+  const sides = [];
+  for (const key of ["homeTeam", "awayTeam"]) {
+    const side = asRecord(lineup[key]);
+    if (!side.id || String(side.id) !== String(asRecord(general[key]).id) ||
+        !Array.isArray(side.starters) || side.starters.length !== 11 ||
+        !Array.isArray(side.subs) || side.subs.length > 40) return null;
+    sides.push({ team: String(side.id), starters: ids(side.starters), substitutes: ids(side.subs) });
+  }
+  const linked = sides.flatMap(side => [...side.starters, ...side.substitutes]).filter(id => id !== null);
+  return seen.size === linked.length ? sides : null;
+}
+
 export function protocolCounts(page: unknown) {
   const content = asRecord(asRecord(page).content);
   const shots = asRecord(content.shotmap).shots;
   const events = asRecord(asRecord(content.matchFacts).events).events;
+  const players = Object.keys(asRecord(content.playerStats)).length;
   return {
-    players: Object.keys(asRecord(content.playerStats)).length,
+    players,
+    lineup_without_stats: players === 0 ? reportedLineup(page) : null,
     shots: Array.isArray(shots) ? shots.length : null,
     events: Array.isArray(events) ? events.length : null
   };

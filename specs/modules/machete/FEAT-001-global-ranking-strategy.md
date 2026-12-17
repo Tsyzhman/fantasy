@@ -137,6 +137,12 @@ stage with its own parent ID may match via the existing canonical league rules
 when the provider's country, name and stage identity agree. A match page
 does not attest to the league calendar or current squad. Keep discovery errors
 and known-ID outcomes separate, including missing protocols and postponements.
+When a verified final contains a standard lineup without individual statistics,
+record both verified team sheets separately in recovery evidence. Keep unknown
+player IDs null. Do not infer minutes, ratings, current memberships or complete
+statistics from a starter or substitute listing. A match data 404 with a stale
+homepage can use the same rendered page only after verifying its new build,
+route, requested ID and detailed content. Access denials never trigger this path.
 Only a verified final protocol with both teams and playing lineups may replace
 Sports.ru statistics atomically. For two final results require the same match ID,
 league, season, oriented teams, score and UTC calendar date. A delayed kickoff

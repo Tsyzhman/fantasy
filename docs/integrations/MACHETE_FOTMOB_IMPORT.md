@@ -97,8 +97,13 @@ as part of recovery.
 ## When FotMob's deploy or schema rotates
 
 The playbyplay path is keyed on the Next.js `buildId`. Every FotMob deploy
-mints a new buildId. The client refetches it once on a 404 and caches the
-result for the session. If smoke suddenly fails on every match with
+mints a new buildId. On a data 404, the client refreshes the homepage once.
+If the CDN still returns the same build, the client reads the corresponding
+public match page once. It accepts embedded page data only for a different
+build with the correct route, query, fixture ID and detailed content. The
+new build stays in memory for subsequent matches. A missing page remains
+an error. A 401, 403 or 429 never triggers this recovery.
+If smoke suddenly fails on every match with
 `buildId-related` errors, check the homepage:
 
 ```bash

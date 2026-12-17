@@ -190,17 +190,36 @@ export class UnofficialFotMobClient implements FotMobClient {
   }
 
   private async fetchMatchPlayByPlay(matchId: string): Promise<unknown> {
-    let buildId = await this.getBuildId();
+    const buildId = await this.getBuildId();
     try {
       return await this.fetchPlayByPlayWithBuildId(matchId, buildId);
     } catch (error) {
       if (isStaleBuildIdError(error)) {
-        // FotMob deployed mid-session → refresh buildId once and retry.
-        buildId = await this.getBuildId({ force: true });
-        return await this.fetchPlayByPlayWithBuildId(matchId, buildId);
+        const refreshed = await this.getBuildId({ force: true });
+        if (refreshed !== buildId) return this.fetchPlayByPlayWithBuildId(matchId, refreshed);
+        // The CDN can serve an old homepage even after the deployment has
+        // changed. Read the same page's server-rendered JSON once. Never
+        // take this path on an access denial, rate limit or malformed data.
+        return this.readUpdatedMatchPage(matchId, buildId);
       }
       throw error;
     }
+  }
+
+  /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+  private async readUpdatedMatchPage(matchId: string, staleBuildId: string) {
+    const html = await this.fetchUnsignedText(`${this.siteUrl}/match/${matchId}/playbyplay`);
+    const script = /<script\b[^>]*\sid=["']__NEXT_DATA__["'][^>]*>([^<]*)<\/script>/i.exec(html);
+    if (!script) throw new FotMobFixtureDetailsUnavailableError(matchId, "Missing match page JSON");
+    const document = asRecord(JSON.parse(script[1]));
+    const build = document.buildId;
+    if (document.page !== "/match/[matchId]/playbyplay" || asRecord(document.query).matchId !== matchId ||
+        typeof build !== "string" || !/^[\w-]{1,128}$/.test(build) || build === staleBuildId) {
+      throw new FotMobFixtureDetailsUnavailableError(matchId, "Unverified match page or unchanged build");
+    }
+    const page = validatedMatchDetailsPayload(matchId, asRecord(document.props).pageProps, "playbyplay HTML");
+    if (this.cachedBuildId === staleBuildId) this.cachedBuildId = build;
+    return page;
   }
 
   private async fetchPlayByPlayWithBuildId(matchId: string, buildId: string): Promise<unknown> {
@@ -235,7 +254,7 @@ export class UnofficialFotMobClient implements FotMobClient {
   private async fetchBuildId(): Promise<string> {
     const html = await this.fetchUnsignedText(this.siteUrl);
     const match = html.match(/"buildId":"([^"]+)"/);
-    if (!match?.[1]) {
+    if (!match?.[1] || !/^[\w-]{1,128}$/.test(match[1])) {
       throw new Error("FotMob homepage did not include a buildId — unable to use Next.js data endpoint.");
     }
     return match[1];

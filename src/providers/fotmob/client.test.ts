@@ -461,6 +461,73 @@ test("unofficial client refetches buildId after a stale playbyplay 404", async (
   });
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+test("match data 404 with a cached homepage verifies a newer match page and reuses its build", async () => {
+  await withEnv({ MACHETE_FOTMOB_REQUEST_INTERVAL_MS: "0" }, async () => {
+    const originalFetch = globalThis.fetch;
+    const paths: string[] = [];
+    const page = (matchId: string) => ({ general: { matchId }, content: { playerStats: {} } });
+    globalThis.fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path === "/") return textResponse('{"buildId":"old"}');
+      if (path === "/_next/data/old/match/123/playbyplay.json") return new Response("", { status: 404 });
+      if (path === "/match/123/playbyplay") return textResponse(`<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+        buildId: "fresh-id", page: "/match/[matchId]/playbyplay", query: { matchId: "123" }, props: { pageProps: page("123") }
+      })}</script>`);
+      assert.equal(path, "/_next/data/fresh-id/match/456/playbyplay.json");
+      return jsonResponse({ pageProps: page("456") });
+    };
+    try {
+      const client = new UnofficialFotMobClient();
+      assert.deepEqual(await client.getKnownMatchPage("123"), page("123"));
+      assert.deepEqual(await client.getKnownMatchPage("456"), page("456"));
+      assert.deepEqual(paths, ["/", "/_next/data/old/match/123/playbyplay.json", "/", "/match/123/playbyplay", "/_next/data/fresh-id/match/456/playbyplay.json"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+test("cached homepage cannot bless a mismatched match, invalid build, missing details or a challenge", async () => {
+  await withEnv({ MACHETE_FOTMOB_REQUEST_INTERVAL_MS: "0" }, async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const change of [
+        { buildId: "old" }, { buildId: "../other" }, { page: "/other" }, { query: { matchId: "999" } },
+        { props: { pageProps: { general: { matchId: "999" }, content: { lineup: {} } } } },
+        { props: { pageProps: { general: { matchId: "123" } } } }
+      ]) {
+        globalThis.fetch = async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === "/") return textResponse('{"buildId":"old"}');
+          if (path.includes("/_next/")) return new Response("", { status: 404 });
+          return textResponse(`<script type="application/json" id="__NEXT_DATA__">${JSON.stringify({
+            buildId: "new", page: "/match/[matchId]/playbyplay", query: { matchId: "123" },
+            props: { pageProps: { general: { matchId: "123" }, content: { lineup: {} } } }, ...change
+          })}</script>`);
+        };
+        await assert.rejects(new UnofficialFotMobClient().getKnownMatchPage("123"), /Unverified|mismatch|missing detailed/);
+      }
+      for (const status of [401, 403, 429]) {
+        const paths: string[] = [];
+        globalThis.fetch = async input => {
+          const path = new URL(String(input)).pathname;
+          paths.push(path);
+          return path === "/" ? textResponse('{"buildId":"old"}') : new Response("", { status });
+        };
+        const client = new UnofficialFotMobClient();
+        await assert.rejects(client.getKnownMatchPage("123"), new RegExp(String(status)));
+        await assert.rejects(client.getKnownMatchPage("456"), new RegExp(String(status)));
+        assert.deepEqual(paths, ["/", "/_next/data/old/match/123/playbyplay.json"]);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 function jsonResponse(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,

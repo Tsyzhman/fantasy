@@ -5,7 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { FotMobAccessError, type FotMobClient } from "@/providers/fotmob/client";
 import { syncMissingFotMobPlayerSeasonArchives } from "@/providers/fotmob/sync-player-season-archives";
-import { disputedKickoff, verifyKnownFixture, verifyReplacement, type KnownFixture } from "./fixture-recovery";
+import { disputedKickoff, protocolCounts, verifyKnownFixture, verifyReplacement, type KnownFixture } from "./fixture-recovery";
 import { buildIncrementalScopes } from "./ingestion-jobs";
 import { parse_payload, parse_shots } from "./parsers";
 import { supersededLiveShots } from "./ingestion";
@@ -20,6 +20,23 @@ const page = {
   header: { teams: [{ id: 101, score: 0 }, { id: 102, score: 0 }],
     status: { started: false, finished: false, utcTime: "2027-02-06T19:00:00.000Z", matchDateTbd: true } }
 };
+
+test("verified team sheets remain separate from player statistics and suppress ambiguous IDs", () => {
+  const team = (id: number) => ({
+    id, starters: Array.from({ length: 11 }, (_, i) => ({ id: id * 100 + i })), subs: [{ id: 0, optaId: "789" }]
+  });
+  const sheet = { lineupType: "standard", matchId: 12, homeTeam: team(101), awayTeam: team(102) };
+  const inspect = (lineup: typeof sheet) => protocolCounts({ ...page, content: { lineup } });
+  const actual = inspect(sheet);
+  assert.equal(actual.players, 0);
+  assert.deepEqual(actual.lineup_without_stats?.[0].substitutes, [null]);
+  assert.equal(actual.lineup_without_stats?.[1].starters[2], 10202);
+  assert.equal(inspect({ ...sheet, lineupType: "predicted" }).lineup_without_stats, null);
+  assert.equal(inspect({ ...sheet, matchId: 88 }).lineup_without_stats, null);
+  assert.equal(inspect({ ...sheet, awayTeam: team(101) }).lineup_without_stats, null);
+  sheet.awayTeam.starters[0].id = sheet.homeTeam.starters[0].id;
+  assert.equal(inspect(sheet).lineup_without_stats, null);
+});
 
 test("linked calendars trigger a recheck for a different date even if the hour is unknown", () => {
   const fixture = { homeTeamId: 101n, awayTeamId: 102n, match: row, kickoffAt: new Date("2027-01-03T19:00Z") };
