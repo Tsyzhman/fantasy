@@ -18,7 +18,7 @@ import {
   type ParsedMatchPayload
 } from "./models";
 import { normalizeParsedMatchPayloadLinks, type ParsedPayloadDataQuality } from "./payload-normalization";
-import { parse_match_metadata, parse_payload } from "./parsers";
+import { parse_match_metadata, parse_payload, parse_shots } from "./parsers";
 import {
   CoreEventRepository,
   CoreIngestionRepository,
@@ -461,6 +461,31 @@ export async function backfill_league_season(
   }
 }
 
+// @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+// Coordinates and the credited shooter can change after the live feed.
+// Only the same unique provider event in both maps proves supersession.
+export function supersededLiveShots(matchId: bigint, previous: unknown, current: unknown, stored: ParsedMatchPayload["shots"]) {
+  const index = (payload: unknown, rows: ParsedMatchPayload["shots"]) => {
+    const root = asRecord(payload);
+    const shots = asRecord(asRecord(root.content).shotmap).shots;
+    if (String(asRecord(root.general).matchId) !== String(matchId) ||
+        !Array.isArray(shots) || !shots.length || shots.length !== rows.length) return null;
+    const byId = new Map<string, string>();
+    for (const [i, shot] of shots.entries()) {
+      const { id, eventId } = asRecord(shot);
+      const key = String(id ?? eventId ?? "");
+      if (!/^[1-9]\d*$/.test(key) || byId.has(key) || rows[i].matchId !== matchId) return null;
+      byId.set(key, rows[i].sourceFingerprint);
+    }
+    return byId;
+  };
+  const live = index(previous, parse_shots(previous));
+  const final = index(current, stored);
+  if (!live || !final) return [];
+  const retained = new Set(final.values());
+  return [...live].flatMap(([key, hash]) => final.has(key) && !retained.has(hash) ? [hash] : []);
+}
+
 async function persistParsedPayloadAndMaybeRaw(
   prisma: PrismaClient,
   parsed: ParsedMatchPayload,
@@ -501,6 +526,13 @@ async function persistParsedPayloadAndMaybeRaw(
     }
     const repository = new RawPayloadRepository(tx);
     if (raw.isFinal) {
+      const prior = parsed.shots.length ? await repository.find(raw.matchId) : null;
+      if (prior?.source === FOTMOB_SOURCE && prior.isFinal === false) {
+        const obsolete = supersededLiveShots(raw.matchId, canonicalMatchPayload(prior.payload), raw.payload, parsed.shots);
+        if (obsolete.length) await tx.matchShot.deleteMany({
+          where: { matchId: raw.matchId, sourceFingerprint: { in: obsolete } }
+        });
+      }
       await repository.delete(raw.matchId);
     } else {
       await repository.upsert(raw);

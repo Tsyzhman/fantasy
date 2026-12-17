@@ -7,7 +7,8 @@ import { FotMobAccessError, type FotMobClient } from "@/providers/fotmob/client"
 import { syncMissingFotMobPlayerSeasonArchives } from "@/providers/fotmob/sync-player-season-archives";
 import { disputedKickoff, verifyKnownFixture, verifyReplacement, type KnownFixture } from "./fixture-recovery";
 import { buildIncrementalScopes } from "./ingestion-jobs";
-import { parse_payload } from "./parsers";
+import { parse_payload, parse_shots } from "./parsers";
+import { supersededLiveShots } from "./ingestion";
 
 const utcTime = new Date("2026-12-12T19:00Z");
 const row: KnownFixture = {
@@ -89,6 +90,20 @@ test("a finished but shallow page cannot displace Sports.ru", () => {
   const parsed = parse_payload(finishedPage);
   Object.assign(parsed.match, match, { leagueId: row.leagueId, season: row.season });
   assert.throws(() => verifyReplacement(final, parsed), /Incomplete FotMob/);
+});
+
+test("final shots replace only an earlier observation of the same provider event", () => {
+  const shot = { id: 2949687655, playerId: 123, teamId: 101, min: 2, x: 94.38, y: 28.03, eventType: "Miss" };
+  const corrected = { ...shot, playerId: 456, x: 91.4, y: 31.1 };
+  const data = (shots: unknown[]) => ({ ...page, content: { shotmap: { shots } } });
+  const live = data([shot, { ...shot, id: 25 }]);
+  const result = (p: unknown) => supersededLiveShots(12n, live, p, parse_shots(p));
+  assert.deepEqual(result(data([corrected])), [parse_shots(live)[0].sourceFingerprint]);
+  assert.deepEqual(result(data([shot])), []);
+  assert.deepEqual(result(data([{ ...corrected, id: 2 }])), []);
+  assert.deepEqual(result(data([corrected, corrected])), []);
+  assert.deepEqual(result(data([])), []);
+  assert.deepEqual(result({ ...data([corrected]), general: { matchId: 20 } }), []);
 });
 
 test("multiple tournament windows resolving to the same season run once", async () => {

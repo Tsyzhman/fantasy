@@ -624,6 +624,9 @@ test("match payload persistence creates placeholder teams for player stat team r
       }
     },
     rawMatchPayload: {
+      async findUnique() {
+        return null;
+      },
       async upsert() {
         return {};
       }
@@ -725,6 +728,9 @@ test("match payload persistence repairs player stat team links from shot ownersh
       }
     },
     rawMatchPayload: {
+      async findUnique() {
+        return null;
+      },
       async upsert() {
         return {};
       }

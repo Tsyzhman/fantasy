@@ -144,7 +144,9 @@ on that date keeps the FotMob timestamp. A linked date-only observation
 can trigger verification of a changed day. Only the verified FotMob header
 supplies the new date, time and provisional flag. Upcoming fixtures and
 deadlines retain their exact times where known. Never mix residual box scores
-from two sources.
+from two sources. Before retiring a live protocol, replace a corrected shot
+only when the same unique provider event is present in both maps for the
+same match. Preserve unpaired observations and reject ambiguous matches.
 Access challenges stop retries for the affected resource. Preserve archive
 success timestamps and existing rosters on provider failure.
 

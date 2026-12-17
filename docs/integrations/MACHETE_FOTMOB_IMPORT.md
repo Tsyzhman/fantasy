@@ -50,6 +50,10 @@ Upcoming schedules and deadlines retain timestamp precision. Discovery evidence 
 separate. Missing new fixtures and season squads require restored provider
 access. Match recovery never makes the calendar freshness gate pass.
 
+Live and final shot coordinates may differ. The final transaction retires an
+old fingerprint only for the same unique FotMob event in the same match.
+Absent, duplicated or incomplete identifiers cannot authorize removal.
+
 `real` is reserved for a licensed provider adapter.
 
 ## How the playbyplay endpoint dodges the slug-collision trap

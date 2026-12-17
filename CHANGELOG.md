@@ -5,6 +5,7 @@
 - Accept a same-day kickoff delay when verified FotMob and Sports.ru finals agree on the match identity, competition, teams and score. Keep the actual time and preserve deadline precision.
 - Use the existing canonical competition rules to recognize standalone English League Cup qualifying rounds during recovery.
 - Verify changed dates against FotMob even when the linked calendar supplies only the day.
+- Reconcile live shot corrections by the provider's unique event ID before retiring the raw live protocol.
 
 ## 0.4.35 - 2026-12-17
 
