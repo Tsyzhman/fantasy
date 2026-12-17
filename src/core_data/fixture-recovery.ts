@@ -2,7 +2,7 @@
 import type { CoreMatch, PrismaClient } from "@prisma/client";
 
 import type { IngestionScope } from "./ingestion-scope";
-import { scopeCanonicalLeagueId } from "./league-aliases";
+import { canonicalLeagueIdForIdentity, numericLeagueId, scopeCanonicalLeagueId } from "./league-aliases";
 import { asRecord, FOTMOB_SOURCE, SPORTS_RU_MATCH_SOURCE, type ParsedMatchPayload } from "./models";
 import { ScopeTooBroadError } from "./scope-validation";
 
@@ -98,8 +98,19 @@ function validScore(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-// The child league ID changes between stages. Only the provider's parent
-// competition can identify the scope when present.
+// Most stages identify their parent. A standalone qualification can itself
+// be the parent. Never apply a child's name to an unrelated parent ID.
+function matchesCompetition(expected: bigint, general: Record<string, unknown>) {
+  const parent = String(general.parentLeagueId ?? general.leagueId ?? "");
+  if (parent === String(expected)) return true;
+  const country = String(general.countryCode ?? "").trim().toUpperCase();
+  if (!numericLeagueId(parent) || parent !== String(general.leagueId) ||
+      typeof general.leagueName !== "string" || !country) return false;
+  return String(canonicalLeagueIdForIdentity({
+    id: parent, name: general.leagueName, country: country === "ENG" ? "England" : country
+  })) === String(expected);
+}
+
 export function verifyKnownFixture(row: KnownFixture, page: unknown) {
   const raw = asRecord(page);
   const general = asRecord(raw.general);
@@ -110,7 +121,7 @@ export function verifyKnownFixture(row: KnownFixture, page: unknown) {
   const kickoff = new Date(String(status.utcTime ?? general.matchTimeUTCDate));
   if (!row.leagueId || !row.season || !row.homeTeamId || !row.awayTeamId || row.homeTeamId === row.awayTeamId
     || String(general.matchId) !== String(row.id)
-    || String(general.parentLeagueId ?? general.leagueId) !== String(row.leagueId)
+    || !matchesCompetition(row.leagueId, general)
     || teams.length !== 2 || String(home.id) !== String(row.homeTeamId) || String(away.id) !== String(row.awayTeamId)
     || String(asRecord(general.homeTeam).id) !== String(row.homeTeamId)
     || String(asRecord(general.awayTeam).id) !== String(row.awayTeamId)) {

@@ -47,6 +47,17 @@ test("reject wrong ID, orientation, competition, season, kickoff and final regre
   assert.throws(() => verifyKnownFixture(row, { ...page, general: { ...page.general, season: "2024/2025" } }));
 });
 
+test("standalone EFL qualification uses its canonical tournament only for a consistent league identity", () => {
+  const match = { ...row, leagueId: 133n };
+  const general = { ...page.general, leagueId: 12889, parentLeagueId: 12889,
+    leagueName: "EFL Cup Qualification", countryCode: "ENG" };
+  assert.equal(verifyKnownFixture(match, { ...page, general }).status, "SCHEDULED");
+  for (const mismatch of [{ countryCode: "IRL" }, { countryCode: null }, { parentLeagueId: 87 },
+    { leagueName: "EFL Cup Women Qualification" }, { leagueName: "FA Cup" }]) {
+    assert.throws(() => verifyKnownFixture(match, { ...page, general: { ...general, ...mismatch } }), /competition/);
+  }
+});
+
 test("final protocols match by UTC date even after a delayed kickoff, never across dates", () => {
   const final = { ...row, finished: true, homeScore: 4, awayScore: 0,
     utcTime: new Date("2026-12-10T20:00:00Z"),

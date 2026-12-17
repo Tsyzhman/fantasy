@@ -132,7 +132,9 @@ round contract.
 
 When discovery fails, an incremental run may separately reconcile existing
 FotMob identities in the exact league and season. Verify the match, parent
-competition, oriented teams, kickoff and status before writing. A match page
+competition, oriented teams, kickoff and status before writing. A standalone
+stage with its own parent ID may match via the existing canonical league rules
+when the provider's country, name and stage identity agree. A match page
 does not attest to the league calendar or current squad. Keep discovery errors
 and known-ID outcomes separate, including missing protocols and postponements.
 Only a verified final protocol with both teams and playing lineups may replace
