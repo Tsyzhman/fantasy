@@ -107,7 +107,7 @@ test("final shots replace only an earlier observation of the same provider event
   const single = data([shot]);
   const final = data([corrected]);
   const persisted = { ...parse_shots(single)[0], x: 94.38000000000001, sourceFingerprint: "original" };
-  const reconcile = (rows: typeof persisted[]) => supersededLiveShots(12n, single, final, parse_shots(final), rows);
+  const reconcile = (rows: ReturnType<typeof parse_shots>) => supersededLiveShots(12n, single, final, parse_shots(final), rows);
   assert.deepEqual(reconcile([persisted]), ["original"]);
   assert.deepEqual(reconcile([persisted, { ...persisted, sourceFingerprint: "also" }]), []);
   assert.deepEqual(reconcile([{ ...persisted, x: 94.39 }]), []);
