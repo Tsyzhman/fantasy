@@ -96,6 +96,13 @@ test("REST reads the full retained protocol by FotMob IDs with separate scope, n
   assert.equal(schedule.matches[0].finished, true);
   assert.equal(schedule.matches[0].homeTeam.score, 1);
   assert.equal(schedule.matches[0].awayTeam.score, 0);
+  // The archived shot map can credit the own goal to the shooter.
+  await prisma.matchEvent.create({ data: {
+    matchId: BigInt(mid), teamId: BigInt(away), playerId: BigInt(player), isGoal: true, isOwnGoal: true
+  } });
+  const corrected = await (await calendar(get(), scope)).json();
+  assert.equal(corrected.matches[0].homeTeam.score, 0);
+  assert.equal(corrected.matches[0].awayTeam.score, 1);
   assert.equal(schedule.matches[0].hasDetailedStats, true);
   assert.equal((await calendar(get("?season=2025%2F2026"), scope)).status, 404);
   const response = await match(get(), byId);
@@ -103,6 +110,8 @@ test("REST reads the full retained protocol by FotMob IDs with separate scope, n
   assert.equal(response.headers.get("cache-control"), "private, no-store");
   const body = await response.json();
   assert.equal(body.coverage, "detailed");
+  assert.equal(body.match.awayTeam.score, 1);
+  assert.equal(body.match.homeTeam.score, 0);
   assert.equal(body.players.length, 2);
   const [p, gk] = body.players;
   assert.equal(p.playerId, player);

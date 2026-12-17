@@ -13,11 +13,13 @@ const visible = {
   OR: [{ status: null }, { status: { not: "DUPLICATE_FIXTURE" } }]
 } satisfies Prisma.CoreMatchWhereInput;
 const clubs = { select: { id: true, name: true } };
+const goalFields = { teamId: true, isGoal: true, isOwnGoal: true };
 const fixture = {
   id: true, leagueId: true, season: true, round: true, status: true, utcTime: true, matchDate: true,
   started: true, finished: true, cancelled: true, updatedAt: true, homeScore: true, awayScore: true,
   homeTeamId: true, awayTeamId: true, homeTeam: clubs, awayTeam: clubs,
   teamStats: { select: { teamId: true, goals: true } },
+  events: { where: { isGoal: true }, select: goalFields },
   playerDetail: { select: { finished: true, round: true, fetchedAt: true } },
   _count: { select: { playerStats: true } }
 } satisfies Prisma.CoreMatchSelect;
@@ -36,7 +38,10 @@ function protocol(playerId?: bigint) {
       include: { player: { select: { name: true, rawRef: true } } }
     },
     teamStats: { select: { teamId: true, goals: true, xg: true, xa: true } },
-    events: { where: { isCard: true }, select: { playerId: true, eventSubtype: true } },
+    events: {
+      where: { OR: [{ isCard: true }, { isGoal: true }] },
+      select: { ...goalFields, isCard: true, playerId: true, eventSubtype: true }
+    },
     shots: {
       where: { playerId }, orderBy: [{ minute: "asc" }, { addedTime: "asc" }, { id: "asc" }],
       select: {
@@ -69,9 +74,25 @@ function club(row: CalendarRow["homeTeam"], score: number | null) {
 
 // Some archived fixtures only retain the final score on their two team
 // records. Both the calendar and protocol verification use the same result.
+/** @spec spec://modules/agents/FEAT-016-personal-agent-api#football-stats */
 function fixtureScore(row: CalendarRow) {
-  const goals = (teamId: bigint | null) => row.finished ? row.teamStats.find(s => s.teamId === teamId)?.goals ?? null : null;
-  return { homeScore: row.homeScore ?? goals(row.homeTeamId), awayScore: row.awayScore ?? goals(row.awayTeamId) };
+  const saved = { homeScore: row.homeScore, awayScore: row.awayScore };
+  if (!row.finished || (row.homeScore !== null && row.awayScore !== null)) return saved;
+  const home = row.teamStats.find(s => s.teamId === row.homeTeamId)?.goals;
+  const away = row.teamStats.find(s => s.teamId === row.awayTeamId)?.goals;
+  if (home == null || away == null) return saved;
+  const goals = row.events.filter(event => event.isGoal);
+  const atHome = goals.filter(event => event.teamId === row.homeTeamId);
+  const atAway = goals.filter(event => event.teamId === row.awayTeamId);
+  if (goals.length && (home !== atHome.length || away !== atAway.length)) {
+    // Older shot-based totals credit an own goal to the shooter's club.
+    // Use the awarded sides only if this explains the exact discrepancy.
+    const change = atHome.filter(e => e.isOwnGoal).length - atAway.filter(e => e.isOwnGoal).length;
+    if (atHome.length + atAway.length !== goals.length ||
+        home + change !== atHome.length || away - change !== atAway.length) return saved;
+    return { homeScore: saved.homeScore ?? atHome.length, awayScore: saved.awayScore ?? atAway.length };
+  }
+  return { homeScore: saved.homeScore ?? home, awayScore: saved.awayScore ?? away };
 }
 
 function calendarEntry(row: CalendarRow) {
@@ -94,6 +115,7 @@ function matchResult(row: Match) {
   const match = calendarEntry(row);
   const details = match.hasDetailedStats ? row.playerDetail?.players as Record<string, PlayerDetail> : undefined;
   const teamValues = sheetTeamValues(details);
+  const cards = row.events.filter(event => event.isCard);
   const players = row.playerStats.flatMap(stat => {
     const key = String(stat.playerId);
     if (stat.player.rawRef !== null && stat.player.rawRef !== key) return [];
@@ -108,7 +130,7 @@ function matchResult(row: Match) {
       name: stat.player.name, teamId: team?.teamId ?? null, team: team?.name ?? null,
       isHome: team ? isHome : null, started: stat.started, position: stat.position, shirtNumber: stat.shirtNumber,
       isGoalkeeper: detail?.isGoalkeeper ?? null, substitutedIn: stat.substitutedIn, substitutedOut: stat.substitutedOut,
-      stats: playerMetrics(stat, detail, teamStats, row.events),
+      stats: playerMetrics(stat, detail, teamStats, cards),
       rawStats: detail?.stats ?? null,
       shots: row.shots.filter(shot => shot.playerId === stat.playerId).map(({ playerId: _id, ...shot }) => shot)
     }];
