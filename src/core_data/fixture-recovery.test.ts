@@ -47,6 +47,24 @@ test("reject wrong ID, orientation, competition, season, kickoff and final regre
   assert.throws(() => verifyKnownFixture(row, { ...page, general: { ...page.general, season: "2024/2025" } }));
 });
 
+test("final protocols match by UTC date even after a delayed kickoff, never across dates", () => {
+  const final = { ...row, finished: true, homeScore: 4, awayScore: 0,
+    utcTime: new Date("2026-12-10T20:00:00Z"),
+    rawPayload: { source: "sports-ru-match", payloadHash: "evidence" } };
+  const delayed = (utcTime: string) => ({ ...page,
+    general: { ...page.general, matchTimeUTCDate: utcTime },
+    header: { teams: [{ id: 101, score: 4 }, { id: 102, score: 0 }],
+      status: { started: true, finished: true, utcTime } } });
+  const actual = delayed("2026-12-10T20:15:00Z");
+  assert.equal(verifyKnownFixture(final, actual).utcTime.toISOString(), "2026-12-10T20:15:00.000Z");
+  assert.equal(verifyKnownFixture(final, delayed("2026-12-11T00:15:00+04:00")).finished, true);
+  assert.throws(() => verifyKnownFixture(final, delayed("2026-12-11T00:00:00Z")), /calendar date/);
+  assert.throws(() => verifyKnownFixture(final, delayed("2026-12-09T23:59:59Z")), /calendar date/);
+  assert.throws(() => verifyKnownFixture({ ...final, homeScore: 3 }, actual), /score/);
+  assert.throws(() => verifyKnownFixture({ ...final, finished: false }, actual), /status/);
+  assert.throws(() => verifyKnownFixture({ ...final, homeTeamId: 102n, awayTeamId: 101n }, actual), /teams/);
+});
+
 test("a finished but shallow page cannot displace Sports.ru", () => {
   const final = { ...row, finished: true, homeScore: 0, awayScore: 0,
     rawPayload: { source: "sports-ru-match", payloadHash: "evidence" } };

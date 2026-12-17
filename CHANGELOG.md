@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.36 - 2026-12-17
+
+- Accept a same-day kickoff delay when verified FotMob and Sports.ru finals agree on the match identity, competition, teams and score. Keep the actual time and preserve deadline precision.
+
 ## 0.4.35 - 2026-12-17
 
 - Reconcile known football matches independently when fixture discovery fails, verify replacements of Sports.ru protocols and report provider access errors separately from rate limits.

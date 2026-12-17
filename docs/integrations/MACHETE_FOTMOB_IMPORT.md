@@ -42,7 +42,10 @@ from an appearance or zero shots from absent coverage.
 Read `ingestion_jobs.metadata.completed_scopes[].known_fixture_recovery`.
 Compare `expected` with `verified`, `failed`, `unresolved` and the saved IDs.
 `protocol_counts` records source array sizes. A provisional kickoff can change.
-`promoted_sports` identifies full replacements. Discovery evidence stays
+`promoted_sports` identifies full replacements. For a closed Sports.ru match,
+require a final FotMob result with the same ID, league, season, oriented teams,
+score and UTC date. Store the actual kickoff even when the start was delayed.
+Upcoming schedules and deadlines retain timestamp precision. Discovery evidence stays
 separate. Missing new fixtures and season squads require restored provider
 access. Match recovery never makes the calendar freshness gate pass.
 

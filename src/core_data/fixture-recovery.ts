@@ -131,9 +131,15 @@ export function verifyKnownFixture(row: KnownFixture, page: unknown) {
   const started = (finished || status.started) && !cancelled;
   if (row.finished && !finished) throw new Error("Final match cannot be cancelled by recovery");
   if (started && (!validScore(home.score) || !validScore(away.score))) throw new Error("Missing match score");
-  if (row.rawPayload?.source === SPORTS_RU_MATCH_SOURCE &&
-    (!finished || row.homeScore !== home.score || row.awayScore !== away.score || +row.utcTime !== +kickoff)) {
-    throw new Error("Sports.ru final conflicts with FotMob");
+  if (row.rawPayload?.source === SPORTS_RU_MATCH_SOURCE) {
+    // A closed calendar can list the scheduled time while the final protocol
+    // reports a delayed kickoff. Use the same UTC day as the match calendar.
+    if (!row.finished || !finished || row.homeScore !== home.score || row.awayScore !== away.score) {
+      throw new Error("Sports.ru final conflicts with FotMob status or score");
+    }
+    if (Math.floor(+row.utcTime / day) !== Math.floor(+kickoff / day)) {
+      throw new Error("Sports.ru final conflicts with FotMob calendar date");
+    }
   }
   return {
     status: postponed ? "POSTPONED" : cancelled ? "CANCELLED" : finished ? "FINISHED" : started ? "LIVE" : "SCHEDULED",

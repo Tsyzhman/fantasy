@@ -136,7 +136,10 @@ competition, oriented teams, kickoff and status before writing. A match page
 does not attest to the league calendar or current squad. Keep discovery errors
 and known-ID outcomes separate, including missing protocols and postponements.
 Only a verified final protocol with both teams and playing lineups may replace
-Sports.ru statistics atomically. Never mix residual box scores from two sources.
+Sports.ru statistics atomically. For two final results require the same match ID,
+league, season, oriented teams, score and UTC calendar date. A delayed kickoff
+on that date keeps the FotMob timestamp. Upcoming fixtures and deadlines
+retain their exact times. Never mix residual box scores from two sources.
 Access challenges stop retries for the affected resource. Preserve archive
 success timestamps and existing rosters on provider failure.
 
