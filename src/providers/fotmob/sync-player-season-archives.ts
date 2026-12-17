@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { createLogger } from "@/lib/logger";
 
-import { createFotMobClient, extractPlayerSeasonAggregates, type FotMobClient } from "./client";
+import { createFotMobClient, extractPlayerSeasonAggregates, FotMobAccessError, RateLimitedError, type FotMobClient } from "./client";
 import type { FotMobPlayerSeasonAggregate } from "./types";
 
 const logger = createLogger("fotmob-player-season-archives");
@@ -22,6 +22,7 @@ export type PlayerSeasonArchiveSyncOptions = {
   client?: FotMobClient;
 };
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export async function syncMissingFotMobPlayerSeasonArchives(
   prisma: PrismaClient,
   options: PlayerSeasonArchiveSyncOptions = {}
@@ -92,9 +93,7 @@ export async function syncMissingFotMobPlayerSeasonArchives(
       const aggregates = client.getPlayerSeasonAggregates
         ? await client.getPlayerSeasonAggregates(providerPlayerId)
         : extractPlayerSeasonAggregates((await client.getPlayer(providerPlayerId)).raw, providerPlayerId);
-      fetched += 1;
       const stored = await persistPlayerSeasonAggregates(prisma, candidate.playerId, providerPlayerId, aggregates, now);
-      archived += stored;
       await prisma.playerArchiveFetchState.upsert({
         where: { playerId: candidate.playerId },
         create: {
@@ -115,6 +114,8 @@ export async function syncMissingFotMobPlayerSeasonArchives(
           archivedRows: stored
         }
       });
+      fetched += 1;
+      archived += stored;
     } catch (error) {
       failed += 1;
       const message = error instanceof Error ? error.message : "Unknown FotMob player archive error";
@@ -133,12 +134,13 @@ export async function syncMissingFotMobPlayerSeasonArchives(
         }
       });
       logger.warn("FotMob player archive fetch failed.", { providerPlayerId, error: message });
-      if (/TURNSTILE_REQUIRED|Verification required/i.test(message)) break;
+      if (error instanceof FotMobAccessError || error instanceof RateLimitedError || /TURNSTILE_(?:SILENT|REQUIRED)|Verification required/i.test(message)) break;
     }
   }
 
   return {
     candidates: candidates.length,
+    deferred: candidates.length - fetched - failed,
     fetched,
     archived,
     skipped: Math.max(0, uniqueRoster.size - candidates.length),

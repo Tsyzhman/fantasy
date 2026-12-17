@@ -6,8 +6,11 @@ import { calculate_fantasy_points_for_match } from "@/machete/fantasy_points_eng
 import { applyStartingXiFromCompletedMatch } from "@/machete/starting-xi-from-match";
 
 import { createFotMobClient, type FotMobClient } from "./fotmob_client";
+import { FotMobAccessError } from "@/providers/fotmob/client";
+import { knownFixtureCandidates, protocolCounts, verifyKnownFixture, type RecoveryEvidence } from "./fixture-recovery";
 import {
   ingest_match,
+  persist_match_payload,
   discover_matches_for_scope,
   fixtureRequiresDetailedPayload,
   reparse_match,
@@ -25,7 +28,7 @@ import {
   scopesForIncrementalUpdate,
   type LeagueIngestionConfig
 } from "./league-season-policy";
-import { sourceIdToBigInt } from "./models";
+import { sourceIdToBigInt, SPORTS_RU_MATCH_SOURCE } from "./models";
 import { mergeDataQualityTotals } from "./payload-normalization";
 import { CoreIngestionRepository } from "./repositories";
 import { resolveProviderCurrentSeason, sync_league_season_rosters } from "./season-rosters";
@@ -237,12 +240,15 @@ export function serializeIngestionJob(job: IngestionJob) {
 type DiscoveredScopeFixture = Awaited<ReturnType<typeof discover_matches_for_scope>>[number];
 
 type ScopeAttemptProgress = {
+  recovery?: RecoveryEvidence;
+  failedIds?: string[];
   stage: string;
   rosterSynced: boolean;
   fixtureFailures: number;
   discoveredMatches: DiscoveredScopeFixture[];
 };
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: IngestionJobType, scopes: IngestionScope[], client: FotMobClient) {
   const ingestionRepository = new CoreIngestionRepository(prisma);
   const ruleset = await new FantasyPointsRepository(prisma).createRuleset(defaultRuleset);
@@ -266,6 +272,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
       .map((scope) => scope.canonical_league_id)
   );
   const scopeAttempts = new Map<number, ScopeAttemptProgress>();
+  const processedIds = new Set<string>();
 
   try {
     await prisma.ingestionJob.update({
@@ -358,7 +365,94 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
 
       attempt.stage = "discovering_fixtures";
       console.info(`[ingestion] Scope ${scopeOrdinal}/${scopes.length}: discovering fixtures.`);
-      const discoveredMatches = await discover_matches_for_scope(client, scope);
+      let discoveredMatches: DiscoveredScopeFixture[];
+      try {
+        discoveredMatches = await discover_matches_for_scope(client, scope);
+        if (!discoveredMatches.length) throw new Error("Empty FotMob calendar");
+      } catch (discoveryError) {
+        // Keep the discovery failure (including zero fixture_ids) even if
+        // every known match was verified. Aliases share the canonical queue.
+        if (jobType === "incremental_update" && !isAliasScope && client.getKnownMatchPage
+          && !(discoveryError instanceof ScopeTooBroadError)) {
+          const candidates = (await knownFixtureCandidates(prisma, scope, new Date())).filter(row => !processedIds.has(String(row.id)));
+          const recovery: RecoveryEvidence = {
+            expected: candidates.map(row => String(row.id)), verified: [], detailed: [], promoted_sports: [],
+            fixture_only: [], provisional: [], unresolved: [], failed: [], protocol_counts: {}
+          };
+          attempt.recovery = recovery;
+          await prisma.ingestionJob.update({
+            where: { id: jobId },
+            data: {
+              totalMatches: { increment: candidates.length - (isResumingSameScope ? knownScopeTotal ?? 0 : 0) },
+              metadata: mergeJobMetadata({ current_scope_status: "reconciling_known_matches",
+                current_scope_total_matches: candidates.length, current_scope_processed_matches: 0 })
+            }
+          });
+          for (const [index, row] of candidates.entries()) {
+            if (await isCancelled(prisma, jobId)) return "stop";
+            const id = String(row.id);
+            processedIds.add(id);
+            let blocked = false;
+            let fetched = false;
+            try {
+              const page = await client.getKnownMatchPage(id);
+              const { provisional, ...match } = verifyKnownFixture(row, page);
+              recovery.verified.push(id);
+              if (provisional) recovery.provisional.push(id);
+              if (match.finished) {
+                recovery.protocol_counts[id] = protocolCounts(page);
+                const result = await persist_match_payload(prisma, page, {
+                  expectedFixture: row, leagueId: canonicalLeagueId, season: scope.season, fetched: true, rawReceivedAt: new Date()
+                });
+                fetched = true;
+                if (row.rawPayload?.source === SPORTS_RU_MATCH_SOURCE) recovery.promoted_sports.push(id);
+                if (result.playerStatsParsed > 0) {
+                  recovery.detailed.push(id);
+                  await calculate_fantasy_points_for_match(prisma, result.matchId, ruleset.id);
+                  await applyStartingXiFromCompletedMatch(prisma, {
+                    matchId: result.matchId,
+                    onTeamsChanged: (change, tx) => enqueueCurrentXiTeamsSnapshotRefresh(tx, change)
+                  });
+                } else recovery.fixture_only.push(id);
+              } else {
+                if (row.rawPayload?.source === SPORTS_RU_MATCH_SOURCE) throw new Error("Cannot replace Sports.ru with summary");
+                if (!match.finished && !match.cancelled && +match.utcTime < Date.now() - 4 * 3_600_000) {
+                  recovery.unresolved.push(id);
+                } else {
+                  const saved = await prisma.coreMatch.updateMany({
+                    where: { id: row.id, updatedAt: row.updatedAt, leagueId: row.leagueId, season: row.season,
+                      homeTeamId: row.homeTeamId, awayTeamId: row.awayTeamId, finished: row.finished },
+                    data: match
+                  });
+                  if (saved.count !== 1) throw new Error("Match changed during reconciliation");
+                }
+                recovery.fixture_only.push(id);
+              }
+            } catch (error) {
+              attempt.fixtureFailures++;
+              blocked = error instanceof FotMobAccessError;
+              const reason = error instanceof Error ? error.message.slice(0, 200) : "Unknown match error";
+              recovery.failed.push({ id, reason });
+              console.warn(`[ingestion] Known match ${id} failed: ${reason}`);
+            }
+            await prisma.ingestionJob.update({
+              where: { id: jobId },
+              data: {
+                currentMatchId: row.id,
+                ...(fetched ? { fetchedMatches: { increment: 1 } } : {}),
+                ...(recovery.failed.at(-1)?.id === id ? { failedMatches: { increment: 1 } } : {}),
+                metadata: mergeJobMetadata({
+                  current_scope_processed_matches: index + 1,
+                  current_scope_fixture_failures: attempt.fixtureFailures
+                })
+              }
+            });
+            if (blocked) break;
+          }
+          console.info(`[ingestion] Known matches ${canonicalLeagueId}: ${recovery.verified.length}/${candidates.length} verified, ${recovery.detailed.length} with players, ${recovery.failed.length} errors.`);
+        }
+        throw discoveryError;
+      }
       attempt.discoveredMatches = discoveredMatches;
       console.info(`[ingestion] Scope ${scopeOrdinal}/${scopes.length}: discovered ${discoveredMatches.length} fixtures.`);
       const shouldIncrementTotalMatches = !isResumingSameScope || knownScopeTotal === null;
@@ -381,6 +475,8 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
 
       for (const fixture of discoveredMatches) {
         if (await isCancelled(prisma, jobId)) return "stop";
+        if (processedIds.has(fixture.id)) continue;
+        processedIds.add(fixture.id);
 
         const matchId = sourceIdToBigInt(fixture.id, "match");
         if (!matchId) continue;
@@ -400,7 +496,13 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
               `[ingestion] Scope ${scopeOrdinal}/${scopes.length}: fetching match ${currentScopeProcessedMatches + 1}/${discoveredMatches.length} (${fixture.id}).`
             );
           }
-          await upsert_discovered_fixture(prisma, fixture, BigInt(canonicalLeagueId), scope.season);
+          const fallback = await prisma.rawMatchPayload.findFirst({
+            where: { matchId, source: SPORTS_RU_MATCH_SOURCE }, select: { matchId: true }
+          });
+          if (fallback && (fixture.status !== "FINISHED" || scope.require_detailed_payloads === false)) {
+            throw new Error("Cannot replace Sports.ru final with a non-final or summary fixture");
+          }
+          if (!fallback) await upsert_discovered_fixture(prisma, fixture, BigInt(canonicalLeagueId), scope.season);
           if (scope.require_detailed_payloads === false || !fixtureRequiresDetailedPayload(fixture)) {
             await prisma.ingestionJob.update({
               where: { id: jobId },
@@ -432,7 +534,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
           // Detailed match page data may omit round, score and status even
           // though the league fixture list has them. Keep fixture metadata
           // authoritative after detailed stats have been persisted.
-          await upsert_discovered_fixture(prisma, fixture, BigInt(canonicalLeagueId), scope.season);
+          if (!fallback) await upsert_discovered_fixture(prisma, fixture, BigInt(canonicalLeagueId), scope.season);
           const shouldCalculateFantasy = await ensureNormalizedForFantasy(prisma, result, ruleset.id);
           if (shouldCalculateFantasy) {
             await calculate_fantasy_points_for_match(prisma, result.matchId, ruleset.id);
@@ -478,6 +580,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
           });
         } catch (error) {
           attempt.fixtureFailures += 1;
+          (attempt.failedIds ??= []).push(fixture.id);
           hasScopeErrors = true;
           console.error(
             `[ingestion] Scope ${scopeOrdinal}/${scopes.length}: match ${fixture.id} failed: ${
@@ -496,7 +599,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
               })
             }
           });
-          if (scope.require_detailed_payloads) throw error;
+          if (scope.require_detailed_payloads && jobType !== "incremental_update") throw error;
         }
       }
 
@@ -514,6 +617,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
         status: scopeStatus,
         roster_synced: attempt.rosterSynced,
         fixture_failures: attempt.fixtureFailures,
+        failed_fixture_ids: attempt.failedIds ?? [],
         fixtures_discovered: discoveredMatches.length,
         upcoming_fixtures_discovered: discoveredMatches.filter((fixture) => fixture.status === "SCHEDULED").length,
         fixture_ids: discoveredMatches.map((fixture) => String(fixture.id)),
@@ -566,6 +670,8 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
           status: "completed_with_errors",
           roster_synced: attempt.rosterSynced,
           fixture_failures: attempt.fixtureFailures,
+          failed_fixture_ids: attempt.failedIds ?? [],
+          ...(attempt.recovery ? { known_fixture_recovery: attempt.recovery } : {}),
           fixtures_discovered: attempt.discoveredMatches.length,
           upcoming_fixtures_discovered: attempt.discoveredMatches.filter((fixture) => fixture.status === "SCHEDULED").length,
           fixture_ids: attempt.discoveredMatches.map((fixture) => String(fixture.id)),
@@ -801,21 +907,27 @@ export async function buildIncrementalScopes(
     seasonsByLeagueId.set(leagueId, latestSeason(seasonsByLeagueId.get(leagueId), league.season));
   }
 
-  const resolvedBaseScopes = await Promise.all(baseScopes.map(async (scope) => {
+  // Tournaments can expand to several seasons which resolve to the very
+  // same current season. Resolve once per league and retain unique targets.
+  const resolvedBaseScopes = new Map<string, IngestionScope>();
+  const providerSeasons = new Map<number, string>();
+  for (const scope of baseScopes) {
     const config = configs.find((candidate) => candidate.league_id === scope.league_id);
-    const providerSeason = config ? await resolveProviderCurrentSeason(client, config, scope.season) : scope.season;
+    const providerSeason = providerSeasons.get(scope.league_id)
+      ?? (config ? await resolveProviderCurrentSeason(client, config, scope.season) : scope.season);
+    providerSeasons.set(scope.league_id, providerSeason);
     const season = latestSeason(scope.season, seasonsByLeagueId.get(scope.league_id));
     const latestProviderSeason = latestSeason(season, providerSeason);
-    return {
+    resolvedBaseScopes.set(`${scope.league_id}:${latestProviderSeason}`, {
       ...scope,
       season: latestProviderSeason,
       include_live: true,
       include_upcoming: true,
       force_refresh: false,
       force_reparse: false
-    };
-  }));
-  return expandScopesWithAliases(resolvedBaseScopes, await loadLeagueAliases(prisma));
+    });
+  }
+  return expandScopesWithAliases([...resolvedBaseScopes.values()], await loadLeagueAliases(prisma));
 }
 
 function incrementalTargetLeagueIds(metadataValue: unknown) {
@@ -912,6 +1024,8 @@ function metadataBoolean(metadata: Record<string, unknown>, key: string) {
 }
 
 type CompletedScopeMetadata = {
+  known_fixture_recovery?: RecoveryEvidence;
+  failed_fixture_ids?: string[];
   source_league_id: number;
   canonical_league_id: number;
   season: string;

@@ -27,6 +27,7 @@ export async function resolveProviderCurrentSeason(client: FotMobClient, config:
   }
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#player-identity */
 export async function sync_league_season_rosters(
   prisma: PrismaClient,
   client: FotMobClient,
@@ -47,9 +48,10 @@ export async function sync_league_season_rosters(
   const targetLeague = targetLeagueForCanonicalId(canonicalLeagueId);
   const league = await client.getLeague(String(sourceLeagueId), input.season);
   const season = normalizeSeasonLabel(league.season) ?? input.season;
+  if (season !== normalizeSeasonLabel(input.season)) throw new Error("FotMob returned a different roster season");
   const teams = await client.getTeams(String(sourceLeagueId), season);
-  if (teams.length === 0) {
-    throw new Error(`FotMob returned no teams for league ${sourceLeagueId} season ${season}.`);
+  if (!teams.length || teams.some(team => !team.players.length)) {
+    throw new Error(`FotMob returned empty teams or rosters for league ${sourceLeagueId} season ${season}.`);
   }
 
   const matchRepository = new CoreMatchRepository(prisma);

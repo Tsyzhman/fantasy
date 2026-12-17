@@ -1,5 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { FotMobFixture } from "@/providers/fotmob/types";
+import { enqueueCurrentXiTeamsSnapshotRefresh } from "@/machete/fantasy-player-pool-refresh-queue";
+import { verifyKnownFixture, verifyReplacement, type KnownFixture } from "./fixture-recovery";
 
 import { createFotMobClient, FotMobFixtureDetailsUnavailableError, type FotMobClient } from "./fotmob_client";
 import type { IngestionScope } from "./ingestion-scope";
@@ -39,6 +41,7 @@ export type IngestMatchOptions = {
   forceReparse?: boolean;
   requireDetailedPayload?: boolean;
   rawReceivedAt?: Date | null;
+  expectedFixture?: KnownFixture;
 };
 
 export type IngestMatchResult = {
@@ -84,7 +87,7 @@ export async function ingest_match(prisma: PrismaClient, match_id: bigint | stri
 
   if (
     !options.forceRefresh
-    && existingRaw?.source !== SPORTS_RU_MATCH_SOURCE
+    && (!existingRaw || (existingRaw.isFinal && existingRaw.source === FOTMOB_SOURCE))
     && existingMatch?.finished
     && existingMatch.rawReceivedAt
     && existingMatch.normalizedAt
@@ -141,6 +144,9 @@ export async function ingest_match(prisma: PrismaClient, match_id: bigint | stri
 
   return persist_match_payload(prisma, details, {
     ...options,
+    ...(existingRaw?.source === SPORTS_RU_MATCH_SOURCE && existingMatch
+      ? { expectedFixture: { ...existingMatch, rawPayload: { source: existingRaw.source, payloadHash: existingRaw.payloadHash } } }
+      : {}),
     matchId: payloadMatchId,
     leagueId: payloadLeagueId ?? options.leagueId,
     season: payloadSeason,
@@ -168,7 +174,17 @@ export async function discover_matches_for_scope(client: FotMobClient, scope: In
     );
   }
   validate_ingestion_scope(scope, discovered);
-  return discovered;
+  const distinct = new Map<string, FotMobFixture>();
+  for (const fixture of discovered) {
+    const previous = distinct.get(fixture.id);
+    if (previous && (previous.homeTeamId !== fixture.homeTeamId || previous.awayTeamId !== fixture.awayTeamId
+      || previous.kickoffAt !== fixture.kickoffAt || previous.status !== fixture.status
+      || previous.homeScore !== fixture.homeScore || previous.awayScore !== fixture.awayScore)) {
+      throw new Error(`Conflicting FotMob fixture ${fixture.id}`);
+    }
+    distinct.set(fixture.id, fixture);
+  }
+  return [...distinct.values()];
 }
 
 export function fixtureRequiresDetailedPayload(fixture: Pick<FotMobFixture, "status">) {
@@ -238,6 +254,7 @@ export async function ingest_scope(
   };
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export async function persist_match_payload(
   prisma: PrismaClient,
   payload: unknown,
@@ -277,9 +294,19 @@ export async function persist_match_payload(
   };
 
   const normalized = normalizeParsedMatchPayloadLinks(enriched);
+  if (options.expectedFixture) {
+    const { provisional: _provisional, ...verified } = verifyKnownFixture(options.expectedFixture, canonicalPayload);
+    Object.assign(normalized.parsed.match, verified);
+    for (const team of normalized.parsed.teamStats) {
+      if (team.teamId === normalized.parsed.match.homeTeamId) team.goals = verified.homeScore;
+      if (team.teamId === normalized.parsed.match.awayTeamId) team.goals = verified.awayScore;
+    }
+    verifyReplacement(options.expectedFixture, normalized.parsed);
+  }
   const rawPayloadHash = payloadHash(canonicalPayload);
-  const isFinal = enriched.match.finished && hasDetailedMatchPayload(canonicalPayload);
+  const isFinal = normalized.parsed.match.finished && hasDetailedMatchPayload(canonicalPayload);
   await persistParsedPayloadAndMaybeRaw(prisma, normalized.parsed, {
+    expected: options.expectedFixture,
     matchId,
     payload: canonicalPayload,
     payloadHash: rawPayloadHash,
@@ -438,6 +465,7 @@ async function persistParsedPayloadAndMaybeRaw(
   prisma: PrismaClient,
   parsed: ParsedMatchPayload,
   raw: {
+    expected?: KnownFixture;
     matchId: bigint;
     payload: unknown;
     payloadHash: string;
@@ -448,7 +476,29 @@ async function persistParsedPayloadAndMaybeRaw(
   }
 ) {
   const operation = async (tx: PrismaIngestionClient) => {
+    const expected = raw.expected;
+    if (expected) {
+      // Lock the observed revision before replacing any fallback rows. A
+      // concurrent Sports.ru publication changes updatedAt and wins this race.
+      const locked = await tx.coreMatch.updateMany({
+        where: { id: expected.id, updatedAt: expected.updatedAt, leagueId: expected.leagueId,
+          season: expected.season, homeTeamId: expected.homeTeamId, awayTeamId: expected.awayTeamId,
+          rawPayload: { is: expected.rawPayload } },
+        data: { updatedAt: new Date() }
+      });
+      if (locked.count !== 1) throw new Error("Match changed during reconciliation");
+      if (expected.rawPayload?.source === SPORTS_RU_MATCH_SOURCE) {
+        await tx.matchPlayerStat.deleteMany({
+          where: { matchId: expected.id, playerId: { notIn: parsed.playerStats.map(p => p.playerId) } }
+        });
+      }
+    }
     await upsertParsedPayload(tx, parsed);
+    if (expected && expected.leagueId && expected.season && expected.homeTeamId && expected.awayTeamId) {
+      await enqueueCurrentXiTeamsSnapshotRefresh(tx, {
+        leagueId: expected.leagueId, season: expected.season, teamIds: [expected.homeTeamId, expected.awayTeamId]
+      });
+    }
     const repository = new RawPayloadRepository(tx);
     if (raw.isFinal) {
       await repository.delete(raw.matchId);
@@ -463,7 +513,7 @@ async function persistParsedPayloadAndMaybeRaw(
   };
 
   if (typeof (prisma as { $transaction?: unknown }).$transaction === "function") {
-    await prisma.$transaction(async (tx) => operation(tx));
+    await prisma.$transaction(async (tx) => operation(tx), { timeout: 20_000 });
     return;
   }
 

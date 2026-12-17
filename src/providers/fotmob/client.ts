@@ -11,6 +11,7 @@ export interface FotMobClient {
   getTeams(leagueId: string, season?: string): Promise<FotMobTeam[]>;
   getFixtures(leagueId: string, season?: string): Promise<FotMobFixture[]>;
   getFixtureDetails(fixtureId: string): Promise<FotMobFixtureDetails>;
+  getKnownMatchPage?(fixtureId: string): Promise<unknown>;
   getPlayer(playerId: string): Promise<FotMobPlayer>;
   getPlayerSeasonAggregates?(playerId: string): Promise<FotMobPlayerSeasonAggregate[]>;
 }
@@ -57,7 +58,9 @@ export class MockFotMobClient implements FotMobClient {
 
 type JsonRecord = Record<string, unknown>;
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export class UnofficialFotMobClient implements FotMobClient {
+  private readonly denied = new Map<string, FotMobAccessError>();
   protected readonly baseUrl = process.env.MACHETE_FOTMOB_BASE_URL || "https://www.fotmob.com/api";
   protected readonly siteUrl = process.env.MACHETE_FOTMOB_SITE_URL || "https://www.fotmob.com";
   protected readonly ccode3 = process.env.MACHETE_FOTMOB_CCODE3 || "GBR";
@@ -169,14 +172,21 @@ export class UnofficialFotMobClient implements FotMobClient {
       throw new FotMobFixtureDetailsUnavailableError(fixtureId, "payload could not be normalized");
     }
 
-    const pageProps = await this.fetchMatchPlayByPlay(fixtureId);
-    const validated = validatedMatchDetailsPayload(fixtureId, pageProps, "playbyplay");
+    if (fixture.id !== fixtureId) throw new FotMobFixtureDetailsUnavailableError(fixtureId, "summary id mismatch");
+    const validated = await this.getKnownMatchPage(fixtureId);
 
     return {
       ...fixture,
       playerStats: [],
       raw: validated
     };
+  }
+
+  // Match pages are already independently addressed by ID. They never
+  // establish which fixtures or players belong to the full season.
+  async getKnownMatchPage(matchId: string) {
+    if (!/^[1-9]\d*$/.test(matchId)) throw new Error("Invalid FotMob match ID");
+    return validatedMatchDetailsPayload(matchId, await this.fetchMatchPlayByPlay(matchId), "playbyplay");
   }
 
   private async fetchMatchPlayByPlay(matchId: string): Promise<unknown> {
@@ -232,6 +242,9 @@ export class UnofficialFotMobClient implements FotMobClient {
   }
 
   private async fetchUnsignedText(url: string): Promise<string> {
+    const resource = url === this.siteUrl ? "homepage" : "playbyplay";
+    const denied = this.denied.get(resource);
+    if (denied) throw denied;
     const maxAttempts = this.unsignedMaxAttempts;
     let lastError: unknown;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -250,11 +263,18 @@ export class UnofficialFotMobClient implements FotMobClient {
         if (response.status === 404) {
           throw new NextDataNotFoundError(url);
         }
+        if (response.status === 401 || response.status === 403 || response.status === 429) {
+          throw new FotMobAccessError(resource, response.status);
+        }
         if (!response.ok) {
           throw new Error(`FotMob next-data request failed with ${response.status} ${response.statusText} for ${url}`);
         }
         return await response.text();
       } catch (error) {
+        if (error instanceof FotMobAccessError) {
+          this.denied.set(resource, error);
+          throw error;
+        }
         if (error instanceof NextDataNotFoundError) throw error;
         lastError = error;
         if (attempt === maxAttempts - 1) break;
@@ -287,10 +307,17 @@ export class UnofficialFotMobClient implements FotMobClient {
 
   async getPlayerSeasonAggregates(playerId: string): Promise<FotMobPlayerSeasonAggregate[]> {
     const payload = await this.getJson("/data/playerData", { id: playerId });
+    const player = asRecord(payload);
+    const senior = asRecord(asRecord(asRecord(player.careerHistory).careerItems).senior);
+    if (stringValue(player.id ?? player.playerId) !== playerId || !Array.isArray(senior.seasonEntries)) {
+      throw new Error("FotMob player archive identity or season list missing");
+    }
     return extractPlayerSeasonAggregates(payload, playerId);
   }
 
   protected async getJson(path: string, params: Record<string, string | number | undefined>): Promise<unknown> {
+    const denied = this.denied.get(path);
+    if (denied) throw denied;
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
@@ -317,14 +344,11 @@ export class UnofficialFotMobClient implements FotMobClient {
         await this.throttle();
         const response = await fetch(url, { headers, signal: AbortSignal.timeout(this.requestTimeoutMs) });
 
-        if (response.status === 401) throw new FotMobUnauthorizedError(path);
-        if (response.status === 403 || response.status === 429) {
-          // Could be either rate-limit OR missing Turnstile cookie. Body
-          // tells us which.
+        if ([401, 403, 429].includes(response.status)) {
           const body = await response.text();
-          if (body.includes("TURNSTILE_REQUIRED") || body.includes("Verification required")) {
-            throw new TurnstileRequiredError(path);
-          }
+          const challenge = body.match(/TURNSTILE_(?:SILENT|REQUIRED)|Verification required/i)?.[0];
+          if (challenge) throw new TurnstileRequiredError(path, response.status, challenge);
+          if (response.status !== 429) throw new FotMobAccessError(path, response.status);
           throw new RateLimitedError(response.status);
         }
 
@@ -339,17 +363,17 @@ export class UnofficialFotMobClient implements FotMobClient {
 
         const data = await response.json();
         const record = asRecord(data);
-        if (record.code === "TURNSTILE_REQUIRED" || record.error === "Verification required") {
-          throw new TurnstileRequiredError(path);
+        if (record.code === "TURNSTILE_REQUIRED" || record.code === "TURNSTILE_SILENT" || record.error === "Verification required") {
+          throw new TurnstileRequiredError(path, response.status, String(record.code ?? "Verification required"));
         }
 
         return data;
       } catch (error) {
         lastError = error;
-        // Turnstile failures are permanent for this session — no point
-        // retrying. Surface immediately so the operator can refresh the
-        // cookie.
-        if (error instanceof TurnstileRequiredError || error instanceof FotMobUnauthorizedError) throw error;
+        if (error instanceof FotMobAccessError) {
+          this.denied.set(path, error);
+          throw error;
+        }
         if (attempt === maxAttempts - 1) break;
         const isRateLimit = error instanceof RateLimitedError;
         logger.warn("Retrying FotMob API request.", { path, attempt: attempt + 1, maxAttempts, rateLimited: isRateLimit, error });
@@ -372,29 +396,24 @@ export class UnofficialFotMobClient implements FotMobClient {
   }
 }
 
-class FotMobUnauthorizedError extends Error {
-  constructor(path: string) {
-    super(`FotMob request failed with 401 Unauthorized for ${path}. Check the configured provider access.`);
-    this.name = "FotMobUnauthorizedError";
+export class FotMobAccessError extends Error {
+  constructor(readonly path: string, readonly status: number, challenge?: string) {
+    const reason = status === 401 ? "Unauthorized" : status === 403 ? "Forbidden" : status === 429 ? "Too Many Requests" : "verification";
+    super(`FotMob request failed with ${status} ${reason} for ${path}${challenge ? " (" + challenge + ")" : ""}. Check the configured provider access.`);
+    this.name = "FotMobAccessError";
   }
 }
 
-class RateLimitedError extends Error {
+export class RateLimitedError extends Error {
   constructor(readonly status: number) {
-    super(`FotMob rate-limited the signed request with ${status}`);
+    super(`FotMob rate-limited the request with ${status}`);
     this.name = "RateLimitedError";
   }
 }
 
-export class TurnstileRequiredError extends Error {
-  constructor(readonly path: string) {
-    super(
-      `FotMob ${path} requires a Cloudflare Turnstile session. ` +
-        `Open https://www.fotmob.com/match/4813374 in a real browser, copy the full ` +
-        `Cookie header from DevTools (Network tab → any signed request), ` +
-        `set it as MACHETE_FOTMOB_COOKIE in .env, and restart the worker. ` +
-        `Note: getFixtureDetails does not use this path; only getPlayer does.`
-    );
+export class TurnstileRequiredError extends FotMobAccessError {
+  constructor(path: string, status = 403, challenge = "TURNSTILE_REQUIRED") {
+    super(path, status, challenge);
     this.name = "TurnstileRequiredError";
   }
 }
@@ -746,6 +765,8 @@ function normalizeFixtures(payloads: unknown[], leagueId: string) {
 }
 
 function normalizeStatus(status: JsonRecord): FotMobFixture["status"] {
+  if (status.postponed === true || /postpon/i.test(String(asRecord(status.reason).long ?? status.reason))) return "POSTPONED";
+  if (status.cancelled === true) return "CANCELLED";
   if (status.finished === true) return "FINISHED";
   if (status.started === true || status.ongoing === true) return "LIVE";
   return "SCHEDULED";

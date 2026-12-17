@@ -55,7 +55,7 @@ export type FotMobFixture = {
   homeTeamId: string;
   awayTeamId: string;
   kickoffAt: string;
-  status: "SCHEDULED" | "FINISHED" | "LIVE";
+  status: "SCHEDULED" | "FINISHED" | "LIVE" | "CANCELLED" | "POSTPONED";
   round?: string | null;
   homeScore?: number;
   awayScore?: number;

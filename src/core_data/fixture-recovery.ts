@@ -1,0 +1,139 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+import type { CoreMatch, PrismaClient } from "@prisma/client";
+
+import type { IngestionScope } from "./ingestion-scope";
+import { scopeCanonicalLeagueId } from "./league-aliases";
+import { asRecord, FOTMOB_SOURCE, SPORTS_RU_MATCH_SOURCE, type ParsedMatchPayload } from "./models";
+import { ScopeTooBroadError } from "./scope-validation";
+
+const day = 86_400_000;
+
+export type KnownFixture = Pick<CoreMatch, "id" | "leagueId" | "season" | "homeTeamId" | "awayTeamId"
+  | "homeScore" | "awayScore" | "finished" | "round" | "updatedAt" | "utcTime"> & {
+  rawPayload: { source: string; payloadHash: string } | null;
+};
+
+export type RecoveryEvidence = {
+  expected: string[];
+  verified: string[];
+  detailed: string[];
+  promoted_sports: string[];
+  // Counts advertised in the original protocol, for reconciliation against
+  // normalized rows after the raw final payload has been retired.
+  protocol_counts: Record<string, { players: number; shots: number | null; events: number | null }>;
+  fixture_only: string[];
+  provisional: string[];
+  unresolved: string[];
+  failed: { id: string; reason: string }[];
+};
+
+export function protocolCounts(page: unknown) {
+  const content = asRecord(asRecord(page).content);
+  const shots = asRecord(content.shotmap).shots;
+  const events = asRecord(asRecord(content.matchFacts).events).events;
+  return {
+    players: Object.keys(asRecord(content.playerStats)).length,
+    shots: Array.isArray(shots) ? shots.length : null,
+    events: Array.isArray(events) ? events.length : null
+  };
+}
+
+// This is a work list, never a substitute for provider discovery. Fetch no
+// payloads here. Recheck near kickoffs and retry incomplete final protocols.
+export async function knownFixtureCandidates(db: PrismaClient, scope: IngestionScope, now: Date) {
+  const leagueId = BigInt(scopeCanonicalLeagueId(scope));
+  const cap = scope.max_matches ?? 700;
+  const rows = await db.coreMatch.findMany({
+    where: {
+      leagueId, season: scope.season, source: FOTMOB_SOURCE,
+      OR: [
+        { finished: false, OR: [{ cancelled: false }, { status: "POSTPONED" }],
+          utcTime: { lte: new Date(+now + 2 * day) } },
+        { rawPayload: { is: { source: SPORTS_RU_MATCH_SOURCE } } },
+        { finished: true, cancelled: false, rawPayload: { is: { source: FOTMOB_SOURCE, isFinal: false } } },
+        ...(scope.require_detailed_payloads ? [{
+          finished: true, cancelled: false, normalizedAt: null, utcTime: { gte: new Date(+now - 7 * day), lte: now }
+        }] : [])
+      ]
+    },
+    select: {
+      id: true, leagueId: true, season: true, homeTeamId: true, awayTeamId: true,
+      homeScore: true, awayScore: true, finished: true, round: true, updatedAt: true, utcTime: true,
+      rawPayload: { select: { source: true, payloadHash: true } }
+    },
+    orderBy: [{ utcTime: "asc" }, { id: "asc" }],
+    take: cap + 1
+  });
+  if (rows.length > cap) throw new ScopeTooBroadError(`Too many known matches in ${leagueId} / ${scope.season}`);
+  const skip = new Set((process.env.MACHETE_FOTMOB_SKIP_FIXTURE_IDS ?? "").split(/[\s,;]+/));
+  return rows.filter(row => !skip.has(String(row.id)));
+}
+
+function validScore(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+// The child league ID changes between stages. Only the provider's parent
+// competition can identify the scope when present.
+export function verifyKnownFixture(row: KnownFixture, page: unknown) {
+  const raw = asRecord(page);
+  const general = asRecord(raw.general);
+  const header = asRecord(raw.header);
+  const status = asRecord(header.status);
+  const teams = Array.isArray(header.teams) ? header.teams.map(asRecord) : [];
+  const [home, away] = teams;
+  const kickoff = new Date(String(status.utcTime ?? general.matchTimeUTCDate));
+  if (!row.leagueId || !row.season || !row.homeTeamId || !row.awayTeamId || row.homeTeamId === row.awayTeamId
+    || String(general.matchId) !== String(row.id)
+    || String(general.parentLeagueId ?? general.leagueId) !== String(row.leagueId)
+    || teams.length !== 2 || String(home.id) !== String(row.homeTeamId) || String(away.id) !== String(row.awayTeamId)
+    || String(asRecord(general.homeTeam).id) !== String(row.homeTeamId)
+    || String(asRecord(general.awayTeam).id) !== String(row.awayTeamId)) {
+    throw new Error("Unverified match, competition or teams");
+  }
+  if (!Number.isFinite(+kickoff) || !row.utcTime || Math.abs(+kickoff - +row.utcTime) > 366 * day
+    || (general.matchTimeUTCDate != null && Date.parse(String(general.matchTimeUTCDate)) !== +kickoff)
+    || (general.season != null && general.season !== row.season)) {
+    throw new Error("Unverified match date or season");
+  }
+  if (typeof status.finished !== "boolean" || typeof status.started !== "boolean"
+    || (general.finished !== undefined && general.finished !== status.finished)
+    || (row.finished && !status.finished)) throw new Error("Unverified match status or attempted final regression");
+
+  const postponed = status.postponed === true || /postpon/i.test(String(asRecord(status.reason).long ?? status.reason));
+  const cancelled = status.cancelled === true || postponed;
+  const finished = status.finished && !cancelled;
+  const started = (finished || status.started) && !cancelled;
+  if (row.finished && !finished) throw new Error("Final match cannot be cancelled by recovery");
+  if (started && (!validScore(home.score) || !validScore(away.score))) throw new Error("Missing match score");
+  if (row.rawPayload?.source === SPORTS_RU_MATCH_SOURCE &&
+    (!finished || row.homeScore !== home.score || row.awayScore !== away.score || +row.utcTime !== +kickoff)) {
+    throw new Error("Sports.ru final conflicts with FotMob");
+  }
+  return {
+    status: postponed ? "POSTPONED" : cancelled ? "CANCELLED" : finished ? "FINISHED" : started ? "LIVE" : "SCHEDULED",
+    finished, started, cancelled, matchDate: kickoff, utcTime: kickoff,
+    round: row.round ?? (general.leagueRoundName == null ? null : String(general.leagueRoundName)),
+    homeScore: started ? Number(home.score) : null, awayScore: started ? Number(away.score) : null,
+    provisional: status.matchDateTbd === true
+  };
+}
+
+export function verifyReplacement(row: KnownFixture, parsed: ParsedMatchPayload) {
+  if (parsed.match.id !== row.id || parsed.match.leagueId !== row.leagueId || parsed.match.season !== row.season
+    || parsed.match.homeTeamId !== row.homeTeamId || parsed.match.awayTeamId !== row.awayTeamId || !parsed.match.finished) {
+    throw new Error("Normalized protocol identity mismatch");
+  }
+  if (row.rawPayload?.source !== SPORTS_RU_MATCH_SOURCE) return;
+  if (new Set(parsed.playerStats.map(p => p.playerId)).size !== parsed.playerStats.length || parsed.teamStats.length !== 2) {
+    throw new Error("Incomplete FotMob replacement");
+  }
+  for (const id of [row.homeTeamId, row.awayTeamId]) {
+    const players = parsed.playerStats.filter(p => p.teamId === id);
+    if (!parsed.teamStats.some(t => t.teamId === id && t.xg != null)
+      || !players.some(p => p.rating != null)
+      || players.filter(p => p.started).length !== 11 || players.filter(p => (p.minutes ?? 0) > 0).length < 11) {
+      throw new Error("Incomplete FotMob team statistics or lineup");
+    }
+  }
+}

@@ -1,0 +1,80 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
+
+import { FotMobAccessError, type FotMobClient } from "@/providers/fotmob/client";
+import { syncMissingFotMobPlayerSeasonArchives } from "@/providers/fotmob/sync-player-season-archives";
+import { verifyKnownFixture, verifyReplacement, type KnownFixture } from "./fixture-recovery";
+import { buildIncrementalScopes } from "./ingestion-jobs";
+import { parse_payload } from "./parsers";
+
+const utcTime = new Date("2026-12-12T19:00Z");
+const row: KnownFixture = {
+  id: 12n, leagueId: 57n, homeTeamId: 101n, awayTeamId: 102n, season: "2026/2027", round: "16",
+  finished: false, homeScore: null, awayScore: null, updatedAt: utcTime, utcTime, rawPayload: null
+};
+const page = {
+  general: { matchId: "12", parentLeagueId: 57, leagueId: 937276, homeTeam: { id: 101 }, awayTeam: { id: 102 } },
+  header: { teams: [{ id: 101, score: 0 }, { id: 102, score: 0 }],
+    status: { started: false, finished: false, utcTime: "2027-02-06T19:00:00.000Z", matchDateTbd: true } }
+};
+
+test("a future reschedule keeps the round, drops placeholder scores and records provisional time", () => {
+  const match = verifyKnownFixture(row, page);
+  assert.equal(match.utcTime.toISOString(), page.header.status.utcTime);
+  assert.equal(match.round, "16");
+  assert.equal(match.provisional, true);
+  assert.equal(match.homeScore, null);
+  assert.equal(match.status, "SCHEDULED");
+  const status = { ...page.header.status, cancelled: true, reason: { long: "Postponed" } };
+  const postponed = verifyKnownFixture(row, { ...page, header: { ...page.header, status } });
+  assert.equal(postponed.status, "POSTPONED");
+  assert.equal(postponed.cancelled, true);
+});
+
+test("reject wrong ID, orientation, competition, season, kickoff and final regression", () => {
+  for (const change of [{ id: 13n }, { homeTeamId: 102n, awayTeamId: 101n }, { leagueId: 937276n },
+    { finished: true }, { utcTime: null }]) assert.throws(() => verifyKnownFixture({ ...row, ...change }, page));
+  assert.throws(() => verifyKnownFixture(row, { ...page, general: { ...page.general, season: "2024/2025" } }));
+});
+
+test("a finished but shallow page cannot displace Sports.ru", () => {
+  const final = { ...row, finished: true, homeScore: 0, awayScore: 0,
+    rawPayload: { source: "sports-ru-match", payloadHash: "evidence" } };
+  const finishedPage = { ...page, header: { ...page.header,
+    status: { ...page.header.status, started: true, finished: true, utcTime: utcTime.toISOString() } } };
+  assert.throws(() => verifyKnownFixture({ ...final, homeScore: 1 }, finishedPage), /conflicts/);
+  const match = verifyKnownFixture(final, finishedPage);
+  const parsed = parse_payload(finishedPage);
+  Object.assign(parsed.match, match, { leagueId: row.leagueId, season: row.season });
+  assert.throws(() => verifyReplacement(final, parsed), /Incomplete FotMob/);
+});
+
+test("multiple tournament windows resolving to the same season run once", async () => {
+  const db = { leagueSeason: { findMany: async () => [{ leagueId: 132n, season: "2030/2031" }] },
+    coreLeague: { findMany: async () => [] } } as unknown as PrismaClient;
+  const client = { getLeague: async () => ({ id: "132", season: "2030/2031" }) } as unknown as FotMobClient;
+  const scopes = await buildIncrementalScopes(db, client, [132]);
+  // Summer intentionally excludes cups during the national-only window.
+  const today = new Date();
+  const monthDay = (today.getUTCMonth() + 1) * 100 + today.getUTCDate();
+  assert.equal(scopes.length, monthDay >= 605 && monthDay <= 901 ? 0 : 1);
+});
+
+test("archive denial defers the rest without clearing a successful state", async () => {
+  const writes: {update: Record<string, unknown>}[] = [];
+  const db = {
+    teamPlayerSeason: { findMany: async () => [1n, 2n].map(playerId => ({ playerId, player: {rawRef: String(playerId)} })) },
+    matchPlayerStat: { findMany: async () => [] },
+    playerArchiveFetchState: { findMany: async () => [{playerId: 1n, lastSuccessAt: new Date(0)}],
+      upsert: async (data: typeof writes[number]) => { writes.push(data); } }
+  } as unknown as PrismaClient;
+  const client = { getPlayerSeasonAggregates: async () => { throw new FotMobAccessError("/data/playerData", 403); } } as unknown as FotMobClient;
+  const result = await syncMissingFotMobPlayerSeasonArchives(db, { leagueId: 47n, season: "2026/2027", batchSize: 2, client });
+  assert.equal(result.failed, 1);
+  assert.equal(result.fetched, 0);
+  assert.equal(result.deferred, 1);
+  assert.equal(writes.length, 1);
+  assert.equal("lastSuccessAt" in writes[0].update, false);
+});

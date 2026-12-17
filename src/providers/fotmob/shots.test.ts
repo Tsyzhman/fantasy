@@ -5,6 +5,15 @@ import { normalize_fotmob_pitch_coordinates } from "@/lib/shot-coordinates";
 
 import { classify_shot_zone, extract_match_shots, normalize_shot_coordinates } from "./shots";
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+test("empty or missing shotmaps do not turn other game arrays into shots", () => {
+  for (const shotmap of [{ shots: [] }, undefined]) {
+    assert.deepEqual(extract_match_shots({ content: {
+      shotmap, matchFacts: {}, h2h: [{ teamId: 123, playerId: 789 }], lineup: [{ x: 1, y: 2, playerId: 3 }]
+    } }), []);
+  }
+});
+
 test("extracts one normalized row per FotMob content shotmap shot", () => {
   const shots = extract_match_shots({
     id: 9001,

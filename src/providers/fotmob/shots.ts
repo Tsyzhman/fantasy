@@ -184,6 +184,7 @@ function normalizeShot(value: unknown, matchContext: FotMobMatchContext): FotMob
   };
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 function findShotArray(payload: unknown): JsonRecord[] {
   const exactPaths = [
     ["content", "shotmap", "shots"],
@@ -197,9 +198,12 @@ function findShotArray(payload: unknown): JsonRecord[] {
 
   for (const path of exactPaths) {
     const value = getPath(payload, path);
-    if (isShotArray(value)) return value.map(asRecord);
+    if (Array.isArray(value)) return value.map(asRecord);
   }
 
+  // A real match page may have no shot coverage. Its other arrays include
+  // league standings, H2H and lineup positions with team and player IDs.
+  if (getPath(payload, ["content", "matchFacts"]) || getPath(payload, ["content", "lineup"])) return [];
   const discovered = findNestedShotArray(payload);
   return discovered.map(asRecord);
 }
@@ -232,7 +236,7 @@ function findNestedShotArray(payload: unknown): unknown[] {
 function isShotArray(value: unknown): value is unknown[] {
   return Array.isArray(value) && value.some((item) => {
     const record = asRecord(item);
-    return coordinateKeys.some((key) => key in record) || "expectedGoals" in record || "playerId" in record || "teamId" in record;
+    return coordinateKeys.some((key) => key in record) && ("eventType" in record || "shotType" in record || "expectedGoals" in record);
   });
 }
 

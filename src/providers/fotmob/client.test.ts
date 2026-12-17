@@ -298,6 +298,30 @@ test("fixture discovery reports a provider authorization failure after one reque
   });
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+test("a silent access challenge opens only that resource's circuit for this run", async () => {
+  await withEnv({ MACHETE_FOTMOB_API_ATTEMPTS: "3", MACHETE_FOTMOB_REQUEST_INTERVAL_MS: "0" }, async () => {
+    const originalFetch = globalThis.fetch;
+    let attempts = 0;
+    globalThis.fetch = async (input) => {
+      attempts++;
+      if (String(input).includes("/data/leagues")) return Response.json({ code: "TURNSTILE_SILENT" }, { status: 403 });
+      if (String(input).includes("playbyplay")) return Response.json({ pageProps: { general: { matchId: "123" }, content: { matchFacts: {} } } });
+      return new Response('{"buildId":"test"}');
+    };
+    try {
+      const client = new UnofficialFotMobClient();
+      await assert.rejects(client.getLeague("47"), /403 Forbidden.*TURNSTILE_SILENT/);
+      await assert.rejects(client.getFixtures("47"), /403 Forbidden.*TURNSTILE_SILENT/);
+      assert.equal(attempts, 1);
+      await client.getKnownMatchPage("123");
+      assert.equal(attempts, 3);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 test("unofficial client retries transient FotMob API failures", async () => {
   await withEnv(
     {

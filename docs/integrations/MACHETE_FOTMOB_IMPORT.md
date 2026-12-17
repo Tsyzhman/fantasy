@@ -21,9 +21,29 @@ MACHETE_FOTMOB_PROVIDER_MODE="real"
   Cloudflare Turnstile. The Next.js buildId is parsed out of the homepage
   HTML once per session and refreshed automatically on 404.
 
-There is no x-mas signature or cookie required for the main ingestion flow.
-Signing + `MACHETE_FOTMOB_COOKIE` are only relevant if you use `getPlayer`
-(signed `/api/data/playerData`), which is currently a secondary path.
+Transport does not imply access. Check the provider's [terms](https://www.fotmob.com/tos.txt)
+and permission for the intended use. On 17 December 2026 the league, team
+and player routes returned HTTP 403 with `TURNSTILE_SILENT`. Treat that as
+an access denial. Stop retries on this resource for the current client.
+Do not copy browser sessions. A failed archive batch reports deferred
+players separately and preserves prior successful timestamps.
+
+## Recovery when the calendar is unavailable
+
+The incremental worker rechecks exact registered match IDs for each
+canonical league and season. It covers past unfinished games, postponed
+matches, kickoffs within 48 hours, Sports.ru protocols, unfinished raw
+protocols and recent finals without player normalization. One verified
+match page supplies the header and available detail. A fixture-only result
+can include events without player statistics. Do not infer a starting roster
+from an appearance or zero shots from absent coverage.
+
+Read `ingestion_jobs.metadata.completed_scopes[].known_fixture_recovery`.
+Compare `expected` with `verified`, `failed`, `unresolved` and the saved IDs.
+`protocol_counts` records source array sizes. A provisional kickoff can change.
+`promoted_sports` identifies full replacements. Discovery evidence stays
+separate. Missing new fixtures and season squads require restored provider
+access. Match recovery never makes the calendar freshness gate pass.
 
 `real` is reserved for a licensed provider adapter.
 
@@ -61,17 +81,9 @@ docker compose --profile setup run --rm db-setup npm run ingestion:queue-initial
 docker compose --profile setup run --rm db-setup npm run ingestion:status
 ```
 
-## Reset stored data
-
-If stale rows from a broken earlier run pollute the UI, wipe FotMob-sourced
-match data and re-run the backfill:
-
-```bash
-docker compose --profile setup run --rm db-setup npm run fotmob:reset -- --yes
-```
-
-This truncates `matches` and cascades to all dependent stats/shots/events/
-fantasy points; user data and Machete league/team master rows survive.
+Use incremental reconciliation for gaps. Keep existing matches, player
+history, fantasy points and fallback evidence. Never reset the database
+as part of recovery.
 
 ## When FotMob's deploy or schema rotates
 
@@ -84,14 +96,13 @@ result for the session. If smoke suddenly fails on every match with
 curl -s https://www.fotmob.com/ | grep -oE '"buildId":"[^"]+"'
 ```
 
-If FotMob ever drops the `playbyplay.json` route (it has existed for a long
-time but is undocumented), fall back to the signed `/api/data/matchDetails`
-+ Turnstile cookie flow — see commit history for the previous implementation.
+If the provider withdraws the match route, retain the previous data and
+record the unresolved IDs until authorized access is available.
 
 ## Skipping broken fixtures
 
-For modes that set `require_detailed_payloads: true`, a single FotMob anomaly
-fails the whole job. The `current_league_47` quick backfill intentionally uses
+Incremental runs retain failed IDs and continue to the next match.
+The `current_league_47` quick backfill intentionally uses
 `require_detailed_payloads: false` because a pre-season fixture has no detailed
 match payload yet. Add genuinely broken finished fixture id(s)
 to `MACHETE_FOTMOB_SKIP_FIXTURE_IDS` in the host `.env`:
@@ -101,7 +112,6 @@ MACHETE_FOTMOB_SKIP_FIXTURE_IDS="4813374,4813380"
 ```
 
 ```bash
-docker compose up -d --force-recreate web
 docker compose --profile setup run --rm db-setup npm run ingestion:queue-initial-backfill -- current_league_47
 ```
 

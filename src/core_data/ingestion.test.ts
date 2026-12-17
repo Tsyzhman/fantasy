@@ -145,6 +145,7 @@ test("scheduled fixture-only ingestion persists the match and never requests det
   assert.equal(result.failed, 0);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 test("finished fixture metadata is re-applied after detailed ingestion", async () => {
   const operations: string[] = [];
   const matchUpserts: Array<{
@@ -189,7 +190,7 @@ test("finished fixture metadata is re-applied after detailed ingestion", async (
     },
     rawMatchPayload: {
       async findUnique() {
-        return { payloadHash: "existing" };
+        return { payloadHash: "existing", source: "fotmob", isFinal: true };
       }
     },
     matchTeamStat: {

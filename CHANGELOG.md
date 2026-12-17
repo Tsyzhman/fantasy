@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.35 - 2026-12-17
+
+- Reconcile known football matches independently when fixture discovery fails, verify replacements of Sports.ru protocols and report provider access errors separately from rate limits.
+- Deduplicate incremental scopes and stop blocked player archive batches without losing previous successes.
+- Respect empty shot maps and update the optional sharp semver dependency to 7.8.6 for the production dependency audit.
+
 ## 0.4.34 - 2026-12-12
 
 - Preserve verified football defaults during provider discovery failures while retaining the individual quality gates, reviewed player identities and explicit provider diagnostics.

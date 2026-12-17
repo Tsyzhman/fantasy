@@ -130,6 +130,16 @@ round contract.
 
 ### Verified inputs for football Squad {#forecast-input-readiness}
 
+When discovery fails, an incremental run may separately reconcile existing
+FotMob identities in the exact league and season. Verify the match, parent
+competition, oriented teams, kickoff and status before writing. A match page
+does not attest to the league calendar or current squad. Keep discovery errors
+and known-ID outcomes separate, including missing protocols and postponements.
+Only a verified final protocol with both teams and playing lineups may replace
+Sports.ru statistics atomically. Never mix residual box scores from two sources.
+Access challenges stop retries for the affected resource. Preserve archive
+success timestamps and existing rosters on provider failure.
+
 Default-season health can use verified Sports.ru inputs instead of incomplete discovery only when the current XI snapshot matches the calendar revision and verification still passes at read time. Keep reporting the ingestion reasons. The audit must pass its planner gate and freshness checks. Missing players, missing fixtures or a failed coverage check remain blocking for that default.
 
 The calendar and current roster come from the successfully synchronized
@@ -519,6 +529,8 @@ Points of responsibility with `@spec`: `src/server/global-strategy-providers.ts`
 <a name="changelog"></a>
 
 ## 12. Changelog {#changelog}
+
+- 2026-12-17: Separate verified match reconciliation from calendar and roster discovery.
 
 - 2026-11-20: WI-106 — calibrate standard Sports.ru FO and Alt points from earlier rounds and report paired five-point signal coverage and point errors.
 
