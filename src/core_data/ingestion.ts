@@ -15,6 +15,7 @@ import {
   asRecord,
   payloadHash,
   sourceIdToBigInt,
+  type MatchShotData,
   type ParsedMatchPayload
 } from "./models";
 import { normalizeParsedMatchPayloadLinks, type ParsedPayloadDataQuality } from "./payload-normalization";
@@ -464,7 +465,7 @@ export async function backfill_league_season(
 // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
 // Coordinates and the credited shooter can change after the live feed.
 // Only the same unique provider event in both maps proves supersession.
-export function supersededLiveShots(matchId: bigint, previous: unknown, current: unknown, stored: ParsedMatchPayload["shots"]) {
+export function supersededLiveShots(matchId: bigint, previous: unknown, current: unknown, stored: MatchShotData[], existing: MatchShotData[]) {
   const index = (payload: unknown, rows: ParsedMatchPayload["shots"]) => {
     const root = asRecord(payload);
     const shots = asRecord(asRecord(root.content).shotmap).shots;
@@ -479,11 +480,26 @@ export function supersededLiveShots(matchId: bigint, previous: unknown, current:
     }
     return byId;
   };
-  const live = index(previous, parse_shots(previous));
+  const before = parse_shots(previous);
+  const live = index(previous, before);
   const final = index(current, stored);
   if (!live || !final) return [];
   const retained = new Set(final.values());
-  return [...live].flatMap(([key, hash]) => final.has(key) && !retained.has(hash) ? [hash] : []);
+  const paired = new Set([...live].flatMap(([key, hash]) => final.has(key) ? [hash] : []));
+  // Postgres JSON and the original JS float can differ at the last digit.
+  // Locate that observation only when the correspondence is one-to-one.
+  const near = (a: number | null, b: number | null) => a != null && b != null && Math.abs(a - b) < 1e-10;
+  const same = (a: MatchShotData, b: MatchShotData) =>
+    a.matchId === b.matchId && a.playerId === b.playerId && a.teamId === b.teamId &&
+    a.eventType === b.eventType && a.minute === b.minute && a.addedTime === b.addedTime &&
+    near(a.x, b.x) && near(a.y, b.y);
+  return existing.flatMap(row => {
+    if (row.matchId !== matchId || retained.has(row.sourceFingerprint)) return [];
+    if (paired.has(row.sourceFingerprint)) return [row.sourceFingerprint];
+    const matches = before.filter(shot => same(row, shot));
+    return matches.length === 1 && paired.has(matches[0].sourceFingerprint)
+      && existing.filter(shot => same(row, shot)).length === 1 ? [row.sourceFingerprint] : [];
+  });
 }
 
 async function persistParsedPayloadAndMaybeRaw(
@@ -528,7 +544,8 @@ async function persistParsedPayloadAndMaybeRaw(
     if (raw.isFinal) {
       const prior = parsed.shots.length ? await repository.find(raw.matchId) : null;
       if (prior?.source === FOTMOB_SOURCE && prior.isFinal === false) {
-        const obsolete = supersededLiveShots(raw.matchId, canonicalMatchPayload(prior.payload), raw.payload, parsed.shots);
+        const existing = await tx.matchShot.findMany({ where: { matchId: raw.matchId } });
+        const obsolete = supersededLiveShots(raw.matchId, canonicalMatchPayload(prior.payload), raw.payload, parsed.shots, existing);
         if (obsolete.length) await tx.matchShot.deleteMany({
           where: { matchId: raw.matchId, sourceFingerprint: { in: obsolete } }
         });

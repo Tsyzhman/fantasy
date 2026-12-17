@@ -97,13 +97,22 @@ test("final shots replace only an earlier observation of the same provider event
   const corrected = { ...shot, playerId: 456, x: 91.4, y: 31.1 };
   const data = (shots: unknown[]) => ({ ...page, content: { shotmap: { shots } } });
   const live = data([shot, { ...shot, id: 25 }]);
-  const result = (p: unknown) => supersededLiveShots(12n, live, p, parse_shots(p));
+  const result = (p: unknown) => supersededLiveShots(12n, live, p, parse_shots(p), parse_shots(live));
   assert.deepEqual(result(data([corrected])), [parse_shots(live)[0].sourceFingerprint]);
   assert.deepEqual(result(data([shot])), []);
   assert.deepEqual(result(data([{ ...corrected, id: 2 }])), []);
   assert.deepEqual(result(data([corrected, corrected])), []);
   assert.deepEqual(result(data([])), []);
   assert.deepEqual(result({ ...data([corrected]), general: { matchId: 20 } }), []);
+  const single = data([shot]);
+  const final = data([corrected]);
+  const persisted = { ...parse_shots(single)[0], x: 94.38000000000001, sourceFingerprint: "original" };
+  const reconcile = (rows: typeof persisted[]) => supersededLiveShots(12n, single, final, parse_shots(final), rows);
+  assert.deepEqual(reconcile([persisted]), ["original"]);
+  assert.deepEqual(reconcile([persisted, { ...persisted, sourceFingerprint: "also" }]), []);
+  assert.deepEqual(reconcile([{ ...persisted, x: 94.39 }]), []);
+  assert.deepEqual(reconcile([{ ...persisted, playerId: 987n }]), []);
+  assert.deepEqual(reconcile(parse_shots(final)), []);
 });
 
 test("multiple tournament windows resolving to the same season run once", async () => {
