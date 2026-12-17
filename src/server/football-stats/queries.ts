@@ -17,6 +17,7 @@ const fixture = {
   id: true, leagueId: true, season: true, round: true, status: true, utcTime: true, matchDate: true,
   started: true, finished: true, cancelled: true, updatedAt: true, homeScore: true, awayScore: true,
   homeTeamId: true, awayTeamId: true, homeTeam: clubs, awayTeam: clubs,
+  teamStats: { select: { teamId: true, goals: true } },
   playerDetail: { select: { finished: true, round: true, fetchedAt: true } },
   _count: { select: { playerStats: true } }
 } satisfies Prisma.CoreMatchSelect;
@@ -34,7 +35,7 @@ function protocol(playerId?: bigint) {
       orderBy: [{ teamId: "asc" }, { playerId: "asc" }],
       include: { player: { select: { name: true, rawRef: true } } }
     },
-    teamStats: { select: { teamId: true, xg: true, xa: true } },
+    teamStats: { select: { teamId: true, goals: true, xg: true, xa: true } },
     events: { where: { isCard: true }, select: { playerId: true, eventSubtype: true } },
     shots: {
       where: { playerId }, orderBy: [{ minute: "asc" }, { addedTime: "asc" }, { id: "asc" }],
@@ -66,14 +67,22 @@ function club(row: CalendarRow["homeTeam"], score: number | null) {
   return row ? { teamId: row.id > 0n && row.id <= maxId ? Number(row.id) : null, name: row.name, score } : null;
 }
 
+// Some archived fixtures only retain the final score on their two team
+// records. Both the calendar and protocol verification use the same result.
+function fixtureScore(row: CalendarRow) {
+  const goals = (teamId: bigint | null) => row.finished ? row.teamStats.find(s => s.teamId === teamId)?.goals ?? null : null;
+  return { homeScore: row.homeScore ?? goals(row.homeTeamId), awayScore: row.awayScore ?? goals(row.awayTeamId) };
+}
+
 function calendarEntry(row: CalendarRow) {
   const detail = row.playerDetail?.finished === row.finished ? row.playerDetail : null;
+  const { homeScore, awayScore } = fixtureScore(row);
   const round = row.round || detail?.round || null;
   return {
     matchId: Number(row.id), leagueId: row.leagueId === null ? null : Number(row.leagueId), season: row.season,
     round, roundNumber: round && /^\d{1,8}$/.test(round) ? Number(round) : null,
     kickoffUtc: (row.utcTime ?? row.matchDate)?.toISOString() ?? null,
-    homeTeam: club(row.homeTeam, row.homeScore), awayTeam: club(row.awayTeam, row.awayScore),
+    homeTeam: club(row.homeTeam, homeScore), awayTeam: club(row.awayTeam, awayScore),
     status: row.status || (row.cancelled ? "CANCELLED" : row.finished ? "FINISHED" : row.started ? "LIVE" : "SCHEDULED"),
     started: row.started, finished: row.finished, cancelled: row.cancelled,
     hasPlayerStats: row._count.playerStats > 0, hasDetailedStats: Boolean(detail),
@@ -154,7 +163,9 @@ export async function calendar(input: Input) {
 export async function singleMatch(input: Input) {
   const row = await prisma.coreMatch.findFirst({ where: { ...visible, id: id(input.matchId) }, select: protocol() });
   if (!row) missing("Match");
-  if (!row.playerDetail?.finished && row.finished && !row.cancelled) row.playerDetail = await restoreDetail(row);
+  if (!row.playerDetail?.finished && row.finished && !row.cancelled) {
+    row.playerDetail = await restoreDetail({ ...row, ...fixtureScore(row) });
+  }
   return matchResult(row);
 }
 

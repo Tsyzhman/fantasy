@@ -76,6 +76,11 @@ test("REST reads the full retained protocol by FotMob IDs with separate scope, n
     assert.equal(retained?.round, "3");
   });
   await prisma.leagueSeason.update({ where: { leagueId_season: { leagueId: BigInt(league), season } }, data: { isCurrent: true } });
+  await prisma.coreMatch.update({ where: { id: BigInt(mid) }, data: { homeScore: null, awayScore: null } });
+  for (const [teamId, goals] of [[BigInt(home), 1], [BigInt(away), 0]] as const) {
+    const ids = { matchId: BigInt(mid), teamId };
+    await prisma.matchTeamStat.upsert({ where: { matchId_teamId: ids }, create: { ...ids, goals }, update: { goals } });
+  }
   const create = (offset: number, status: string) => prisma.coreMatch.create({
     data: { id: BigInt(mid + offset), leagueId: BigInt(league), season, round: "4", status,
       ...(status === "LIVE" ? { started: true, playerStats: { create: { playerId: BigInt(player), minutes: 0 } } } : {}) }
@@ -89,6 +94,8 @@ test("REST reads the full retained protocol by FotMob IDs with separate scope, n
   assert.equal(schedule.matches.length, 3);
   assert.equal(schedule.matches[0].roundNumber, 3);
   assert.equal(schedule.matches[0].finished, true);
+  assert.equal(schedule.matches[0].homeTeam.score, 1);
+  assert.equal(schedule.matches[0].awayTeam.score, 0);
   assert.equal(schedule.matches[0].hasDetailedStats, true);
   assert.equal((await calendar(get("?season=2025%2F2026"), scope)).status, 404);
   const response = await match(get(), byId);
