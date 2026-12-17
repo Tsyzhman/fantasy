@@ -19,6 +19,14 @@ import {
   type TeamMatchStatsData
 } from "../models";
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#player-identity */
+function fotMobLink(value: string | number | bigint | null | undefined, kind: "team" | "player") {
+  // FotMob uses -1 and 0 for different unknown people and clubs. Generic
+  // hashing of a negative numeric string would link all of them to one ID.
+  if (value != null && /^(?:-\d+|0+)$/.test(String(value).trim())) return null;
+  return sourceIdToBigInt(value, kind);
+}
+
 export function parse_payload(payload: unknown): ParsedMatchPayload {
   const match = parse_match_metadata(payload);
 
@@ -196,12 +204,12 @@ export function parse_player_stats(payload: unknown): PlayerMatchStatsData[] {
   return directPlayerStats(payload)
     .map((value): PlayerMatchStatsData | null => {
       const stat = asRecord(value);
-      const playerId = sourceIdToBigInt(firstString(stat.playerId, stat.player_id, stat.id), "player");
+      const playerId = fotMobLink(firstString(stat.playerId, stat.player_id, stat.id), "player");
       if (!playerId) return null;
-      const reportedTeam = sourceIdToBigInt(firstString(stat.teamId, stat.team_id, stat._teamId, asRecord(stat.team).id), "team");
+      const reportedTeam = fotMobLink(firstString(stat.teamId, stat.team_id, stat._teamId, asRecord(stat.team).id), "team");
       // Some finals return 0 for an entire club despite an identified team
       // sheet. Recover only the same positive ID, never a name or Opta key.
-      const teamId = reportedTeam === 0n ? listedTeam.get(playerId) ?? null : reportedTeam;
+      const teamId = reportedTeam ?? listedTeam.get(playerId) ?? null;
       const isHome = teamId !== null && teams.home?.id === teamId ? true : teamId !== null && teams.away?.id === teamId ? false : null;
       const opponentTeamId = teamId !== null && teams.home?.id === teamId ? teams.away?.id ?? null : teamId !== null && teams.away?.id === teamId ? teams.home?.id ?? null : null;
 
@@ -311,9 +319,9 @@ export function parse_events(payload: unknown): MatchEventData[] {
 
     return {
       matchId: match.id,
-      teamId: sourceIdToBigInt(firstString(event.teamId, event.team_id, asRecord(event.team).id), "team") ?? (isHomeEvent === true ? teams.home?.id ?? null : isHomeEvent === false ? teams.away?.id ?? null : null),
-      playerId: sourceIdToBigInt(firstString(event.playerId, event.player_id, nestedPlayer.id, nestedPlayer.playerId), "player"),
-      relatedPlayerId: sourceIdToBigInt(firstString(event.relatedPlayerId, event.assistPlayerId, nestedRelated.id, nestedRelated.playerId), "player"),
+      teamId: fotMobLink(firstString(event.teamId, event.team_id, asRecord(event.team).id), "team") ?? (isHomeEvent === true ? teams.home?.id ?? null : isHomeEvent === false ? teams.away?.id ?? null : null),
+      playerId: fotMobLink(firstString(event.playerId, event.player_id, nestedPlayer.id, nestedPlayer.playerId), "player"),
+      relatedPlayerId: fotMobLink(firstString(event.relatedPlayerId, event.assistPlayerId, nestedRelated.id, nestedRelated.playerId), "player"),
       minute: intOrNull(numberValue(event.minute ?? event.time ?? event.eventMinute)),
       addedTime: intOrNull(numberValue(event.addedTime ?? event.added_time ?? event.injuryTime)),
       eventType,
@@ -347,9 +355,9 @@ export function parse_shots(payload: unknown): MatchShotData[] {
 
     return {
       matchId,
-      teamId: sourceIdToBigInt(shot.team_id, "team"),
-      opponentTeamId: sourceIdToBigInt(shot.opponent_team_id, "team"),
-      playerId: sourceIdToBigInt(shot.player_id, "player"),
+      teamId: fotMobLink(shot.team_id, "team"),
+      opponentTeamId: fotMobLink(shot.opponent_team_id, "team"),
+      playerId: fotMobLink(shot.player_id, "player"),
       isHome: shot.is_home,
       minute: shot.minute,
       addedTime: shot.added_time,
@@ -651,7 +659,7 @@ function addPlayer(
   players: Map<string, PlayerData>,
   input: { id: string | number | bigint | null | undefined; name: string | null | undefined; country: string | null | undefined; birthDate: Date | null | undefined }
 ) {
-  const id = sourceIdToBigInt(input.id, "player");
+  const id = fotMobLink(input.id, "player");
   if (!id) return;
   const key = String(id);
   const existing = players.get(key);

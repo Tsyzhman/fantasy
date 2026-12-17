@@ -6,6 +6,7 @@
 - Retain confirmed team sheets in recovery evidence separately from missing individual performances and scores.
 - Reject statistics attributed to a third club before updating a match or its players.
 - Resolve a zero club ID from an unambiguous player ID on the same verified final team sheet.
+- Preserve unknown shot and event participants as unassigned, retaining the original shot fingerprints.
 
 ## 0.4.36 - 2026-12-17
 

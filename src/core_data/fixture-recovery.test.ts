@@ -130,6 +130,16 @@ test("a finished but shallow page cannot displace Sports.ru", () => {
   assert.throws(() => verifyReplacement(final, parsed), /Incomplete FotMob/);
 });
 
+test("negative shot IDs preserve separate shots without inventing a shared player or club", () => {
+  const fake = { playerId: -1, teamId: -1, min: 35, x: 98, y: 33, eventType: "Miss" };
+  const shots = [{ ...fake, id: 12, playerName: "A" }, { ...fake, id: 13, playerName: "B" }];
+  const parsed = parse_payload({ ...page, content: { shotmap: { shots } } });
+  assert.equal(parsed.shots.length, 2);
+  assert.notEqual(parsed.shots[0].sourceFingerprint, parsed.shots[1].sourceFingerprint);
+  assert.ok(parsed.shots.every(s => s.teamId === null && s.playerId === null));
+  assert.ok(parsed.players.every(p => p.rawRef !== "-1"));
+});
+
 test("final shots replace only an earlier observation of the same provider event", () => {
   const shot = { id: 2949687655, playerId: 123, teamId: 101, min: 2, x: 94.38, y: 28.03, eventType: "Miss" };
   const corrected = { ...shot, playerId: 456, x: 91.4, y: 31.1 };
