@@ -12,6 +12,7 @@ The app uses Next.js route handlers under `src/app/api`.
 | Telegram | `/api/profile/telegram`, `/api/telegram/webhook` | [Linking and subscriptions](../../specs/modules/telegram/FEAT-007-deadline-assistant.md) |
 | Browser extension | `/api/browser-extension/sports-squad` | [Sports.ru squad transfer](../../extensions/sports-squad-transfer/README.md) |
 | Personal agent keys and tool discovery | `/api/profile/agent-keys`, `/api/mcp`, `/api/v1/agent/tools` | [Personal access](../../specs/modules/agents/FEAT-016-personal-agent-api.md) |
+| Football statistics with `stats:read` | `/api/leagues`, `/api/leagues/{leagueId}/matches`, `/api/matches/{matchId}/stats`, `/api/leagues/{leagueId}/stats`, `/api/players/{playerId}/stats` | [REST API and field mapping (RU)](FOOTBALL_STATS_API.ru.md) |
 | Squad previews and personal workflow runs | `/api/v1/agent/tools/<name>` and MCP tool calls | [Drafts, publication and runs](../../specs/modules/agents/FEAT-017-squad-workflows.md) |
 
 ## Connecting an agent

@@ -2,11 +2,14 @@
 import Ajv2020 from "ajv/dist/2020";
 import { ApiError, apiError } from "@/lib/api-handler";
 import { prisma } from "@/lib/db";
-import { agentOperations } from "@/server/agent-workflows/operations";
+import { agentOperations as workflowOperations } from "@/server/agent-workflows/operations";
+import { footballOperations } from "@/server/football-stats/operations";
 import type { AgentActor, AgentOperation } from "./contract";
 import { currentAgentActor } from "./keys";
 
 type Transport = "http" | "mcp";
+// @spec spec://modules/agents/FEAT-016-personal-agent-api#football-stats
+const agentOperations = [...workflowOperations, ...footballOperations];
 const validator = new Ajv2020({ ownProperties: true, allowUnionTypes: true });
 const catalog = new Map(agentOperations.map(operation =>
   [operation.name, { operation, validate: validator.compile<Record<string, unknown>>(operation.inputSchema) }] as const

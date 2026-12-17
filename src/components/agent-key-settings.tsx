@@ -10,6 +10,7 @@ const endpoint = "/api/profile/agent-keys";
 const fieldClass = "mt-1 block w-full rounded border border-slate-200 bg-white px-3 py-2 text-sm text-ink";
 const secondaryButton = "ui-button border border-slate-200 bg-white text-slate-700 disabled:opacity-50";
 const permissionLabels: Record<AgentScope, [string, string]> = {
+  "stats:read": ["Read football matches and player stats", "Читать календарь и статистику футболистов"],
   "squads:read": ["Read squads", "Читать составы"],
   "squads:write": ["Change squads", "Изменять составы"],
   "workflows:read": ["Read workflows and runs", "Читать процессы и запуски"],

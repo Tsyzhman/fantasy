@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import type { FotMobFixture } from "@/providers/fotmob/types";
 import { enqueueCurrentXiTeamsSnapshotRefresh } from "@/machete/fantasy-player-pool-refresh-queue";
 import { verifyKnownFixture, verifyReplacement, type KnownFixture } from "./fixture-recovery";
+import { extractPlayerDetail } from "./player-detail";
 
 import { createFotMobClient, FotMobFixtureDetailsUnavailableError, type FotMobClient } from "./fotmob_client";
 import type { IngestionScope } from "./ingestion-scope";
@@ -552,6 +553,16 @@ async function persistParsedPayloadAndMaybeRaw(
       }
     }
     await upsertParsedPayload(tx, parsed);
+    // @spec spec://modules/agents/FEAT-016-personal-agent-api#football-stats
+    // Persist only per-player metrics before retiring a final match payload.
+    const detail = extractPlayerDetail(parsed.match, parsed.playerStats, raw.payload);
+    if (detail) {
+      await tx.matchPlayerDetail.upsert({
+        where: { matchId: detail.matchId },
+        create: detail,
+        update: { ...detail, fetchedAt: new Date() }
+      });
+    }
     if (expected && expected.leagueId && expected.season && expected.homeTeamId && expected.awayTeamId) {
       await enqueueCurrentXiTeamsSnapshotRefresh(tx, {
         leagueId: expected.leagueId, season: expected.season, teamIds: [expected.homeTeamId, expected.awayTeamId]

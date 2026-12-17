@@ -1990,6 +1990,7 @@ model CoreMatch {
   homeTeam               CoreTeam?                         @relation("CoreMatchHomeTeam", fields: [homeTeamId], references: [id])
   awayTeam               CoreTeam?                         @relation("CoreMatchAwayTeam", fields: [awayTeamId], references: [id])
   rawPayload             RawMatchPayload?
+  playerDetail           MatchPlayerDetail?
   teamStats              MatchTeamStat[]
   playerStats            MatchPlayerStat[]
   events                 MatchEvent[]
@@ -2050,6 +2051,18 @@ model RawMatchPayload {
 
   @@index([source, isFinal])
   @@map("raw_match_payloads")
+}
+
+/// @spec spec://modules/agents/FEAT-016-personal-agent-api#football-stats
+model MatchPlayerDetail {
+  matchId   BigInt   @id @map("match_id")
+  round     String?
+  players   Json
+  finished  Boolean
+  fetchedAt DateTime @default(now()) @map("fetched_at")
+  match     CoreMatch @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@map("match_player_details")
 }
 
 model MatchTeamStat {

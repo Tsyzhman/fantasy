@@ -25,6 +25,7 @@ function privateApi<Args extends unknown[]>(handler: (...args: Args) => Promise<
       response = Response.json({ error: { code, message } }, { status });
     }
     response.headers.set("Cache-Control", "private, no-store");
+    if (response.status === 429) response.headers.set("Retry-After", "60");
     if (bearer && response.status === 401) response.headers.set("WWW-Authenticate", 'Bearer realm="Fantasy Scout"');
     return response;
   };

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.38 - 2026-12-17
+
+- Add read-only football league, calendar, match, round and player statistics endpoints using personal keys with the new `stats:read` permission.
+- Preserve individual FotMob metrics, fraction denominators and separate Opta IDs after final protocol cleanup.
+
 ## 0.4.37 - 2026-12-17
 
 - Handle a stale FotMob homepage after a deployment. On a match data 404, verify the same match page and its changed build before caching it. Access denials and rate limits remain terminal.

@@ -1,0 +1,5 @@
+{
+  "mode": "online",
+  "sqlSha256": "a4909534979bad097c3b95fd8a39d73f548daf72de939f2a108da70bf6cf6565",
+  "compatibility": "New empty table with one optional row per existing match. No rewrites or backfill during migration. Both previous binaries and rollback can ignore these rows. Cascade on match deletion."
+}

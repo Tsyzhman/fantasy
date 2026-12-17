@@ -30,7 +30,9 @@ export function proxy(request: NextRequest) {
   // @spec spec://modules/agents/FEAT-016-personal-agent-api#transport
   // These exact routes authenticate a personal bearer in their handlers.
   const agentRoute = pathname === "/api/mcp" || /^\/api\/v1\/agent\/tools(?:\/[^/]+)?$/.test(pathname);
-  if (agentRoute || isPublicPath(pathname)) {
+  // @spec spec://modules/agents/FEAT-016-personal-agent-api#football-stats
+  const footballRoute = /^\/api\/(?:leagues(?:\/[^/]+\/(?:matches|stats))?|(?:matches|players)\/[^/]+\/stats)$/.test(pathname);
+  if (agentRoute || footballRoute || isPublicPath(pathname)) {
     return finish(NextResponse.next({ request: { headers: requestHeaders } }));
   }
 

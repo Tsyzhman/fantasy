@@ -2,6 +2,7 @@
 import type { AuthUser } from "@/lib/auth";
 
 export const agentScopes = [
+  "stats:read",
   "squads:read",
   "squads:write",
   "workflows:read",

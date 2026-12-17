@@ -32,9 +32,11 @@ test("JSON byte limit covers chunked input and ignores underreported lengths", a
 });
 
 test("agent requests reach bearer verification, web pages keep the session login flow", async () => {
-  for (const path of ["/api/mcp", "/api/v1/agent/tools", "/api/v1/agent/tools/squads_list"]) {
+  for (const path of ["/api/mcp", "/api/v1/agent/tools", "/api/v1/agent/tools/squads_list",
+    "/api/leagues", "/api/leagues/47/matches", "/api/leagues/47/stats", "/api/matches/42/stats", "/api/players/45/stats"]) {
     assert.equal(proxy(new NextRequest(base + path)).headers.get("x-middleware-next"), "1");
   }
+  assert.notEqual(proxy(new NextRequest(base + "/api/players/45/shot-map")).headers.get("x-middleware-next"), "1");
   const login = proxy(new NextRequest(base + "/profile?tab=keys"));
   assert.equal(login.status, 307);
   assert.equal(new URL(login.headers.get("location")!).searchParams.get("next"), "/profile?tab=keys");
