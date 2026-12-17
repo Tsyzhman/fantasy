@@ -38,15 +38,40 @@ export function protocolCounts(page: unknown) {
   };
 }
 
+// A recent linked calendar can identify a discrepancy, never authorize
+// a write. Midnight is often a date-only placeholder in Sports.ru.
+export function disputedKickoff(fixture: {
+  kickoffAt: Date | null; homeTeamId: bigint | null; awayTeamId: bigint | null;
+  match: Pick<CoreMatch, "homeTeamId" | "awayTeamId" | "utcTime"> | null;
+}) {
+  const { match, kickoffAt } = fixture;
+  return Boolean(match && kickoffAt && +kickoffAt % day !== 0 && match.utcTime && +match.utcTime !== +kickoffAt
+    && fixture.homeTeamId === match.homeTeamId && fixture.awayTeamId === match.awayTeamId);
+}
+
 // This is a work list, never a substitute for provider discovery. Fetch no
 // payloads here. Recheck near kickoffs and retry incomplete final protocols.
 export async function knownFixtureCandidates(db: PrismaClient, scope: IngestionScope, now: Date) {
   const leagueId = BigInt(scopeCanonicalLeagueId(scope));
   const cap = scope.max_matches ?? 700;
+  const scopeFilter = { leagueId, season: scope.season, source: FOTMOB_SOURCE };
+  const links = await db.fantasyProviderFixture.findMany({
+    where: {
+      provider: { in: ["SPORTS_RU", "FPL"] }, mappingStatus: "MATCHED",
+      contest: { leagueId, season: scope.season }, fetchedAt: { gte: new Date(+now - 3 * day) },
+      match: { is: { ...scopeFilter, finished: false, cancelled: false, utcTime: { gt: now } } }
+    },
+    select: {
+      matchId: true, homeTeamId: true, awayTeamId: true, kickoffAt: true,
+      match: { select: { utcTime: true, homeTeamId: true, awayTeamId: true } }
+    }
+  });
+  const disputed = links.flatMap(link => link.matchId && disputedKickoff(link) ? [link.matchId] : []);
   const rows = await db.coreMatch.findMany({
     where: {
-      leagueId, season: scope.season, source: FOTMOB_SOURCE,
+      ...scopeFilter,
       OR: [
+        { id: { in: disputed }, finished: false, cancelled: false },
         { finished: false, OR: [{ cancelled: false }, { status: "POSTPONED" }],
           utcTime: { lte: new Date(+now + 2 * day) } },
         { rawPayload: { is: { source: SPORTS_RU_MATCH_SOURCE } } },
