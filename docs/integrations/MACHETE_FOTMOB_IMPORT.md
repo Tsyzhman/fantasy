@@ -32,10 +32,11 @@ players separately and preserves prior successful timestamps.
 
 The incremental worker rechecks exact registered match IDs for each
 canonical league and season. It covers past unfinished games, postponed
-matches, kickoffs within 48 hours, conflicting timed kickoffs in matched
-Sports.ru and FPL fixtures observed within 72 hours, Sports.ru protocols, unfinished raw
+matches, kickoffs within 48 hours, conflicting dates and timed kickoffs in
+matched Sports.ru and FPL fixtures observed within 72 hours, Sports.ru protocols, unfinished raw
 protocols and recent finals without player normalization. One verified
-match page supplies the header and available detail. A fixture-only result
+match page supplies the header and available detail. Midnight in a linked
+calendar triggers a recheck only when the UTC date differs. A fixture-only result
 can include events without player statistics. Do not infer a starting roster
 from an appearance or zero shots from absent coverage.
 

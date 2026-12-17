@@ -20,12 +20,15 @@ const page = {
     status: { started: false, finished: false, utcTime: "2027-02-06T19:00:00.000Z", matchDateTbd: true } }
 };
 
-test("only concrete conflicting kickoff observations with both teams aligned trigger a recheck", () => {
+test("linked calendars trigger a recheck for a different date even if the hour is unknown", () => {
   const fixture = { homeTeamId: 101n, awayTeamId: 102n, match: row, kickoffAt: new Date("2027-01-03T19:00Z") };
   assert.equal(disputedKickoff(fixture), true);
   assert.equal(disputedKickoff({ ...fixture, kickoffAt: utcTime }), false);
   assert.equal(disputedKickoff({ ...fixture, homeTeamId: 303n }), false);
-  assert.equal(disputedKickoff({ ...fixture, kickoffAt: new Date("2027-01-03T00:00Z") }), false);
+  assert.equal(disputedKickoff({ ...fixture, kickoffAt: new Date("2027-01-03T00:00Z") }), true);
+  assert.equal(disputedKickoff({ ...fixture, kickoffAt: new Date("2026-12-12T00:00Z") }), false);
+  assert.equal(disputedKickoff({ ...fixture, kickoffAt: new Date("2026-12-12T19:30Z") }), true);
+  assert.equal(disputedKickoff({ ...fixture, kickoffAt: new Date(NaN) }), false);
 });
 
 test("a future reschedule keeps the round, drops placeholder scores and records provisional time", () => {

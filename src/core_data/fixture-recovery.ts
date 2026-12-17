@@ -38,15 +38,20 @@ export function protocolCounts(page: unknown) {
   };
 }
 
+function sameUtcDay(left: Date, right: Date) {
+  return Math.floor(+left / day) === Math.floor(+right / day);
+}
+
 // A recent linked calendar can identify a discrepancy, never authorize
-// a write. Midnight is often a date-only placeholder in Sports.ru.
+// a write. Midnight in Sports.ru can confirm a different day, not the hour.
 export function disputedKickoff(fixture: {
   kickoffAt: Date | null; homeTeamId: bigint | null; awayTeamId: bigint | null;
   match: Pick<CoreMatch, "homeTeamId" | "awayTeamId" | "utcTime"> | null;
 }) {
   const { match, kickoffAt } = fixture;
-  return Boolean(match && kickoffAt && +kickoffAt % day !== 0 && match.utcTime && +match.utcTime !== +kickoffAt
-    && fixture.homeTeamId === match.homeTeamId && fixture.awayTeamId === match.awayTeamId);
+  if (!match?.utcTime || !kickoffAt || !Number.isFinite(+kickoffAt) || !Number.isFinite(+match.utcTime)
+    || fixture.homeTeamId !== match.homeTeamId || fixture.awayTeamId !== match.awayTeamId) return false;
+  return +kickoffAt % day === 0 ? !sameUtcDay(kickoffAt, match.utcTime) : +match.utcTime !== +kickoffAt;
 }
 
 // This is a work list, never a substitute for provider discovery. Fetch no
@@ -148,7 +153,7 @@ export function verifyKnownFixture(row: KnownFixture, page: unknown) {
     if (!row.finished || !finished || row.homeScore !== home.score || row.awayScore !== away.score) {
       throw new Error("Sports.ru final conflicts with FotMob status or score");
     }
-    if (Math.floor(+row.utcTime / day) !== Math.floor(+kickoff / day)) {
+    if (!sameUtcDay(row.utcTime, kickoff)) {
       throw new Error("Sports.ru final conflicts with FotMob calendar date");
     }
   }
