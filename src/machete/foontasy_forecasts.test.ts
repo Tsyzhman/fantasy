@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
 
 import {
   assertFoontasyMappingReadiness,
   assertFoontasyProviderOverlap,
   assertFoontasyUefaVariant,
+  importFoontasyForecasts,
   parseFoontasyForecastPage,
   parseFoontasyRound,
   resolveFoontasySportsRound,
@@ -55,6 +57,31 @@ test("Foontasy parser requires at least 100 calculated player forecasts", () => 
   assert.equal(parseFoontasyForecastPage(foontasyHtml(rows)).length, 150);
   rows[99]!.points = 0;
   assert.throws(() => parseFoontasyForecastPage(foontasyHtml(rows)), /only 99 calculated forecast rows/);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#ffo-current-round */
+test("FFO rejects duplicate source player IDs before import", () => {
+  const rows = Array.from({ length: 101 }, (_, index) => foontasyRow(index, 1));
+  rows[100].external_id = rows[0].external_id;
+  assert.throws(() => parseFoontasyForecastPage(foontasyHtml(rows)), /duplicate player IDs/);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#ffo-current-round */
+test("scheduled FFO rejects a different Sports.ru tour before resolving prices or writing forecasts", async () => {
+  const db = { fantasyContest: { findUnique: async () => ({ id: "contest", rules: {
+    sportsRuSeasonId: "81", sportsRuSeasons: [{ seasonId: "81", tours: [
+      { id: "2513", name: "15 тур" }, { id: "2514", name: "16 тур" }
+    ] }]
+  } }) } } as unknown as PrismaClient;
+  const input = { leagueId: 47n, season: "2026/2027", sourceVariant: "sports" as const, sourceRoundLabel: "15 тур",
+    sourceRoundNumber: 15, rows: [foontasyRow(1, 4)] };
+  const expectedTour = { tourId: "2514", sourceSeasonId: "81", sourceRoundNumber: 2, roundNumber: 2, closesAt: new Date(Date.now() + 60_000) };
+  await assert.rejects(() => importFoontasyForecasts(db, input, expectedTour), /scheduled open Sports.ru tour/);
+
+  const publishedTour = { ...input, sourceRoundLabel: "16 тур", sourceRoundNumber: 16 };
+  await assert.rejects(() => importFoontasyForecasts(db, publishedTour, { ...expectedTour, tourId: "2513" }), /scheduled open Sports.ru tour/);
+  await assert.rejects(() => importFoontasyForecasts(db, publishedTour, { ...expectedTour, sourceSeasonId: "80" }), /scheduled open Sports.ru tour/);
+  await assert.rejects(() => importFoontasyForecasts(db, publishedTour, { ...expectedTour, closesAt: new Date(0) }), /scheduled open Sports.ru tour/);
 });
 
 test("Foontasy cup gate accepts a calculated final-sized squad pool but still rejects all-zero rows", () => {

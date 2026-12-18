@@ -1,45 +1,36 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#ffo-current-round */
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
+import { loadFoontasySyncScopes, type FoontasySyncScope } from "@/machete/fantasy-source-sync-config";
 import {
   FoontasySourceUnavailableError,
+  currentSportsRuPhase,
   foontasySyncConfigFromEnv,
+  openFoontasySession,
   syncFoontasyForecasts,
+  type FoontasyExpectedTour,
   type FoontasySyncConfig
 } from "@/machete/foontasy_forecasts";
+import { activeFantasyScope } from "./fantasy-source-registry";
 
-const DEFAULT_TIME_ZONE = "Europe/Moscow";
 const SYNC_LEAD_TIME_MS = 10 * 60 * 60 * 1_000;
-const RETRY_DELAY_MS = 30 * 60 * 1_000;
-const MAXIMUM_PLANNING_SLEEP_MS = 6 * 60 * 60 * 1_000;
-const SCHEDULE_LOOKBACK_MS = 14 * 24 * 60 * 60 * 1_000;
+const CHECK_INTERVAL_MS = 30 * 60 * 1_000;
 const logger = createLogger("foontasy:scheduler");
 
 type SchedulerState = {
   running: boolean;
   started: boolean;
-  retryRoundNumber?: number;
-  retryNotBefore?: Date;
-  timer?: ReturnType<typeof setTimeout>;
 };
 
-export type FoontasyScheduleMatch = {
-  round: string | null;
-  matchDate: Date | null;
-  finished: boolean;
-  cancelled: boolean;
+type FoontasyScheduleRound = {
+  providerRoundId: string;
+  status: string | null;
+  startsAt: Date | null;
+  deadlineAt: Date | null;
 };
 
-export type FoontasyRoundForecastFetch = {
-  roundNumber: number;
-  fetchedAt: Date | null;
-};
-
-export type FoontasyRoundRun = {
-  roundNumber: number;
-  firstKickoffAt: Date;
-  dueAt: Date;
-  delayMs: number;
-  label: string;
+type FoontasyScheduledTour = FoontasyExpectedTour & {
+  refreshAt: Date;
 };
 
 const globalForScheduler = globalThis as unknown as {
@@ -48,8 +39,9 @@ const globalForScheduler = globalThis as unknown as {
 
 export function startFoontasyForecastScheduler() {
   if (process.env.FOONTASY_SYNC_ENABLED !== "true") return;
+  let credentials: FoontasySyncConfig;
   try {
-    foontasySyncConfigFromEnv();
+    credentials = foontasySyncConfigFromEnv();
   } catch (error) {
     logger.warn("Scheduled Foontasy sync is not configured.", {
       requiredEnvironment: ["FOONTASY_EMAIL", "FOONTASY_PASSWORD"],
@@ -62,85 +54,64 @@ export function startFoontasyForecastScheduler() {
   if (state.started) return;
   state.started = true;
   globalForScheduler.foontasyForecastScheduler = state;
-  void planNextRun(state);
-}
 
-async function planNextRun(state: SchedulerState) {
-  try {
-    const now = new Date();
-    const config = foontasySyncConfigFromEnv();
-    const schedule = await loadNextFoontasyRoundRun(now, config);
-    if (!schedule) {
-      state.retryRoundNumber = undefined;
-      state.retryNotBefore = undefined;
-      scheduleTimer(state, MAXIMUM_PLANNING_SLEEP_MS);
-      logger.info("No pending Foontasy round was found; the fixture schedule will be checked again.", {
-        recheckInMs: MAXIMUM_PLANNING_SLEEP_MS
-      });
-      return;
+  async function run() {
+    try {
+      await runScheduledFoontasyPass(state, credentials);
+    } finally {
+      setTimeout(run, CHECK_INTERVAL_MS).unref();
     }
-
-    if (state.retryRoundNumber !== schedule.roundNumber) {
-      state.retryRoundNumber = undefined;
-      state.retryNotBefore = undefined;
-    }
-
-    const isDue = schedule.dueAt.getTime() <= now.getTime();
-    const retryAt = isDue && state.retryRoundNumber === schedule.roundNumber && state.retryNotBefore && state.retryNotBefore > now
-      ? state.retryNotBefore
-      : null;
-    const wakeAt = retryAt ?? (isDue ? now : schedule.dueAt);
-    const delayMs = Math.min(Math.max(wakeAt.getTime() - now.getTime(), 0), MAXIMUM_PLANNING_SLEEP_MS);
-    scheduleTimer(state, delayMs, isDue ? schedule.roundNumber : undefined);
-    logger.info("Scheduled Foontasy forecast sync before the first match of the round.", {
-      roundNumber: schedule.roundNumber,
-      firstKickoffAt: schedule.firstKickoffAt.toISOString(),
-      dueAt: schedule.dueAt.toISOString(),
-      scheduledFor: schedule.label,
-      delayMs,
-      retryAt: retryAt?.toISOString() ?? null
-    });
-  } catch (error) {
-    logger.error("Foontasy schedule planning failed; existing forecasts were preserved.", { error });
-    scheduleTimer(state, RETRY_DELAY_MS);
   }
+  setTimeout(run, 20_000).unref();
 }
 
-function scheduleTimer(state: SchedulerState, delayMs: number, expectedRoundNumber?: number) {
-  state.timer = setTimeout(async () => {
-    if (expectedRoundNumber !== undefined) {
-      const succeeded = await runFoontasyForecastSyncNow(state, expectedRoundNumber);
-      if (succeeded) {
-        state.retryRoundNumber = undefined;
-        state.retryNotBefore = undefined;
-      } else {
-        state.retryRoundNumber = expectedRoundNumber;
-        state.retryNotBefore = new Date(Date.now() + RETRY_DELAY_MS);
-      }
-    }
-    await planNextRun(state);
-  }, delayMs);
-  state.timer.unref?.();
+export function activeScheduledFoontasyScopes(scopes: readonly FoontasySyncScope[], now: Date) {
+  const seen = new Set<bigint>();
+  return scopes.filter((scope) => {
+    if (scope.sourceVariant !== "sports" || seen.has(scope.leagueId) || !activeFantasyScope(scope.leagueId, scope.season, now)) return false;
+    seen.add(scope.leagueId);
+    return true;
+  });
 }
 
-async function runFoontasyForecastSyncNow(state: SchedulerState, expectedRoundNumber: number) {
-  if (state.running) return false;
+async function runScheduledFoontasyPass(state: SchedulerState, credentials: FoontasySyncConfig) {
+  if (state.running) return;
   state.running = true;
   try {
-    const result = await syncFoontasyForecasts(prisma, foontasySyncConfigFromEnv());
-    if (result.roundNumber !== expectedRoundNumber) {
-      logger.warn("Foontasy source did not return the scheduled round; it will be retried.", {
-        expectedRoundNumber,
-        returnedRoundNumber: result.roundNumber,
-        rows: result.rows
-      });
-      return false;
+    const now = new Date();
+    const scopes = activeScheduledFoontasyScopes(await loadFoontasySyncScopes(prisma, process.env, now), now);
+    let session: ReturnType<typeof openFoontasySession> | undefined;
+    const counts = { scopes: scopes.length, imported: 0, current: 0, unavailable: 0, failed: 0 };
+    for (const scope of scopes) {
+      const { sourceKey, season } = scope;
+      const fields = { leagueId: String(scope.leagueId), sourceKey, season };
+      try {
+        const target = await loadFoontasyScheduledTour(scope, now);
+        if (!target) {
+          counts.unavailable++;
+          logger.info("Foontasy has no open Sports.ru tour to import.", fields);
+          continue;
+        }
+        if (!foontasyImportDue(target.tour, target.fetchedAt, now)) {
+          counts.current++;
+          logger.info("Foontasy already has a forecast for the open Sports.ru tour.", { ...fields, tourId: target.tour.tourId });
+          continue;
+        }
+
+        const config = { ...credentials, ...scope };
+        session ??= openFoontasySession(config);
+        const result = await syncFoontasyForecasts(prisma, config, { readPage: await session, expectedTour: target.tour });
+        counts.imported++;
+        logger.info("Scheduled Foontasy forecasts synchronized.", { ...fields, tourId: target.tour.tourId, ...result });
+      } catch (error) {
+        if (error instanceof FoontasySourceUnavailableError) counts.unavailable++;
+        else counts.failed++;
+        logger.warn("Foontasy scheduled scope could not publish a forecast.", { ...fields, error });
+      }
     }
-    logger.info("Foontasy forecasts synchronized.", { expectedRoundNumber, ...result });
-    return true;
+    logger.info("Foontasy scheduled pass finished.", counts);
   } catch (error) {
-    logger.error("Foontasy forecast sync failed; existing forecasts were preserved.", { expectedRoundNumber, error });
-    return false;
+    logger.error("Foontasy schedule planning failed; existing forecasts were preserved.", { error });
   } finally {
     state.running = false;
   }
@@ -191,103 +162,55 @@ export async function runSelectedFoontasyForecastSyncNow(configs: readonly Foont
   return { started: true, succeeded, failed, unavailable, scopes };
 }
 
-async function loadNextFoontasyRoundRun(now: Date, config: FoontasySyncConfig) {
-  const matches = await prisma.coreMatch.findMany({
-    where: {
-      leagueId: config.leagueId,
-      season: config.season,
-      cancelled: false,
-      matchDate: { gte: new Date(now.getTime() - SCHEDULE_LOOKBACK_MS) }
-    },
-    select: { round: true, matchDate: true, finished: true, cancelled: true }
+async function loadFoontasyScheduledTour(scope: FoontasySyncScope, now: Date) {
+  const contest = await prisma.fantasyContest.findUnique({
+    where: { provider_leagueId_season: { provider: "SPORTS_RU", leagueId: scope.leagueId, season: scope.season } },
+    select: {
+      rules: true,
+      providerRounds: {
+        where: { provider: "SPORTS_RU", status: "OPENED" },
+        select: { providerRoundId: true, status: true, startsAt: true, deadlineAt: true }
+      }
+    }
   });
-  const roundNumbers = [...new Set(matches.flatMap((match) => {
-    const roundNumber = parseRoundNumber(match.round);
-    return roundNumber === null ? [] : [roundNumber];
-  }))];
-  const forecasts = roundNumbers.length === 0
-    ? []
-    : await prisma.foontasyForecast.groupBy({
-      by: ["roundNumber"],
-      where: {
-        leagueId: config.leagueId,
-        season: config.season,
-        sourceVariant: config.sourceVariant,
-        roundNumber: { in: roundNumbers }
-      },
-      _max: { fetchedAt: true }
-    });
-  return nextFoontasyRoundRun(
-    matches,
-    forecasts.map((forecast) => ({ roundNumber: forecast.roundNumber, fetchedAt: forecast._max.fetchedAt })),
-    now,
-    { timeZone: process.env.FOONTASY_SYNC_TIMEZONE ?? DEFAULT_TIME_ZONE }
-  );
+  const tour = contest ? selectFoontasyScheduledTour(contest.rules, contest.providerRounds, now) : null;
+  if (!tour) return null;
+
+  const forecast = await prisma.foontasyForecast.aggregate({
+    where: {
+      leagueId: scope.leagueId, season: scope.season, sourceVariant: scope.sourceVariant,
+      sourceSeasonId: tour.sourceSeasonId, sourceRoundNumber: tour.sourceRoundNumber, roundNumber: tour.roundNumber
+    },
+    _max: { fetchedAt: true }
+  });
+  return { tour, fetchedAt: forecast._max.fetchedAt };
 }
 
-/**
- * Chooses the earliest active RPL round whose Foontasy snapshot has not yet
- * been captured at or after the required cutoff: ten hours before kickoff.
- */
-export function nextFoontasyRoundRun(
-  matches: readonly FoontasyScheduleMatch[],
-  forecasts: readonly FoontasyRoundForecastFetch[],
-  now: Date,
-  options: { timeZone?: string } = {}
-): FoontasyRoundRun | null {
-  const rounds = new Map<number, { firstKickoffAt: Date; hasOpenMatch: boolean }>();
-  for (const match of matches) {
-    const roundNumber = parseRoundNumber(match.round);
-    if (roundNumber === null || match.cancelled || !match.matchDate) continue;
-    const existing = rounds.get(roundNumber);
-    rounds.set(roundNumber, {
-      firstKickoffAt: !existing || match.matchDate < existing.firstKickoffAt ? match.matchDate : existing.firstKickoffAt,
-      hasOpenMatch: Boolean(existing?.hasOpenMatch || !match.finished)
-    });
-  }
-
-  const fetchedAtByRound = new Map<number, Date>();
-  for (const forecast of forecasts) {
-    if (!forecast.fetchedAt) continue;
-    const previous = fetchedAtByRound.get(forecast.roundNumber);
-    if (!previous || forecast.fetchedAt > previous) fetchedAtByRound.set(forecast.roundNumber, forecast.fetchedAt);
-  }
-
-  const timeZone = options.timeZone ?? DEFAULT_TIME_ZONE;
-  for (const [roundNumber, round] of [...rounds.entries()].sort((left, right) => left[1].firstKickoffAt.getTime() - right[1].firstKickoffAt.getTime())) {
-    if (!round.hasOpenMatch) continue;
-    const dueAt = new Date(round.firstKickoffAt.getTime() - SYNC_LEAD_TIME_MS);
-    const fetchedAt = fetchedAtByRound.get(roundNumber);
-    if (fetchedAt && fetchedAt.getTime() >= dueAt.getTime()) continue;
+export function selectFoontasyScheduledTour(rules: unknown, rounds: readonly FoontasyScheduleRound[], now: Date): FoontasyScheduledTour | null {
+  const phase = currentSportsRuPhase(rules);
+  if (!phase) return null;
+  const roundsById = new Map(rounds.map((round) => [round.providerRoundId, round]));
+  for (const [index, tour] of phase.tours.entries()) {
+    const round = roundsById.get(tour.id);
+    if (round?.status !== "OPENED") continue;
+    const startsAt = round.startsAt ?? round.deadlineAt;
+    if (!startsAt) continue;
+    const closesAt = round.deadlineAt && round.deadlineAt < startsAt ? round.deadlineAt : startsAt;
+    if (closesAt <= now) continue;
     return {
-      roundNumber,
-      firstKickoffAt: round.firstKickoffAt,
-      dueAt,
-      delayMs: Math.max(dueAt.getTime() - now.getTime(), 0),
-      label: `${formatZonedDateTime(dueAt, timeZone)} ${timeZone}`
+      tourId: tour.id,
+      sourceSeasonId: phase.seasonId,
+      sourceRoundNumber: index + 1,
+      roundNumber: phase.canonicalOffset + index + 1,
+      closesAt,
+      refreshAt: new Date(startsAt.getTime() - SYNC_LEAD_TIME_MS)
     };
   }
   return null;
 }
 
-function parseRoundNumber(value: string | null) {
-  const match = /\d+/.exec(value ?? "");
-  if (!match) return null;
-  const roundNumber = Number(match[0]);
-  return Number.isSafeInteger(roundNumber) && roundNumber > 0 ? roundNumber : null;
-}
-
-function formatZonedDateTime(date: Date, timeZone: string) {
-  const values = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-    minute: "2-digit",
-    month: "2-digit",
-    timeZone,
-    year: "numeric"
-  }).formatToParts(date).map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}`;
+export function foontasyImportDue(tour: Pick<FoontasyScheduledTour, "refreshAt">, fetchedAt: Date | null, now: Date) {
+  return fetchedAt === null || (fetchedAt < tour.refreshAt && now >= tour.refreshAt);
 }
 
 function safeAssistantLocation(url: string) {

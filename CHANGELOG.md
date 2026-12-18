@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.40 - 2026-12-18
+
+- Refresh Foontasy forecasts automatically across active Sports.ru leagues and verify the open tour before publishing a batch.
+
 ## 0.4.39 - 2026-12-18
 
 - Add FUN, the SportLab expected-points forecast for the selected tour in Sports.ru Squad, with hourly imports across 12 leagues.

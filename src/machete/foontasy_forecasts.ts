@@ -37,8 +37,12 @@ export type FoontasySyncConfig = {
   sourceVariant: "sports" | "uefa";
 };
 
+export type FoontasyExpectedTour = ResolvedFoontasyPhase & { tourId: string; closesAt: Date };
+type FoontasyReadPage = (url: string) => Promise<Response>;
+
 const minimumDomesticRows = 100;
 const minimumCupRows = 20;
+const requestTimeoutMs = 20_000;
 
 export class FoontasySourceUnavailableError extends Error {
   constructor(message: string) {
@@ -59,9 +63,11 @@ export function foontasySyncConfigFromEnv(env: NodeJS.ProcessEnv = process.env):
   };
 }
 
-export async function syncFoontasyForecasts(prisma: PrismaClient, config: FoontasySyncConfig) {
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#ffo-current-round */
+export async function openFoontasySession(config: Pick<FoontasySyncConfig, "email" | "password" | "url">): Promise<FoontasyReadPage> {
+  const origin = new URL(config.url).origin;
   const signinUrl = new URL("/signin", config.url).toString();
-  const signin = await fetch(signinUrl, { redirect: "manual" });
+  const signin = await fetch(signinUrl, { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(requestTimeoutMs) });
   const form = await signin.text();
   const token = /name="_token" value="([^"]+)"/.exec(form)?.[1];
   const initialCookie = responseCookieHeader(signin);
@@ -70,16 +76,35 @@ export async function syncFoontasyForecasts(prisma: PrismaClient, config: Foonta
   const login = await fetch(signinUrl, {
     method: "POST",
     redirect: "manual",
+    cache: "no-store",
+    signal: AbortSignal.timeout(requestTimeoutMs),
     headers: { cookie: initialCookie, "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       _token: token,
       email: config.email,
       password: config.password,
-      intended_url: new URL(config.url).origin
+      intended_url: origin
     })
   });
   const sessionCookie = responseCookieHeader(signin, login);
-  const page = await fetch(config.url, { headers: { cookie: sessionCookie } });
+  await login.body?.cancel();
+  if (!login.ok && login.status !== 302 && login.status !== 303) {
+    throw new Error(`Foontasy sign-in returned HTTP ${login.status}.`);
+  }
+  return async (url) => {
+    if (new URL(url).origin !== origin) throw new Error("Foontasy assistant is outside the configured source origin.");
+    return fetch(url, { headers: { cookie: sessionCookie }, cache: "no-store", signal: AbortSignal.timeout(requestTimeoutMs) });
+  };
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#ffo-current-round */
+export async function syncFoontasyForecasts(
+  prisma: PrismaClient,
+  config: FoontasySyncConfig,
+  options: { readPage?: FoontasyReadPage; expectedTour?: FoontasyExpectedTour } = {}
+) {
+  const readPage = options.readPage ?? await openFoontasySession(config);
+  const page = await readPage(config.url);
   if (!page.ok) {
     const message = `Foontasy assistant is not published yet: HTTP ${page.status}; existing data was preserved.`;
     if (page.status >= 500) throw new FoontasySourceUnavailableError(message);
@@ -92,7 +117,7 @@ export async function syncFoontasyForecasts(prisma: PrismaClient, config: Foonta
   if (config.sourceVariant === "uefa") {
     const sportsUrl = new URL(config.url);
     sportsUrl.searchParams.delete("game");
-    const sportsPage = await fetch(sportsUrl, { headers: { cookie: sessionCookie } });
+    const sportsPage = await readPage(sportsUrl.toString());
     if (!sportsPage.ok || new URL(sportsPage.url).pathname === "/signin") {
       throw new FoontasySourceUnavailableError(
         "Foontasy UEFA variant cannot be distinguished from the Sports assistant because the comparison page is unavailable; existing data was preserved."
@@ -108,11 +133,14 @@ export async function syncFoontasyForecasts(prisma: PrismaClient, config: Foonta
     sourceVariant: config.sourceVariant,
     ...round,
     rows
-  });
+  }, options.expectedTour);
 }
 
 export function parseFoontasyForecastPage(html: string, leagueId = 63n) {
   const rows = extractFoontasyForecastRows(html);
+  if (new Set(rows.map((row) => row.external_id)).size !== rows.length) {
+    throw new FoontasySourceUnavailableError("Foontasy returned duplicate player IDs; existing data was preserved.");
+  }
   const minimumRows = minimumFoontasyRows(leagueId);
   if (rows.length < minimumRows) {
     throw new FoontasySourceUnavailableError(`Foontasy returned only ${rows.length} valid forecast rows; existing data was preserved.`);
@@ -182,14 +210,21 @@ export function parseFoontasyRoundDescriptor(html: string, leagueId = 63n): Foon
   return { sourceRoundLabel, sourceRoundNumber };
 }
 
-export async function importFoontasyForecasts(prisma: PrismaClient, input: FoontasyImportInput) {
-  const phase = await resolveFoontasySportsPhase(prisma, input);
-  const sourceIds = input.rows.map((row) => row.external_id);
+export async function importFoontasyForecasts(prisma: PrismaClient, input: FoontasyImportInput, expectedTour?: FoontasyExpectedTour) {
   const contest = await prisma.fantasyContest.findUnique({
     where: { provider_leagueId_season: { provider: "SPORTS_RU", leagueId: input.leagueId, season: input.season } },
-    select: { id: true }
+    select: { id: true, rules: true }
   });
   if (!contest) throw new FoontasySourceUnavailableError("Sports.ru fantasy contest is not configured for this league season.");
+  const phase = resolveFoontasySportsRound(contest.rules, input);
+  if (expectedTour && (
+    phase.sourceSeasonId !== expectedTour.sourceSeasonId || phase.sourceRoundNumber !== expectedTour.sourceRoundNumber ||
+    phase.roundNumber !== expectedTour.roundNumber || expectedTour.closesAt.getTime() <= Date.now() ||
+    currentSportsRuPhase(contest.rules)?.tours[phase.sourceRoundNumber - 1]?.id !== expectedTour.tourId
+  )) {
+    throw new FoontasySourceUnavailableError("Foontasy did not return the scheduled open Sports.ru tour; existing data was preserved.");
+  }
+  const sourceIds = input.rows.map((row) => row.external_id);
   const prices = await prisma.fantasyPlayerPrice.findMany({
     where: { provider: "SPORTS_RU", contestId: contest.id, leagueId: input.leagueId, season: input.season, providerPlayerId: { in: sourceIds } },
     select: { id: true, providerPlayerId: true, playerId: true }
@@ -230,6 +265,9 @@ export async function importFoontasyForecasts(prisma: PrismaClient, input: Foont
     }
   }
   const fetchedAt = new Date();
+  if (expectedTour && expectedTour.closesAt <= fetchedAt) {
+    throw new FoontasySourceUnavailableError("The scheduled Sports.ru tour closed before the forecast could be published.");
+  }
   await prisma.$transaction(input.rows.map((row) => prisma.foontasyForecast.upsert({
     where: {
       leagueId_season_sourceVariant_sourceSeasonId_sourceRoundNumber_sourcePlayerId: {
@@ -377,23 +415,6 @@ function minimumFoontasyRows(leagueId: bigint) {
 
 function isCupLeague(leagueId: bigint) {
   return leagueId === 42n || leagueId === 73n || leagueId === 77n;
-}
-
-async function resolveFoontasySportsPhase(
-  prisma: PrismaClient,
-  input: FoontasyImportInput
-): Promise<ResolvedFoontasyPhase> {
-  const contest = await prisma.fantasyContest.findUnique({
-    where: {
-      provider_leagueId_season: {
-        provider: "SPORTS_RU",
-        leagueId: input.leagueId,
-        season: input.season
-      }
-    },
-    select: { rules: true }
-  });
-  return resolveFoontasySportsRound(contest?.rules, input);
 }
 
 export function resolveFoontasySportsRound(

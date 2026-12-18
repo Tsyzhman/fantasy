@@ -348,6 +348,10 @@ Sports.ru Squad uses the latest imported Sports.ru Foontasy batch for the tour i
 
 The saved roster and the player-pool detail batches read FFO from the imported forecasts at request time, including when the other projections come from a retained pool snapshot. The default open pool's existing visible-tab status check sends a compact FFO update when the import changes. An FFO-only update leaves the pool snapshot and the user's selections intact.
 
+After startup and every 30 minutes, the worker checks the configured Foontasy sources for active Sports.ru leagues. It finds each contest's open tour in the current Sports.ru phase and verifies the returned phase and tour before importing. A missing forecast can be imported as soon as the source publishes it for an open tour. A batch captured early gets a final refresh once the first match is within ten hours. The worker stops importing that tour at its deadline or first kickoff, whichever comes first.
+
+Each pass uses one sign-in for the leagues that need data. A failure, an unpublished forecast or a different tour preserves the existing batch and allows the remaining leagues to be checked. The manual import continues to support the configured Sports.ru and UEFA variants.
+
 <a name="sportlab-fun"></a>
 
 ### SportLab forecast for the displayed tour {#sportlab-fun}
