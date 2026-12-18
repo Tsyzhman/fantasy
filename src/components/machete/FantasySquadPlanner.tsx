@@ -104,6 +104,7 @@ import {
 } from "@/machete/squad_logic";
 import { forecastPointsPerPrice } from "@/machete/fantasy-value-efficiency";
 import { applySquadFoontasyUpdate, type SquadFoontasyUpdate } from "@/machete/squad-player-dto";
+import { useSportLabFun } from "./use-sportlab-fun";
 import type { FantasyBookmakerFavorite, SavedFantasySquad } from "@/machete/squad_planner";
 import { plannerInputStatus, plannerReadinessBlocksForecastActions, type PlannerReadiness } from "@/machete/planner_readiness";
 import type { SportsRuSquadSnapshotStatus } from "@/machete/sports_ru_squad_snapshots";
@@ -439,6 +440,8 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   );
   const [activeRoundOffset, setActiveRoundOffset] = useState(0);
   const activeRoundId = rounds[activeRoundOffset]?.id;
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#sportlab-fun
+  const funForecast = useSportLabFun(provider, leagueId, season, activeRoundId);
   const transferRound = useMemo(
     () => fantasyTransferRound(fixtureCalendar, activeRoundId, activeRoundOffset),
     [fixtureCalendar, activeRoundId, activeRoundOffset]
@@ -726,12 +729,18 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       .filter((player) => (teamFilter === "ALL" ? true : player.teamId === teamFilter))
       .filter((player) => minimumPrice === null || player.price >= minimumPrice)
       .filter((player) => maximumPrice === null || player.price <= maximumPrice)
+      .map((player) => {
+        const funPoints = player.priceSource === "SPORTS_RU" && player.providerPlayerId
+          ? funForecast?.[player.providerPlayerId]
+          : undefined;
+        return typeof funPoints === "number" ? { ...player, funPoints } : player;
+      })
       .filter((player) => activeAdvancedFilterColumns.every((column) => squadTableValueMatchesFilter(
         playerPoolFilterValue(column.key, player, tableHorizon),
         deferredAdvancedTableFilters[column.key] ?? emptySquadTableValueFilter,
         column.numeric
       )));
-  }, [activeAdvancedFilterColumns, deferredAdvancedTableFilters, maximumPrice, minimumPrice, players, positionFilter, tableHorizon, teamFilter]);
+  }, [activeAdvancedFilterColumns, deferredAdvancedTableFilters, funForecast, maximumPrice, minimumPrice, players, positionFilter, tableHorizon, teamFilter]);
   const matchingPlayers = useMemo(() => {
     if (!onlyAffordable || fitCalculation?.evaluator !== fantasyFitEvaluator) return baseMatchingPlayers;
     return baseMatchingPlayers.filter((player) => selectionsByPlayerId.has(player.playerId) || fitCalculation.eligiblePlayerIds.has(player.playerId));

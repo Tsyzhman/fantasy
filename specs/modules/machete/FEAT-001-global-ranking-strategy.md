@@ -348,6 +348,16 @@ Sports.ru Squad uses the latest imported Sports.ru Foontasy batch for the tour i
 
 The saved roster and the player-pool detail batches read FFO from the imported forecasts at request time, including when the other projections come from a retained pool snapshot. The default open pool's existing visible-tab status check sends a compact FFO update when the import changes. An FFO-only update leaves the pool snapshot and the user's selections intact.
 
+<a name="sportlab-fun"></a>
+
+### SportLab forecast for the displayed tour {#sportlab-fun}
+
+Sports.ru Squad shows `FUN` as a sortable, filterable and exportable player-pool column. It shows SportLab's expected points with playing probability included for the selected tour. Numeric scores display to two decimals. Missing players or tours show a dash. The default layout shows `FUN`, and existing layouts gain it once and can subsequently hide it.
+
+The worker signs in to SportLab once per hourly pass and reads the Sports.ru builder for each active supported competition: RPL, Premier League, Championship, LaLiga, Bundesliga, Serie A, Ligue 1, Eredivisie, Liga Portugal, Süper Lig, Champions League and Europa League. It binds the feed to the exact Sports.ru contest season and published tour IDs, takes `pts` at the matching tour index, and uses the Sports.ru player ID from the price-backed pool. Partial horizons can contain unpublished tours. An invalid scope, unavailable tour or failed request preserves its latest published forecast. Each contest season and tour keeps one versioned snapshot, and an older observation cannot replace a newer one. Keep the account credentials in the worker's protected configuration.
+
+The authenticated Squad read route serves the selected tour independently of the materialized player pool. An open visible pool refreshes the selected forecast without replacing the user's selected squad or refreshing projections. `FUN` is a comparison in the player pool. Existing optimizer inputs and suggestions keep using their selected forecast source.
+
 <a name="research-forecasts"></a>
 
 ### Forecasts selected by historical replay {#research-forecasts}

@@ -231,6 +231,7 @@ export type FantasyPlannerPlayer = {
   foontasyPoints?: number | null;
   foontasyHorizonPoints?: number | null;
   foontasyFetchedAt?: string | null;
+  funPoints?: number;
   /** Provider-reported ownership share, percent of managers (0-100) or null. */
   ownershipPercent?: number | null;
   historicalOwnershipPercent?: number | null;

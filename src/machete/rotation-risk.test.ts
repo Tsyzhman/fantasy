@@ -52,7 +52,7 @@ test("RR survives list/Worker serialization, columns persist and explanation sho
   const risk = calculateRotationRisk(input);
   const dto = toFantasyPlayerPoolListItem({ playerId: "1", rotationRisk: risk } as FantasyPlannerPlayer);
   assert.deepEqual(structuredClone(dto).rotationRisk, risk);
-  assert.deepEqual(parseSquadTableColumns(["rotationRisk", "nextFp", "rotationRisk"]), ["rotationRisk", "nextFp"]);
+  assert.deepEqual(parseSquadTableColumns(["rotationRisk", "nextFp", "rotationRisk"]), ["rotationRisk", "nextFp", "fun"]);
   assert.match(rotationRiskDescription(risk, "ru", +now), /R50: 10\/50/);
   assert.match(rotationRiskDescription(risk, "ru", +now), /Дней отдыха: 2/);
   assert.match(rotationRiskDescription(risk, "ru", Date.parse(risk.expiresAt)), /устарел/);

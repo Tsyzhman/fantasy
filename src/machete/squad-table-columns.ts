@@ -6,6 +6,7 @@ export const defaultSquadTableColumns = [
   "nextFpPerPrice",
   "horizonFp",
   "foontasy",
+  "fun",
   "foontasyPerPrice",
   "modelHorizon",
   "alternative",
@@ -102,6 +103,11 @@ export function parseSquadTableColumns(value: unknown): string[] {
   ) {
     columns.splice(foOppIndex + 1, 0, "alternativeOpponentAdjustedFp");
   }
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#sportlab-fun
+  if (!preference.funInitialized && columns.length < maximumColumns && !columns.includes("fun")) {
+    const foontasyIndex = columns.indexOf("foontasy");
+    columns.splice(foontasyIndex < 0 ? columns.length : foontasyIndex + 1, 0, "fun");
+  }
   return columns;
 }
 
@@ -109,7 +115,8 @@ export function squadTableColumnsPreference(value: unknown) {
   return {
     version: squadTableColumnsPreferenceVersion,
     columns: parseSquadTableColumnList(value),
-    altOpponentInitialized: true
+    altOpponentInitialized: true,
+    funInitialized: true
   };
 }
 
@@ -127,11 +134,15 @@ function parseSquadTableColumnList(value: unknown): string[] {
 }
 
 function storedSquadTableColumnsPreference(value: unknown) {
-  if (Array.isArray(value)) return { columns: value, altOpponentInitialized: false };
+  if (Array.isArray(value)) return { columns: value, altOpponentInitialized: false, funInitialized: false };
   if (!value || typeof value !== "object") return null;
-  const preference = value as { version?: unknown; columns?: unknown; altOpponentInitialized?: unknown };
+  const preference = value as { version?: unknown; columns?: unknown; altOpponentInitialized?: unknown; funInitialized?: unknown };
   if (preference.version !== squadTableColumnsPreferenceVersion || !Array.isArray(preference.columns)) return null;
-  return { columns: preference.columns, altOpponentInitialized: preference.altOpponentInitialized === true };
+  return {
+    columns: preference.columns,
+    altOpponentInitialized: preference.altOpponentInitialized === true,
+    funInitialized: preference.funInitialized === true
+  };
 }
 
 export function isSquadTableColumnsInput(value: unknown) {

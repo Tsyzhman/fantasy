@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.39 - 2026-12-18
+
+- Add FUN, the SportLab expected-points forecast for the selected tour in Sports.ru Squad, with hourly imports across 12 leagues.
+
 ## 0.4.38 - 2026-12-17
 
 - Add read-only football league, calendar, match, round and player statistics endpoints using personal keys with the new `stats:read` permission.

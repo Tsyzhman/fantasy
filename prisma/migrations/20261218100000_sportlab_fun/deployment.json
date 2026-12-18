@@ -1,0 +1,5 @@
+{
+  "mode": "online",
+  "sqlSha256": "6f28fc5939a82477ac83c0d19b57fa673f65deb4665cd75f57e39b257de00541",
+  "compatibility": "Creates an empty forecast table with a bounded lock on the contest reference. The migration does not rewrite, backfill, or change any column read by the serving or rollback versions."
+}

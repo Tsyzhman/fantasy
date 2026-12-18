@@ -1462,6 +1462,7 @@ model FantasyContest {
   squadPlanningSnapshots SquadPlanningSnapshot[]
   playerPoolSnapshots    FantasyPlayerPoolSnapshot[]
   gameweekStates         FantasyUserGameweekState[]
+  sportLabFunSnapshots   SportLabFunSnapshot[]
   chipDefinitions        FantasyChipDefinition[]
   chipUsages             FantasyChipUsage[]
   officialScores         FantasyProviderPlayerMatchScore[]
@@ -1475,6 +1476,19 @@ model FantasyContest {
   @@unique([provider, leagueId, season], map: "sports_ru_fantasy_contests_provider_league_id_season_key")
   @@index([leagueId, season], map: "sports_ru_fantasy_contests_league_id_season_idx")
   @@map("sports_ru_fantasy_contests")
+}
+
+/// @spec spec://modules/machete/FEAT-001-global-ranking-strategy#sportlab-fun
+model SportLabFunSnapshot {
+  contestId        String   @map("contest_id")
+  providerSeasonId String   @map("provider_season_id")
+  tourId           String   @map("tour_id")
+  points           Json
+  fetchedAt        DateTime @map("fetched_at")
+  contest          FantasyContest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+
+  @@id([contestId, providerSeasonId, tourId], map: "sportlab_fun_snapshots_pkey")
+  @@map("sportlab_fun_snapshots")
 }
 
 /// @spec spec://modules/machete/FEAT-001-global-ranking-strategy#data

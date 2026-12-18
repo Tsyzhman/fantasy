@@ -28,6 +28,8 @@ Never stop the serving web to build/back up/rehearse, restart Caddy for rollout,
 
 `fantasy_app` is the web/worker CRUD identity. Protected mode-600 host files under `/home/deploy/.config/fantasy-scout/`: `database-migration.env` owns migrations/rehearsals, `database-operator.env` owns recovery, `server-actions.key` supplies the private active encryption key, and `server-actions-id-salt.key` preserves the compiler IDs. The active encryption key is absent from GitHub and all image layers. Migration/operator credentials are absent from runtime containers. Initial restriction uses reviewed `scripts/configure-production-database-roles.py` after isolated permission probes; `--verify-only` repeats read/rollback/negative checks.
 
+The optional `sportlab.env` file in the same directory supplies `SPORTLAB_FUN_SYNC_ENABLED`, `SPORTLAB_EMAIL` and `SPORTLAB_PASSWORD` to the worker. Use `SPORTLAB_FUN_SYNC_ENABLED=true` to import FUN hourly.
+
 Reviewed single concurrent index migrations receive a bounded 30-second lock wait through a derived private URL; ordinary/mixed DDL retains five seconds, and all statements retain 120 seconds. Recover an interrupted concurrent build only after verifying its exact invalid index definition: drop that index concurrently, resolve that migration as rolled back, and retry through the canonical promoter.
 
 Web/worker run as uid 1000 with dropped capabilities/no-new-privileges. Budgets: web 2 GiB/2 CPUs/128 PIDs (1 GiB V8), worker 4 GiB/3 CPUs/256 PIDs (2 GiB V8), PostgreSQL 2 GiB/2 CPUs/256 PIDs and relay 128 MiB/0.5 CPU/64 PIDs. Apply PostgreSQL limits online after checking peak and full-import rehearsal. Check simultaneous web generations, external memory and OOM/restarts; idle memory does not establish capacity.

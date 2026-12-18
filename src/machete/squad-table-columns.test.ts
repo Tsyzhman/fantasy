@@ -9,6 +9,7 @@ import { retiredFantasyForecastKeys } from "./retired-fantasy-forecasts";
 test("squad table columns default excludes the invented Foontasy horizon", () => {
   assert.deepEqual(parseSquadTableColumns(null), [...defaultSquadTableColumns]);
   assert.ok(defaultSquadTableColumns.includes("foontasy"));
+  assert.ok(defaultSquadTableColumns.includes("fun"));
   assert.ok(defaultSquadTableColumns.includes("nextFpPerPrice"));
   assert.ok(defaultSquadTableColumns.includes("foontasyPerPrice"));
   assert.ok(defaultSquadTableColumns.includes("alternativePerPrice"));
@@ -25,26 +26,35 @@ test("squad table columns default excludes the invented Foontasy horizon", () =>
 
 test("legacy and current squad preferences discard retired columns without changing order", () => {
   const legacy = ["nextFp", "alternative", "fixtures"];
-  assert.deepEqual(parseSquadTableColumns(legacy), legacy);
-  assert.deepEqual(parseSquadTableColumns(["nextFp", ...retiredFantasyForecastKeys, "alternative", "fixtures"]), legacy);
-  assert.deepEqual(parseSquadTableColumns({ version: 2, columns: [...legacy, ...retiredFantasyForecastKeys] }), legacy);
+  assert.deepEqual(parseSquadTableColumns(legacy), [...legacy, "fun"]);
+  assert.deepEqual(parseSquadTableColumns(["nextFp", ...retiredFantasyForecastKeys, "alternative", "fixtures"]), [...legacy, "fun"]);
+  assert.deepEqual(parseSquadTableColumns({ version: 2, columns: [...legacy, ...retiredFantasyForecastKeys] }), [...legacy, "fun"]);
   assert.deepEqual(parseSquadTableColumnWidths({ nextFp: 80, foJointAllFp: 140 }), { nextFp: 80 });
 
   const current = squadTableColumnsPreference(legacy);
-  assert.deepEqual(current, { version: 2, columns: legacy, altOpponentInitialized: true });
+  assert.deepEqual(current, { version: 2, columns: legacy, altOpponentInitialized: true, funInitialized: true });
   assert.deepEqual(parseSquadTableColumns(current), legacy);
 });
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#historical-opponent-forecast */
 test("old saved layouts acquire Alt Opp once beside FO Opp", () => {
   const old = ["opponentAdjustedFp", "alternative", "fixtures"];
-  const migrated = ["opponentAdjustedFp", "alternativeOpponentAdjustedFp", "alternative", "fixtures"];
+  const migrated = ["opponentAdjustedFp", "alternativeOpponentAdjustedFp", "alternative", "fixtures", "fun"];
   assert.deepEqual(parseSquadTableColumns(old), migrated);
   assert.deepEqual(parseSquadTableColumns({ version: 2, columns: old }), migrated);
   assert.deepEqual(parseSquadTableColumns({ version: 2, columns: migrated }), migrated);
   assert.deepEqual(parseSquadTableColumns(squadTableColumnsPreference(old)), old);
   assert.ok(defaultSquadTableColumns.includes("alternativeOpponentAdjustedFp"));
   assert.ok(isSquadTableColumnsInput(["alternativeOpponentAdjustedHorizon"]));
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#sportlab-fun */
+test("saved layouts show FUN once and can then hide it", () => {
+  const old = ["nextFp", "foontasy", "fixtures"];
+  const migrated = ["nextFp", "foontasy", "fun", "fixtures"];
+  assert.deepEqual(parseSquadTableColumns({ version: 2, columns: old, altOpponentInitialized: true }), migrated);
+  assert.deepEqual(parseSquadTableColumns(squadTableColumnsPreference(migrated)), migrated);
+  assert.deepEqual(parseSquadTableColumns(squadTableColumnsPreference(old)), old);
 });
 
 test("squad table columns accept known and dynamic player stats but reject arbitrary keys", () => {

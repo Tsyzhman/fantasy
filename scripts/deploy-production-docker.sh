@@ -419,6 +419,14 @@ if [[ -f "$sorare_env" ]]; then
 fi
 sed -i '/^SORAREINSIDE_/d' "$web_env"
 
+# @spec spec://modules/machete/FEAT-001-global-ranking-strategy#sportlab-fun
+sportlab_env="/home/deploy/.config/fantasy-scout/sportlab.env"
+sed -i '/^SPORTLAB_/d' "$web_env" "$worker_env"
+if [[ -f "$sportlab_env" ]]; then
+  [[ "$(stat -c '%a' "$sportlab_env")" == "600" ]] || { echo "SportLab config must be mode 600" >&2; exit 1; }
+  grep -E '^SPORTLAB_(FUN_SYNC_ENABLED|EMAIL|PASSWORD)=' "$sportlab_env" >> "$worker_env"
+fi
+
 # @spec spec://modules/machete/INFRA-004-sorareinside-starters#runtime
 # Keep the corroborating price refresh scopes in operator-owned configuration.
 sports_ru_env="/home/deploy/.config/fantasy-scout/sports-ru.env"

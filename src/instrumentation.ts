@@ -51,6 +51,8 @@ export async function register() {
     const { startFixtureOddsScheduler } = await import("./server/fixture-odds-scheduler");
     const { startSquadPlanningSnapshotScheduler } = await import("./server/squad-planning-snapshot-scheduler");
     const { startFoontasyForecastScheduler } = await import("./server/foontasy-forecast-scheduler");
+    // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#sportlab-fun
+    const { startSportLabFunScheduler } = await import("./server/sportlab-fun-scheduler");
     const { startFantasyModelForecastScheduler } = await import("./server/fantasy-model-forecast-scheduler");
     const { startFantasyPlayerPoolSnapshotScheduler } = await import("./server/fantasy-player-pool-snapshot-scheduler");
     // @spec spec://modules/machete/FEAT-006-sports-popularity#scenarios
@@ -71,6 +73,7 @@ export async function register() {
     startFixtureOddsScheduler();
     startSquadPlanningSnapshotScheduler();
     startFoontasyForecastScheduler();
+    startSportLabFunScheduler();
     startFantasyModelForecastScheduler();
     startFantasyPlayerPoolSnapshotScheduler();
     startSportsTrendsScheduler();

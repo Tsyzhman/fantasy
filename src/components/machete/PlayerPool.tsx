@@ -58,7 +58,7 @@ const opponentForecastColumnKeys = new Set([
   "opponentAdjustedFp", "opponentAdjustedHorizon", "alternativeOpponentAdjustedFp", "alternativeOpponentAdjustedHorizon"
 ]);
 const forecastScoreColumnKeys = new Set([
-  "nextFp", "horizonFp", "alternative", "alternativeHorizon", "foontasy", "modelHorizon", ...opponentForecastColumnKeys, ...squadResearchColumnKeys
+  "nextFp", "horizonFp", "alternative", "alternativeHorizon", "foontasy", "fun", "modelHorizon", ...opponentForecastColumnKeys, ...squadResearchColumnKeys
 ]);
 
 export const playerPoolFixedColumnWidths = {
@@ -571,6 +571,7 @@ export function CustomPlayerPoolRow({ player, columns, horizon, language, provid
  * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#historical-opponent-forecast
  * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#calendar-forecast-horizon
  * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#research-forecasts
+ * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#sportlab-fun
  * @spec spec://modules/machete/FEAT-004-rotation-risk#scenarios
  */
 export function playerPoolOptionalColumns(players: FantasyPlannerPlayer[], horizon: number, language: UiLanguage, provider = "SPORTS_RU", fivePlus = false): PlayerPoolOptionalColumn[] {
@@ -587,6 +588,9 @@ export function playerPoolOptionalColumns(players: FantasyPlannerPlayer[], horiz
     column("nextFpPerPrice", "FP/price", "ФО/цена", `Primary next-round expected fantasy points divided by the current ${priceProviderLabel} price. Higher means more forecast points per one price unit.`, `Основные ожидаемые ФО на следующий тур, делённые на текущую цену ${priceProviderLabel}. Чем выше значение, тем больше прогнозных очков на одну единицу стоимости.`, true, 78),
     column("horizonFp", `${horizon}R FP`, `${horizon}Т ФО`, `Sum of independently calculated primary forecasts for the next ${horizon} rounds; the current-round value is not simply multiplied.`, `Сумма отдельно рассчитанных основных прогнозов на следующие ${horizon} туров; значение текущего тура не умножается механически.`),
     column("foontasy", "FFO", "FFO", "Foontasy's external forecast for the current round, matched strictly through the Sports.ru player identifier. Foontasy does not publish a multi-round forecast; missing data is shown as a dash.", "Внешний прогноз Foontasy на текущий тур, сопоставленный строго через идентификатор игрока Sports.ru. Foontasy не публикует прогноз на несколько туров; отсутствие данных показывается прочерком."),
+    ...(provider === "SPORTS_RU" ? [
+      column("fun", "FUN", "FUN", "SportLab expected fantasy points for the selected round, including the probability of playing.", "Ожидаемые фэнтези-очки SportLab на выбранный тур с учётом вероятности выхода на поле.", true, 64)
+    ] : []),
     column("foontasyPerPrice", "FFO/price", "ФФО/цена", `Foontasy current-round forecast divided by the current ${priceProviderLabel} price. Higher means more FFO per one price unit.`, `Прогноз Foontasy на текущий тур, делённый на текущую цену ${priceProviderLabel}. Чем выше значение, тем больше ФФО на одну единицу стоимости.`, true, 82),
     column("modelHorizon", `${horizon}R FFO`, `${horizon}Т ФФО`, `Our reproducible Foontasy-style forecast for the selected ${horizon}-round horizon. Every fixture is calculated separately from expected minutes, smoothed player rates, and fresh odds, xG form, or goals fallback. It is our model, not Foontasy's external forecast.`, `Наш воспроизводимый прогноз в стиле Foontasy на выбранный горизонт ${horizon} туров. Каждый матч считается отдельно по ожидаемым минутам, сглаженным показателям игрока и свежим коэффициентам, xG-форме или голам. Это наша модель, а не внешний прогноз Foontasy.`),
     column("alternative", "Alt", "Альт", "Alternative forecast for the next provider round. Each fixture is calculated independently with the user's personal Alt formula, then double-round results are summed.", "Альтернативный прогноз на следующий тур провайдера. Каждый матч отдельно рассчитывается по личной формуле Alt пользователя, затем результаты двойного тура складываются."),
@@ -1066,6 +1070,7 @@ export function customPlayerPoolColumnValue(key: string, player: FantasyPlannerP
     case "nextFpPerPrice": return forecastPointsPerPrice(nextFantasyPoints(player), player.price);
     case "horizonFp": return sumCompleteRoundForecasts(player.roundPoints, horizon);
     case "foontasy": return player.foontasyPoints ?? null;
+    case "fun": return player.funPoints ?? null;
     case "foontasyPerPrice": return forecastPointsPerPrice(player.foontasyPoints, player.price);
     case "modelHorizon": return sumCompleteRoundForecasts(player.modelRoundPoints, horizon);
     case "alternative": return nextAlternativeFantasyPoints(player);
