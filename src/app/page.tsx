@@ -6,7 +6,7 @@ import Link from "next/link";
 import { I18nText } from "@/components/i18n-text";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { formatDate, formatNumber } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
 import { compactPlayerDisplayName } from "@/lib/players/display-name";
 import { compactTeamDisplayName, providerTeamShortName } from "@/lib/teams/display";
 import { macheteLeagueDisplayName } from "@/lib/leagues/display";
@@ -418,6 +418,7 @@ function PriceRow({ price }: { price: { playerName: string; teamName: string; po
   );
 }
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 function FreshnessRow({ league }: { league: { name: string; season: string; isCurrent: boolean; sources: Record<"prices" | "stats" | "lineups" | "forecast", Date | null>; href: string } }) {
   return (
     <Link href={league.href} className="block rounded border border-slate-100 px-3 py-2 text-sm hover:bg-slate-50">
@@ -432,7 +433,7 @@ function FreshnessRow({ league }: { league: { name: string; season: string; isCu
         {([ ["prices", "Prices", "Цены", 7], ["stats", "Statistics", "Статистика", 26], ["lineups", "Lineups", "Составы", 26], ["forecast", "Forecast", "Прогноз", 6] ] as const).map(([key, en, ru, maxAge]) => {
           const date = league.sources[key], status = sourceAgeStatus(date, maxAge);
           return <span key={key} className={status === "FRESH" || !league.isCurrent ? "" : "text-amber-700"}>
-            <I18nText en={en} ru={ru} />: {date ? <>{league.isCurrent && status === "STALE" ? <I18nText en="stale · " ru="устарело · " /> : null}{formatDate(date)}</> : <I18nText en="no data" ru="нет данных" />}
+            <I18nText en={en} ru={ru} />: {date ? <>{league.isCurrent && status === "STALE" ? <I18nText en="stale · " ru="устарело · " /> : null}{key === "lineups" ? formatDateTime(date) : formatDate(date)}</> : <I18nText en="no data" ru="нет данных" />}
           </span>;
         })}
       </span>

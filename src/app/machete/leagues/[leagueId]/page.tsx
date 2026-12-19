@@ -28,6 +28,7 @@ type PageProps = {
   }>;
 };
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 export default async function MacheteLeaguePage({ params, searchParams }: PageProps) {
   const { leagueId } = await params;
   const resolvedSearchParams = (await searchParams) ?? {};
@@ -67,7 +68,7 @@ export default async function MacheteLeaguePage({ params, searchParams }: PagePr
         playersCount: 0,
         startersCount: 0,
         forecastPlayers: 0,
-        startingXiChangedAt: null
+        startingXiRefreshedAt: null
       };
       const [playersSynced, teamFixtures, teamFantasy] = await Promise.all([
         prisma.teamPlayerSeason.count({
@@ -113,7 +114,7 @@ export default async function MacheteLeaguePage({ params, searchParams }: PagePr
         fixturesSynced: teamFixtures,
         expectedFantasyPoints: teamFantasy._avg.points ?? null,
         lastSyncedAt: league.updatedAt,
-        startingXiChangedAt: coverage.startingXiChangedAt,
+        startingXiRefreshedAt: coverage.startingXiRefreshedAt,
         startersCount: coverage.startersCount,
         forecastPlayers: coverage.forecastPlayers
       };

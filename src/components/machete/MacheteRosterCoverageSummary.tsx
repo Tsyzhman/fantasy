@@ -4,6 +4,7 @@ import { I18nText } from "@/components/i18n-text";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import type { RosterCoverageSummary } from "@/machete/roster-coverage";
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 export function MacheteRosterCoverageSummary({ coverage }: { coverage: RosterCoverageSummary }) {
   return (
     <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
@@ -22,8 +23,8 @@ export function MacheteRosterCoverageSummary({ coverage }: { coverage: RosterCov
         tone={coverage.teamsWithoutForecasts === 0 ? "good" : "bad"}
       />
       <CoverageMetric
-        label={<I18nText en="XI flags updated" ru="Флаги XI обновлены" />}
-        value={formatDateTime(coverage.latestStartingXiChangedAt)}
+        label={<I18nText en="Latest lineup refresh" ru="Последнее обновление составов" />}
+        value={formatDateTime(coverage.latestStartingXiRefreshedAt)}
       />
     </dl>
   );

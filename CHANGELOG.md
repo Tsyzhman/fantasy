@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.41 - 2026-12-19
+
+- Show the last successful starting XI refresh in Squad, Home and league views, including checks that confirm the same eleven players.
+
 ## 0.4.40 - 2026-12-18
 
 - Refresh Foontasy forecasts automatically across active Sports.ru leagues and verify the open tour before publishing a batch.

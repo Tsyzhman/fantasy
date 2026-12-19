@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { recordVerifiedXi } from "./starting-xi-freshness";
 
 import {
   assertCompleteProbableLineupPage,
@@ -580,6 +581,7 @@ export function probableLineupPlayerScore(
 }
 
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 export async function applyProbableLineupTeamPlan(
   prisma: PrismaClient,
   plan: ProbableLineupTeamPlan,
@@ -664,12 +666,19 @@ export async function applyProbableLineupTeamPlan(
         seasonTeam.startingXiSourceMatchDate?.getTime() === lastPlayed.date.getTime() &&
         previousLineup && typeof previousLineup === "object" && "fingerprint" in previousLineup &&
         previousLineup.fingerprint === lineupFingerprint(plan.sourceLineup);
-      if (plan.source === "SORAREINSIDE" || (lastPlayed && !samePlayedMatch)) await tx.leagueSeasonTeam.update({
-        where: { leagueId_season_teamId: { leagueId: plan.leagueId, season: plan.season, teamId } },
-        data: { ...playedMatchFields, metadata: probableLineupMetadata(seasonTeam.metadata, plan, appliedAt, activePlayerIds) }
-      });
+      const scope = { leagueId: plan.leagueId, season: plan.season, teamId };
+      if (plan.source === "SORAREINSIDE" || (lastPlayed && !samePlayedMatch)) {
+        await tx.leagueSeasonTeam.update({
+          where: { leagueId_season_teamId: scope },
+          data: { ...playedMatchFields, metadata: probableLineupMetadata(seasonTeam.metadata, plan, appliedAt, activePlayerIds) }
+        });
+      } else {
+        await recordVerifiedXi(tx, scope, appliedAt);
+      }
       return unchanged();
     }
+    // A verification-only plan must not undo changes made since the other provider was read.
+    if (plan.status === "UNCHANGED" && !lastPlayed && plan.source !== "SORAREINSIDE") return unchanged();
 
     const otherFlaggedTeams = await tx.teamPlayerSeason.findMany({
       where: {

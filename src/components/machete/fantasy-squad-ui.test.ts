@@ -826,12 +826,15 @@ test("Sports.ru XLSX price import is not exposed on the squad page", () => {
   assert.doesNotMatch(squadPageSource, /FantasyPriceSheetImportForm/);
 });
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 test("squad page shows source freshness and has no data-tools menu", () => {
   assert.match(fantasySquadPageSource, /<I18nText en="Freshness" ru="Свежесть" \/>/);
   assert.match(fantasySquadPageSource, /const priceName = provider === "FPL" \? "FPL" : "Sports\.ru"/);
   assert.match(fantasySquadPageSource, /<I18nText en="Odds" ru="Коэффициенты" \/>/);
-  assert.match(fantasySquadPageSource, /<I18nText en="Oldest XI flags" ru="Самые старые флаги XI" \/>/);
-  assert.match(fantasySquadPageSource, /<I18nText en="Newest XI flags" ru="Самые новые флаги XI" \/>/);
+  assert.match(fantasySquadPageSource, /ru="Последнее успешное обновление составов"/);
+  assert.match(fantasySquadPageSource, /startingXiOldest: live\.startingXiOldest,/);
+  assert.match(fantasySquadPageSource, /startingXiNewest: live\.startingXiNewest/);
+  assert.doesNotMatch(fantasySquadPageSource, /snapshot\?\.startingXi|XI flags|флаги XI/);
   assert.match(fantasySquadPageSource, /formatDateTime\(fotmobStatsAt\)/);
   assert.match(fantasySquadPageSource, /formatDateTime\(bookmakerOddsAt\)/);
   assert.doesNotMatch(fantasySquadPageSource, /Data tools|Инструменты|squadExportHref/);

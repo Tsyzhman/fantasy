@@ -81,7 +81,7 @@ export async function runProbableLineupSyncNow(
         const page = await fetchProbableLineupPage(definition);
         const plan = await buildProbableLineupSyncPlan(prisma, { definition, page, fetchedAt });
         let appliedTeams = 0;
-        let raceUnchangedTeams = 0;
+        let unchangedTeams = 0;
         let failedTeams = 0;
 
         for (const team of plan.teams) {
@@ -102,13 +102,13 @@ export async function runProbableLineupSyncNow(
             });
             continue;
           }
-          if (team.status !== "READY") continue;
+          // @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness
           try {
             const result = await applyProbableLineupTeamPlan(prisma, team, undefined, (change, tx) =>
               enqueueCurrentXiTeamsSnapshotRefresh(tx, change)
             );
             if (result.status === "APPLIED") appliedTeams += 1;
-            else raceUnchangedTeams += 1;
+            else unchangedTeams += 1;
           } catch (error) {
             failedTeams += 1;
             logger.error("Probable lineup failed for one team; that team's prior flags were preserved.", {
@@ -120,7 +120,6 @@ export async function runProbableLineupSyncNow(
           }
         }
 
-        const unchangedTeams = plan.teams.filter((team) => team.status === "UNCHANGED").length + raceUnchangedTeams;
         const skippedTeams = plan.teams.filter((team) =>
           team.status === "TEAM_UNMATCHED" || team.status === "PLAYERS_UNMATCHED"
         ).length;

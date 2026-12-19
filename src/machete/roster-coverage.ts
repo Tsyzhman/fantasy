@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 
+import { latestStartingXiRefresh, loadStartingXiRefreshes } from "./starting-xi-freshness";
 import { FANTASY_MODEL_VERSION } from "./foontasy_style_model";
 
 export const STARTING_XI_SIZE = 11;
@@ -9,7 +10,7 @@ export type RosterCoverageRow = {
   playersCount: number;
   startersCount: number;
   forecastPlayers: number;
-  startingXiChangedAt: Date | null;
+  startingXiRefreshedAt: Date | null;
 };
 
 export type StartingXiCoverageStatus = "EMPTY" | "NONE" | "PARTIAL" | "FULL" | "OVERSIZED";
@@ -22,15 +23,13 @@ export type RosterCoverageSummary = {
   teamsWithStartingFlags: number;
   teamsWithoutForecasts: number;
   teamsWithForecasts: number;
-  latestStartingXiChangedAt: Date | null;
+  latestStartingXiRefreshedAt: Date | null;
 };
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 export async function loadRosterCoverage(prisma: PrismaClient, leagueId: bigint, season: string): Promise<RosterCoverageRow[]> {
   const [teamRows, rosterRows] = await Promise.all([
-    prisma.leagueSeasonTeam.findMany({
-      where: { leagueId, season, active: true },
-      select: { teamId: true, startingXiChangedAt: true }
-    }),
+    loadStartingXiRefreshes(prisma, { leagueId, season }),
     prisma.teamPlayerSeason.findMany({
       where: { leagueId, season, active: true },
       select: { teamId: true, playerId: true, isStarter: true }
@@ -66,7 +65,7 @@ export async function loadRosterCoverage(prisma: PrismaClient, leagueId: bigint,
   return teamRows.map((team) => ({
     teamId: team.teamId,
     ...(byTeam.get(String(team.teamId)) ?? { playersCount: 0, startersCount: 0, forecastPlayers: 0 }),
-    startingXiChangedAt: team.startingXiChangedAt
+    startingXiRefreshedAt: team.startingXiRefreshedAt
   }));
 }
 
@@ -93,9 +92,6 @@ export function summarizeRosterCoverage(rows: RosterCoverageRow[]): RosterCovera
     teamsWithStartingFlags: rows.filter((row) => row.startersCount > 0).length,
     teamsWithoutForecasts: teamsWithRoster.filter((row) => row.forecastPlayers === 0).length,
     teamsWithForecasts: teamsWithRoster.filter((row) => row.forecastPlayers > 0).length,
-    latestStartingXiChangedAt: rows.reduce<Date | null>((latest, row) => {
-      if (!row.startingXiChangedAt) return latest;
-      return !latest || row.startingXiChangedAt.getTime() > latest.getTime() ? row.startingXiChangedAt : latest;
-    }, null)
+    latestStartingXiRefreshedAt: latestStartingXiRefresh(rows)
   };
 }

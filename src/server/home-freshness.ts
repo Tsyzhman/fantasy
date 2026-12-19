@@ -1,4 +1,5 @@
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#data */
+import { latestStartingXiRefresh, loadStartingXiRefreshes } from "@/machete/starting-xi-freshness";
 import type { PrismaClient } from "@prisma/client";
 import { loadActiveFantasySourceScopes, activeFantasyScope } from "./fantasy-source-registry";
 export async function loadHomeSourceFreshness(db: PrismaClient, userId: string) {
@@ -10,12 +11,12 @@ export async function loadHomeSourceFreshness(db: PrismaClient, userId: string) 
       db.leagueSeason.findUnique({ where: { leagueId_season: scope }, include: { league: true } }),
       db.fantasyContest.aggregate({ where: { ...scope, provider: "SPORTS_RU" }, _max: { lastSyncedAt: true } }),
       db.coreMatch.aggregate({ where: { ...scope, finished: true, normalizedAt: { not: null }, playerStats: { some: {} } }, _max: { rawReceivedAt: true } }),
-      db.leagueSeasonTeam.aggregate({ where: scope, _max: { startingXiChangedAt: true } }),
+      loadStartingXiRefreshes(db, scope),
       db.fantasyModelForecast.aggregate({ where: { ...scope, points: { not: null } }, _max: { calculatedAt: true } }),
     ]);
     return { ...scope, name: league?.name ?? league?.league.name ?? String(scope.leagueId), country: league?.country ?? league?.league.country,
       isCurrent: activeFantasyScope(scope.leagueId, scope.season),
-      sources: { prices: prices._max.lastSyncedAt, stats: stats._max.rawReceivedAt, lineups: lineups._max.startingXiChangedAt, forecast: forecast._max.calculatedAt } };
+      sources: { prices: prices._max.lastSyncedAt, stats: stats._max.rawReceivedAt, lineups: latestStartingXiRefresh(lineups), forecast: forecast._max.calculatedAt } };
   }));
 }
 export function sourceAgeStatus(date: Date | null, maximumAgeHours: number, now = new Date()) {

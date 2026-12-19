@@ -9,10 +9,44 @@ import { restoreSorareRosterMembers, type SorareRosterRepair } from './sorareins
 import { CoreSeasonRosterRepository } from '../core_data/repositories';
 import { loadLastPlayedClubMatch, refreshLastPlayedClubXi } from './sorareinside-last-played';
 import { loadSorareStartChances, readSorareStartChances, withdrawSorareStartChances } from './sorareinside-start-chances';
+import { loadStartingXiRefreshes } from './starting-xi-freshness';
+import { loadFantasyPlayerPoolDataFreshness } from './fantasy-player-pool-snapshots';
+import { loadRosterCoverage } from './roster-coverage';
 
 const db = new PrismaClient();
 const skip = !(process.env.CI === 'true' && process.env.DATABASE_URL?.includes('127.0.0.1:55439/fantasy_scout_test_ci'));
 after(() => db.$disconnect());
+
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
+test('PostgreSQL: identical XI refreshes Squad and league dates without marking flag edits as successful imports', { skip }, async () => {
+  const f = await fixture();
+  const { scope } = f;
+  const original = new Date('2026-12-09T15:06:30.692Z');
+  const checked = new Date('2026-12-19T10:06:06.508Z');
+  const read = async () => (await loadStartingXiRefreshes(db, scope))[0].startingXiRefreshedAt;
+  try {
+    await db.teamPlayerSeason.updateMany({ where: scope, data: { active: true } });
+    const apply = (at: Date) => applyProbableLineupTeamPlan(db, f.plan, at,
+      (change, tx) => enqueueCurrentXiTeamsSnapshotRefresh(tx, change));
+    assert.equal((await apply(original)).status, 'APPLIED');
+    const token = (await db.fantasyPlayerPoolRefreshRequest.findFirstOrThrow({ where: scope })).requestToken;
+    assert.deepEqual(await read(), original);
+    f.plan.status = 'UNCHANGED';
+    assert.equal((await apply(checked)).status, 'UNCHANGED');
+    const team = await db.leagueSeasonTeam.findUniqueOrThrow({ where: { leagueId_season_teamId: scope } });
+    assert.deepEqual(team.startingXiChangedAt, original);
+    assert.deepEqual(await read(), checked);
+    assert.equal((await db.fantasyPlayerPoolRefreshRequest.findFirstOrThrow({ where: scope })).requestToken, token);
+    await db.leagueSeasonTeam.update({ where: { leagueId_season_teamId: scope }, data: { startingXiChangedAt: new Date(checked.getTime() + 10000) } });
+    assert.deepEqual((await loadRosterCoverage(db, scope.leagueId, scope.season))[0].startingXiRefreshedAt, checked);
+    const display = await loadFantasyPlayerPoolDataFreshness(db, scope);
+    assert.equal(display.startingXiOldest?.at, checked.toISOString());
+    assert.equal(display.startingXiNewest?.at, checked.toISOString());
+    await db.teamPlayerSeason.updateMany({ where: { ...scope, playerId: f.ids[1] }, data: { active: false } });
+    await assert.rejects(apply(new Date(checked.getTime() + 20000)), /no longer active/);
+    assert.deepEqual(await read(), checked);
+  } finally { await f.cleanup(); }
+});
 
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#starting-chances */
 test('PostgreSQL: odds-only revisions, explicit zero and withdrawal are visible without changing flags or queuing a rebuild', { skip }, async () => {
@@ -192,6 +226,7 @@ test('PostgreSQL: stale evidence and a failure after writing flags/metadata/queu
   } finally { await f.cleanup(); }
 });
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 test('PostgreSQL: last played XI selects the newest finished match, respects forecasts, and publishes once', { skip }, async () => {
   const f = await fixture();
   const { scope } = f;
@@ -230,6 +265,7 @@ test('PostgreSQL: last played XI selects the newest finished match, respects for
 
     await db.leagueSeasonTeam.update({ where: teamWhere, data: { metadata: { retained: true } } });
     assert.equal((await apply(false)).status, 'READY');
+    assert.equal((await loadStartingXiRefreshes(db, scope))[0].startingXiRefreshedAt, null);
     assert.equal(await db.fantasyPlayerPoolRefreshRequest.count({ where: scope }), 0);
     assert.equal((await apply(true)).status, 'APPLIED');
     const flags = await db.teamPlayerSeason.findMany({ where: { ...scope, active: true, isStarter: true }, select: { playerId: true } });
@@ -242,7 +278,14 @@ test('PostgreSQL: last played XI selects the newest finished match, respects for
     assert.equal(metadata.probableLineup.sourceFixtureId, String(latest.id));
     const queued = await db.fantasyPlayerPoolRefreshRequest.findFirstOrThrow({ where: scope });
     assert.equal((await apply(true)).status, 'UNCHANGED');
-    assert.deepEqual((await db.leagueSeasonTeam.findUniqueOrThrow({ where: teamWhere })).metadata, metadata);
+    const repeated = await db.leagueSeasonTeam.findUniqueOrThrow({ where: teamWhere });
+    const verifiedAt = (repeated.metadata as { startingXiVerifiedAt: string }).startingXiVerifiedAt;
+    assert.deepEqual(repeated.metadata, { ...metadata, startingXiVerifiedAt: verifiedAt });
+    assert.deepEqual(repeated.startingXiChangedAt, saved.startingXiChangedAt);
+    assert.equal((await loadStartingXiRefreshes(db, scope))[0].startingXiRefreshedAt?.toISOString(), verifiedAt);
+    const repository = new CoreSeasonRosterRepository(db);
+    await repository.upsertSeasonTeams([{ ...scope, active: true, metadata: { startingXiVerifiedAt: '2099-01-01T00:00:00Z' } }]);
+    assert.equal((await loadStartingXiRefreshes(db, scope))[0].startingXiRefreshedAt?.toISOString(), verifiedAt);
     assert.equal((await db.fantasyPlayerPoolRefreshRequest.findFirstOrThrow({ where: scope })).requestToken, queued.requestToken);
   } finally {
     await db.coreMatch.deleteMany({ where: { id: { in: [older.id, latest.id, cancelled.id] } } });

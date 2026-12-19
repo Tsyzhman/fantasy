@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { StartingXiTeamsChangedListener } from "./fantasy-player-pool-refresh-queue";
 import { hasUpcomingSorareLineup } from "./sorareinside-protection";
+import { recordVerifiedXi } from "./starting-xi-freshness";
 
 const MAX_STARTERS = 11;
 
@@ -259,6 +260,8 @@ async function applyTeamStartingXi(
         startingXiSourceMatchDate: input.matchDate
       }
     });
+    // @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness
+    if (input.starters.length === MAX_STARTERS) await recordVerifiedXi(tx, input, input.appliedAt);
     if (otherFlaggedTeams.length > 0) {
       await tx.leagueSeasonTeam.updateMany({
         where: {

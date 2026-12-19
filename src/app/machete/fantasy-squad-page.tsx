@@ -211,24 +211,24 @@ function squadPlayerPoolHref(
   return `${apiPath}?${query.toString()}`;
 }
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 async function mergeSquadDataFreshness(
   league: SharedLeagueSeasonOption,
   snapshot?: {
     fotmobStatsAt: string | null;
     bookmakerOddsAt: string | null;
-    startingXiOldest?: { teamName: string; at: string | null } | null;
-    startingXiNewest?: { teamName: string; at: string | null } | null;
   } | null
 ) {
   const live = await loadFantasyPlayerPoolDataFreshness(prisma, league);
   return {
     fotmobStatsAt: snapshot?.fotmobStatsAt ?? live.fotmobStatsAt,
     bookmakerOddsAt: snapshot?.bookmakerOddsAt ?? live.bookmakerOddsAt,
-    startingXiOldest: live.startingXiOldest ?? snapshot?.startingXiOldest ?? null,
-    startingXiNewest: live.startingXiNewest ?? snapshot?.startingXiNewest ?? null
+    startingXiOldest: live.startingXiOldest,
+    startingXiNewest: live.startingXiNewest
   };
 }
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 function SquadFreshness({
   provider,
   fotmobStatsAt,
@@ -255,12 +255,21 @@ function SquadFreshness({
         <div><dt className="font-semibold text-slate-500">{priceName}</dt><dd className="mt-0.5">{formatDateTime(pricesAt)}</dd></div>
         <div><dt className="font-semibold text-slate-500"><I18nText en="Odds" ru="Коэффициенты" /></dt><dd className="mt-0.5">{formatDateTime(bookmakerOddsAt)}</dd></div>
         <div>
-          <dt className="font-semibold text-slate-500"><I18nText en="Oldest XI flags" ru="Самые старые флаги XI" /></dt>
-          <dd className="mt-0.5">{startingXiFreshnessLabel(startingXiOldest)}</dd>
-        </div>
-        <div>
-          <dt className="font-semibold text-slate-500"><I18nText en="Newest XI flags" ru="Самые новые флаги XI" /></dt>
-          <dd className="mt-0.5">{startingXiFreshnessLabel(startingXiNewest)}</dd>
+          <dt className="font-semibold text-slate-500">
+            <I18nText en="Last successful lineup refresh" ru="Последнее успешное обновление составов" />
+          </dt>
+          <dd className="mt-1">
+            <span className="text-slate-500">{startingXiOldest?.at
+              ? <I18nText en="Earliest" ru="Раньше всех" />
+              : <I18nText en="No data" ru="Нет данных" />} · </span>
+            {startingXiFreshnessLabel(startingXiOldest)}
+          </dd>
+          {startingXiNewest?.at && (
+            <dd className="mt-1">
+              <span className="text-slate-500"><I18nText en="Latest" ru="Позже всех" /> · </span>
+              {startingXiFreshnessLabel(startingXiNewest)}
+            </dd>
+          )}
         </div>
       </dl>
     </details>
@@ -268,7 +277,7 @@ function SquadFreshness({
 }
 
 function startingXiFreshnessLabel(value?: { teamName: string; at: string | null } | null) {
-  if (!value) return formatDateTime(null);
+  if (!value?.at) return value?.teamName ?? formatDateTime(null);
   return `${value.teamName} · ${formatDateTime(value.at)}`;
 }
 

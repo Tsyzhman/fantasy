@@ -23,8 +23,10 @@ test("a repeated or older result cannot overwrite the latest lineup", () => {
   assert.equal(startingXiMatchOrderDecision({ previousMatchId: 20n, previousMatchDate: latestDate, nextMatchId: 21n, nextMatchDate: new Date("2026-08-16T15:00:00.000Z") }), "APPLY");
 });
 
-test("a partial FotMob lineup replaces the flags with every available starter", async () => {
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
+test("a partial FotMob lineup replaces available flags but only a complete XI advances freshness", async () => {
   let transactionCalls = 0;
+  let verifications = 0;
   const upsertedPlayerIds: bigint[] = [];
   const playerStats = Array.from({ length: 10 }, (_, index) => ({
     playerId: BigInt(index + 1),
@@ -49,7 +51,10 @@ test("a partial FotMob lineup replaces the flags with every available starter", 
     $transaction: async (callback: (tx: unknown) => unknown) => {
       transactionCalls += 1;
       return callback({
-        $executeRaw: async () => 1,
+        $executeRaw: async (sql: TemplateStringsArray) => {
+          if (Array.isArray(sql) && sql.join("").includes("startingXiVerifiedAt")) verifications += 1;
+          return 1;
+        },
         leagueSeasonTeam: {
           findUnique: async () => ({ active: true, startingXiSourceMatchId: null, startingXiSourceMatchDate: null }),
           update: async () => ({}),
@@ -76,12 +81,16 @@ test("a partial FotMob lineup replaces the flags with every available starter", 
     }
   });
   assert.equal(transactionCalls, 1);
+  assert.equal(verifications, 0);
   assert.deepEqual(upsertedPlayerIds, Array.from({ length: 10 }, (_, index) => BigInt(index + 1)));
   assert.deepEqual(result.teams.map((team) => [team.teamId, team.reason, team.startersFound, team.startersApplied]), [
     [10n, "APPLIED", 10, 10],
     [20n, "NO_STARTERS", 0, 0]
   ]);
   assert.deepEqual(changedTeamIds, [10n]);
+  playerStats.push({ playerId: 11n, teamId: 10n, position: "GK", shirtNumber: 11 });
+  await applyStartingXiFromCompletedMatch(prisma, { matchId: 100n });
+  assert.equal(verifications, 1);
 });
 
 test("incremental ingestion applies match starters instead of clearing the whole league", () => {

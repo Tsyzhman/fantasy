@@ -189,7 +189,7 @@ export class CoreSeasonRosterRepository {
         INSERT INTO league_season_teams AS current_team
           (league_id, season, team_id, source, active, first_seen_at, last_seen_at, metadata, updated_at)
         VALUES (${row.leagueId}, ${row.season}, ${row.teamId}, ${FOTMOB_SOURCE}, ${row.active}, ${now}, ${now},
-          CASE WHEN jsonb_typeof(${metadata}::jsonb) = 'object' THEN ${metadata}::jsonb - 'probableLineup' ELSE '{}'::jsonb END, ${now})
+          CASE WHEN jsonb_typeof(${metadata}::jsonb) = 'object' THEN ${metadata}::jsonb - 'probableLineup' - 'startingXiVerifiedAt' ELSE '{}'::jsonb END, ${now})
         ON CONFLICT (league_id, season, team_id) DO UPDATE SET
           active = EXCLUDED.active,
           last_seen_at = EXCLUDED.last_seen_at,

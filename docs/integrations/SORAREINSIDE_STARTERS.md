@@ -36,7 +36,10 @@ Dry-run is the default. `--apply` writes persistent maps and team flags. A share
 PostgreSQL advisory lock excludes overlapping CLI/scheduler cycles. Current-XI
 snapshot refresh requests are committed with flag changes, and deduplicated by
 league/season/team. When the flags already match, a newly used last-played
-match records provenance once and skips recalculation.
+match records provenance once and skips recalculation. A successful repeat
+verification advances only the team's freshness timestamp. The latest valid
+time from `probableLineup.appliedAt` and `startingXiVerifiedAt` in team metadata
+drives the freshness display. The flag-change time still controls recalculation.
 
 Environment: `SORAREINSIDE_SYNC_ENABLED=true`, `SORAREINSIDE_EMAIL`,
 `SORAREINSIDE_PASSWORD`. On this production host deploy reads the three keys

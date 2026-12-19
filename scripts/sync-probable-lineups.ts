@@ -103,7 +103,8 @@ async function main(cli: CliOptions) {
         });
         const teamReports: TeamReport[] = [];
         for (const team of plan.teams) {
-          if (!cli.apply || team.status !== "READY") {
+          // @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness
+          if (!cli.apply || (team.status !== "READY" && team.status !== "UNCHANGED")) {
             teamReports.push(teamReport(team, null, null));
             continue;
           }

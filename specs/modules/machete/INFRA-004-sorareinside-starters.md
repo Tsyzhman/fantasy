@@ -64,7 +64,15 @@ Ordinary club-roster refreshes atomically merge their metadata into the current 
 
 If the scoped calendar has no matching upcoming fixture, the nearest fixture has no published forecast, or its published starter list fails the full-XI check, take the latest finished, non-cancelled club match in the shared FotMob data across competitions. Choose the match before checking lineup completeness. Use the match's actual starters only when there are eleven unique players, one goalkeeper, and every player is active for that club in the target fantasy scope. Missing memberships and conflicting active club assignments block the fallback. A stored SorareInside forecast for a future kickoff and a newer recorded completed match have priority. Revalidate under the same team lock and publish changes through the existing CURRENT_XI queue.
 
-Store fallback provenance as `FOTMOB_LAST_PLAYED` with the completed match ID, kickoff and fingerprint. The fallback is a basis for Squad and is not an upcoming prediction for deadline reports. Repeating the same XI preserves the metadata and queues no update once that match is recorded.
+Store fallback provenance as `FOTMOB_LAST_PLAYED` with the completed match ID, kickoff and fingerprint. The fallback is a basis for Squad and is not an upcoming prediction for deadline reports. Repeating the same XI preserves its provenance and queues no update once that match is recorded.
+
+<a name="freshness"></a>
+
+### Last successful lineup refresh {#freshness}
+
+For each active team in a league and season, show the latest successful full XI import or verification. A successful recheck counts even when the players and percentages are unchanged. Use the committed application time in `metadata.probableLineup.appliedAt`. When a full XI is confirmed without replacing that publication, record `metadata.startingXiVerifiedAt` in the same transaction. Use the later valid receipt. A verified last match counts as a successful check of the starting XI and supplies no prediction of its own.
+
+Errors, partial lineups, protected or skipped writes, dry runs, manual flags and roster maintenance leave this time alone. Keep `startingXiChangedAt` for actual flag and roster changes that invalidate calculations. Squad reads the earliest and latest per-team receipts live, even when using an older pool. Show a missing receipt as unknown. League summaries and Home use the latest receipt. Team cards show the individual receipt.
 
 <a name="starting-chances"></a>
 
@@ -126,6 +134,8 @@ Existing probable-lineup sync, starting-xi-from-match, fantasy-player-pool-refre
 <a name="changelog"></a>
 
 ## Changelog {#changelog}
+
+- 2026-12-19: Show the last successful XI refresh in Squad, league cards and Home, including unchanged lineups (WI-039).
 
 - 2026-11-19: Publish player-level SorareInside starting chances in football player selection.
 

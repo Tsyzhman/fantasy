@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { loadStartingXiRefreshes, startingXiFreshnessFromTeams } from "./starting-xi-freshness";
 import { ROTATION_RISK_VERSION, ROTATION_RISK_TTL_MS } from "./rotation-risk";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -494,6 +495,7 @@ function fantasyPlayerPoolSnapshotMetadata(
   };
 }
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 export async function loadFantasyPlayerPoolDataFreshness(
   prisma: PrismaClient,
   league: Pick<SharedLeagueSeasonOption, "leagueId" | "season">
@@ -517,36 +519,12 @@ export async function loadFantasyPlayerPoolDataFreshness(
       where: { match: { leagueId: league.leagueId, season: league.season } },
       _max: { fetchedAt: true }
     }),
-    prisma.leagueSeasonTeam.findMany({
-      where: { leagueId: league.leagueId, season: league.season, active: true },
-      select: { startingXiChangedAt: true, team: { select: { name: true } } }
-    })
+    loadStartingXiRefreshes(prisma, league)
   ]);
   return {
     fotmobStatsAt: fotmobStats._max.updatedAt?.toISOString() ?? null,
     bookmakerOddsAt: bookmakerOdds._max.fetchedAt?.toISOString() ?? null,
     ...startingXiFreshnessFromTeams(startingXiTeams)
-  };
-}
-
-function startingXiFreshnessFromTeams(
-  teams: Array<{ startingXiChangedAt: Date | null; team: { name: string } }>
-) {
-  if (teams.length === 0) {
-    return { startingXiOldest: null, startingXiNewest: null };
-  }
-  let oldest = teams[0];
-  let newest = teams[0];
-  for (const team of teams) {
-    const at = team.startingXiChangedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
-    const oldestAt = oldest.startingXiChangedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
-    const newestAt = newest.startingXiChangedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
-    if (at < oldestAt) oldest = team;
-    if (at > newestAt) newest = team;
-  }
-  return {
-    startingXiOldest: { teamName: oldest.team.name, at: oldest.startingXiChangedAt?.toISOString() ?? null },
-    startingXiNewest: { teamName: newest.team.name, at: newest.startingXiChangedAt?.toISOString() ?? null }
   };
 }
 

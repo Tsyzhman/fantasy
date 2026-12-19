@@ -28,11 +28,12 @@ export type MacheteTeamCardDto = {
   fixturesSynced: number;
   expectedFantasyPoints: number | null;
   lastSyncedAt: Date | string | null;
-  startingXiChangedAt: Date | string | null;
+  startingXiRefreshedAt: Date | string | null;
   startersCount: number;
   forecastPlayers: number;
 };
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 export function MacheteTeamCard({ team }: { team: MacheteTeamCardDto }) {
   const xiStatus = startingXiCoverageStatus({ playersCount: team.playersSynced, startersCount: team.startersCount });
   const forecastStatus = forecastCoverageStatus({ playersCount: team.playersSynced, forecastPlayers: team.forecastPlayers });
@@ -107,9 +108,9 @@ export function MacheteTeamCard({ team }: { team: MacheteTeamCardDto }) {
         </div>
         <div>
           <dt className="text-xs font-medium uppercase text-slate-400">
-            <I18nText en="XI flags updated" ru="Флаги XI обновлены" />
+            <I18nText en="Lineup refreshed" ru="Состав обновлён" />
           </dt>
-          <dd className="mt-1 whitespace-nowrap text-slate-700">{formatDateTime(team.startingXiChangedAt)}</dd>
+          <dd className="mt-1 whitespace-nowrap text-slate-700">{formatDateTime(team.startingXiRefreshedAt)}</dd>
         </div>
       </dl>
 
