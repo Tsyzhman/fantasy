@@ -3,6 +3,7 @@
 ## 0.4.41 - 2026-12-19
 
 - Show the last successful starting XI refresh in Squad, Home and league views, including checks that confirm the same eleven players.
+- Keep the Squad freshness menu inside narrow screens and above the mobile tabs.
 
 ## 0.4.40 - 2026-12-18
 

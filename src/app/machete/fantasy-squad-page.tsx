@@ -246,11 +246,11 @@ function SquadFreshness({
 }) {
   const priceName = provider === "FPL" ? "FPL" : "Sports.ru";
   return (
-    <details className="relative">
-      <summary className="flex h-8 cursor-pointer list-none items-center rounded-xl border border-slate-200 bg-white px-2.5 text-[13px] font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
+    <details className="relative w-full sm:w-auto">
+      <summary className="flex h-8 w-fit cursor-pointer list-none items-center rounded-xl border border-slate-200 bg-white px-2.5 text-[13px] font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
         <I18nText en="Freshness" ru="Свежесть" />
       </summary>
-      <dl className="absolute left-0 z-30 mt-1 grid w-[min(20rem,calc(100vw-2rem))] gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-md sm:left-auto sm:right-0">
+      <dl className="absolute left-0 z-[35] mt-1 grid w-[min(20rem,calc(100vw-2rem))] gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-md sm:left-auto sm:right-0">
         <div><dt className="font-semibold text-slate-500"><I18nText en="Match statistics" ru="Матчевая статистика" /></dt><dd className="mt-0.5">{formatDateTime(fotmobStatsAt)}</dd></div>
         <div><dt className="font-semibold text-slate-500">{priceName}</dt><dd className="mt-0.5">{formatDateTime(pricesAt)}</dd></div>
         <div><dt className="font-semibold text-slate-500"><I18nText en="Odds" ru="Коэффициенты" /></dt><dd className="mt-0.5">{formatDateTime(bookmakerOddsAt)}</dd></div>

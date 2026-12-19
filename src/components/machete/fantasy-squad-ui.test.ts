@@ -832,6 +832,8 @@ test("squad page shows source freshness and has no data-tools menu", () => {
   assert.match(fantasySquadPageSource, /const priceName = provider === "FPL" \? "FPL" : "Sports\.ru"/);
   assert.match(fantasySquadPageSource, /<I18nText en="Odds" ru="Коэффициенты" \/>/);
   assert.match(fantasySquadPageSource, /ru="Последнее успешное обновление составов"/);
+  // Keep the mobile menu anchored to the row and above the sticky squad tabs (z-30).
+  assert.match(fantasySquadPageSource, /<details className="relative w-full sm:w-auto">[\s\S]*?<dl className="absolute left-0 z-\[35\]/);
   assert.match(fantasySquadPageSource, /startingXiOldest: live\.startingXiOldest,/);
   assert.match(fantasySquadPageSource, /startingXiNewest: live\.startingXiNewest/);
   assert.doesNotMatch(fantasySquadPageSource, /snapshot\?\.startingXi|XI flags|флаги XI/);
