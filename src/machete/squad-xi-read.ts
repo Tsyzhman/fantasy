@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { ExpiringPromiseCache } from "@/lib/expiring-promise-cache";
 import { readSorareStartChances } from "./sorareinside-start-chances";
+import { hasUpcomingLineup } from "./sorareinside-protection";
 import type { SquadXi } from "./squad-xi";
 
 const cache = new ExpiringPromiseCache<string, SquadXi>({
@@ -14,7 +15,7 @@ const cache = new ExpiringPromiseCache<string, SquadXi>({
 export function loadSquadXi(db: PrismaClient, scope: { leagueId: bigint; season: string }) {
   return cache.getOrCreate(String(scope.leagueId) + ":" + scope.season, 10_000, async () => {
     const rows = await db.$queryRaw<{
-      teamId: bigint; roster: Record<string, boolean>; lineup: { sourceKickoff?: string } | null;
+      teamId: bigint; roster: Record<string, boolean>; lineup: { sourceKickoff?: string; source?: string } | null;
     }[]>`
       SELECT club.team_id AS "teamId", (club.metadata -> 'probableLineup') - 'players' AS lineup,
         (SELECT jsonb_object_agg(member.player_id::text, member.is_starter)
@@ -35,7 +36,8 @@ export function loadSquadXi(db: PrismaClient, scope: { leagueId: bigint; season:
       }
       teams[String(teamId)] = {
         roster, kickoff, chances,
-        complete: Object.values(roster).filter(Boolean).length === 11 && (!kickoff || Date.parse(kickoff) > +now)
+        complete: Object.values(roster).filter(Boolean).length === 11 &&
+          (lineup?.source ? hasUpcomingLineup({ probableLineup: lineup }, now) : !kickoff || Date.parse(kickoff) > +now)
       };
     }
     const revision = createHash("sha256").update(JSON.stringify(teams)).digest("hex").slice(0, 24);

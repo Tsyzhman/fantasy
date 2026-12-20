@@ -19,6 +19,29 @@ test("real public REST protocol preserves exact times, attack, blocks, shifts an
   assert.equal(goalie.saves, 23); assert.equal(goalie.goalsAgainst, 1);
   assert.equal(goalie.shotsOnGoal, null); assert.equal(goalie.ppToiSeconds, null);
 });
+/** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#protocols */
+test("REST retains both playing sides, isolates contradictory DNP and omits expanded reserves", () => {
+  const data = JSON.parse(rest);
+  const sides = [data.data.teams.home, data.data.teams.visitor];
+  const row = sides[0].stats.fwd[0];
+  const reserve = { ...row, gp: "0", toi_avg: "-", sft_avg: "-", tipp_avg: "00:03", tish_avg: "00:00",
+    toa_avg: "-", g: "-", a: "-", sog: "-", pim: "-", pm: "-", bls: "-", id: "99990001" };
+  sides[0].stats.fwd.push(reserve);
+  const parse = () => parseKhlProtocol(JSON.stringify(data), "902038", "1436");
+  const isolated = parse();
+  assert.equal(isolated.quarantinedRows, 1);
+  assert.equal(isolated.rows.length, 43);
+  assert.ok(!isolated.rows.some(r => r.officialPlayerId === reserve.id));
+  for (let i = 0; i < 36; i++) sides[i%2].stats.fwd.push({
+    ...reserve, teamname: sides[i%2].name, tipp_avg: "-", id: String(99991000 + i)
+  });
+  const expanded = parse();
+  assert.ok(expanded.omittedReserves >= 36);
+  assert.equal(expanded.quarantinedRows, 1);
+  assert.deepEqual(expanded.rows, isolated.rows.filter(r => r.participationStatus === "PLAYED"));
+  for (const goalie of sides[1].stats.gk) goalie.gp = "0";
+  assert.throws(parse, /COVERAGE_INVALID/);
+});
 test("REST refuses empty success, wrong season/match, missing fields and duplicate players", () => {
   assert.throws(() => parseKhlProtocol('{"status":"success","data":{"teams":[]}}', "902038"), /RESPONSE_INVALID/);
   assert.throws(() => parseKhlProtocol(rest, "901980"), /MATCH_INVALID/);

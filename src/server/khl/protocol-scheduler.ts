@@ -37,6 +37,7 @@ export async function refreshKhlProtocols(db: PrismaClient, contestId: string) {
   const matches = await db.khlExternalEntityMap.findMany({ where: { provider: "KHL", entityType: "match", match: { seasonId: contest.seasonId, status: "FINAL", startsAt: { lte: now } } }, include: { match: { select: { startsAt: true } } }, orderBy: { match: { startsAt: "desc" } }, take: 1000 });
   const checkpoints = await db.khlProviderCheckpoint.findMany({ where: { provider, jobType: "MATCH", scope: { startsWith: `${contestId}:` } }, take: 1000 });
   const seen = new Map(checkpoints.map(c => [c.scope, c.completedAt]));
+  const isolated = new Map(checkpoints.map(c => [c.scope, (c.cursor as { quarantinedRows?: number }).quarantinedRows ?? 0]));
   const errors = new Map(checkpoints.flatMap(c => {
     const error = (c.cursor as { error?: string }).error;
     return error ? [[c.scope, error] as const] : [];
@@ -58,7 +59,8 @@ export async function refreshKhlProtocols(db: PrismaClient, contestId: string) {
       try {
       const { html } = await fetchKhlProtocol(match.providerScope, match.externalId, signal);
       if (signal.aborted) throw new Error("LEASE_LOST");
-      await importKhlProtocolHtml(db, { contestId, officialMatchId: match.externalId, html, observedAt: new Date(), lease });
+      const report = await importKhlProtocolHtml(db, { contestId, officialMatchId: match.externalId, html, observedAt: new Date(), lease });
+      isolated.set(scope, report.quarantinedRows);
       errors.delete(scope);
       imported++;
       } catch (error) {
@@ -74,7 +76,9 @@ export async function refreshKhlProtocols(db: PrismaClient, contestId: string) {
       }
       processed++;
     }
-    const coverage = { imported, remaining: due.length - processed, deferredMatches: errors.size, errors: [...errors].slice(0, 100).map(([scope, error]) => ({ scope, error })), accessError: null };
+    const coverage = { imported, remaining: due.length - processed, deferredMatches: errors.size,
+      quarantinedRows: [...isolated.values()].reduce((total, count) => total + count, 0),
+      errors: [...errors].slice(0, 100).map(([scope, error]) => ({ scope, error })), accessError: null };
     await db.khlSourceContract.update({ where: { provider }, data: { coverage, ...(imported ? { lastSuccessAt: new Date() } : {}) } });
     return coverage;
   } }, job.id);

@@ -9,9 +9,10 @@ import {
   startingXiMatchOrderDecision
 } from "./starting-xi-from-match";
 
-test("one to eleven unique starters are accepted and a larger lineup is blocked", () => {
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+test("only eleven unique starters can replace a full lineup", () => {
   assert.equal(startingXiLineupBlockReason([]), "NO_STARTERS");
-  assert.equal(startingXiLineupBlockReason(Array.from({ length: 10 }, (_, index) => ({ playerId: BigInt(index + 1) }))), null);
+  assert.equal(startingXiLineupBlockReason(Array.from({ length: 10 }, (_, index) => ({ playerId: BigInt(index + 1) }))), "INCOMPLETE_XI");
   assert.equal(startingXiLineupBlockReason(Array.from({ length: 11 }, (_, index) => ({ playerId: BigInt(index + 1) }))), null);
   assert.equal(startingXiLineupBlockReason(Array.from({ length: 12 }, (_, index) => ({ playerId: BigInt(index + 1) }))), "TOO_MANY_STARTERS");
 });
@@ -24,7 +25,7 @@ test("a repeated or older result cannot overwrite the latest lineup", () => {
 });
 
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
-test("a partial FotMob lineup replaces available flags but only a complete XI advances freshness", async () => {
+test("partial FotMob data preserves flags and receipts until all eleven starters are known", async () => {
   let transactionCalls = 0;
   let verifications = 0;
   const upsertedPlayerIds: bigint[] = [];
@@ -80,16 +81,17 @@ test("a partial FotMob lineup replaces available flags but only a complete XI ad
       changedTeamIds.push(...change.teamIds);
     }
   });
-  assert.equal(transactionCalls, 1);
+  assert.equal(transactionCalls, 0);
   assert.equal(verifications, 0);
-  assert.deepEqual(upsertedPlayerIds, Array.from({ length: 10 }, (_, index) => BigInt(index + 1)));
+  assert.deepEqual(upsertedPlayerIds, []);
   assert.deepEqual(result.teams.map((team) => [team.teamId, team.reason, team.startersFound, team.startersApplied]), [
-    [10n, "APPLIED", 10, 10],
+    [10n, "INCOMPLETE_XI", 10, 0],
     [20n, "NO_STARTERS", 0, 0]
   ]);
-  assert.deepEqual(changedTeamIds, [10n]);
+  assert.deepEqual(changedTeamIds, []);
   playerStats.push({ playerId: 11n, teamId: 10n, position: "GK", shirtNumber: 11 });
   await applyStartingXiFromCompletedMatch(prisma, { matchId: 100n });
+  assert.deepEqual(upsertedPlayerIds, Array.from({ length: 11 }, (_, i) => BigInt(i + 1)));
   assert.equal(verifications, 1);
 });
 

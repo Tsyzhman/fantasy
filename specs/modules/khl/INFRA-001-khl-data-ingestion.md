@@ -68,6 +68,8 @@ Source contract `SPORTS_RU_STATS` использует `PUBLIC_READ` и толь
 
 ## Match reports as a source of statistics {#protocols}
 
+After checking the official season, match, six position groups and unique identities, a REST protocol with 61 to 100 entries may represent expanded rosters. Only explicit participants count in that case. Omit unused reserves without assigning an absence. Isolate a zero-game row containing nonzero statistics without modifying its previous observation. For either exception each side must retain 15 to 24 participants with a goalie, defenders and forwards. Reject inconsistent coverage as a whole. Persist the counts of omitted reserves and quarantined rows in the match checkpoint. Leave unavailable ice time unknown and keep the daily collection budget.
+
 At the request of 2026-09-11, seasonal indicators are calculated from unique player-match protocols. The season page is not the source of amounts. The official protocol stores TOI, PP/PK, time on attack (TBA), G/A, SOG, blocks, shifts, PIM, +/− and goalie SV/GA. Sports.ru remains the source of official fantasy FP. Priority of match fields: full KHL protocol, then limited Sports.ru history; Sports.ru replay does not overwrite the proven protocol.
 
 Адаптер принимает старые HTML-таблицы и публичный JSON REST с проверкой season/match PDF-ссылки, двух клубов, всех шести групп, обязательных полей и уникальных player IDs (30–60 строк). Серверный одноразовый curl_cffi HTTP-клиент использует TLS-профиль chrome136: GET страницы получает собственную анонимную Bitrix-сессию, POST /rest/game/protocol/ с values[tournament], values[gameid], values[is_print] и sessid читает таблицы. Браузер, JavaScript runtime для сайта, CAPTCHA solving, прокси-ротация и пользовательские cookies не используются. Сессия живёт только в памяти процесса. Ошибка HTTP/структуры не импортируется; старые факты сохраняются. Пустая ВВА и отсутствие телеметрии остаются null. Полностью нулевая колонка ВВА при отсутствии командного времени в атаке не доказывает 0 секунд всем игрокам.
@@ -181,6 +183,8 @@ The initial loading is continued by the same fenced coordinator: `node scripts/k
 <a name="changelog"></a>
 
 ## Changelog {#changelog}
+
+- 2026-12-20: Validate expanded official rosters and isolate contradictory non-participant statistics (WI-042).
 
 - 2026-10-05: WI-049 — reconcile unverified fantasy-week assignments against both club calendars, independently of cached histories; preserve verified boundaries and record atomic correction evidence.
 

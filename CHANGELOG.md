@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.44 - 2026-12-20
+
+- Check the next fixture before publishing predicted starters. Protect confirmed future forecasts from partial and past lineups.
+- When a club's latest lineup is missing or incompatible, check its last match in the selected competition and season. Keep the daily projections intact.
+- Import confirmed KHL participants from expanded team lists and isolate contradictory rows without overwriting existing observations.
+
 ## 0.4.43 - 2026-12-20
 
 - Verify remaining Serie A fixtures, resolve changed lineup labels, and use the current KHL injury directory.

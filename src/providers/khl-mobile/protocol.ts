@@ -70,7 +70,7 @@ export function parseKhlProtocol(html: string, officialMatchId: string, official
   // A whole column of zeroes is a telemetry placeholder, not 40 genuine zero-attack games.
   const attackTimeAvailable = rows.some(r => (r.attackZoneSeconds ?? 0) > 0);
   if (!attackTimeAvailable) for (const row of rows) row.attackZoneSeconds = null;
-  return { officialMatchId, rows, attackTimeAvailable };
+  return { officialMatchId, rows, attackTimeAvailable, quarantinedRows: 0, omittedReserves: 0 };
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -121,8 +121,36 @@ function parseRestProtocol(raw: string, officialMatchId: string, officialSeasonI
       }
     }
   }
-  if (rows.length < 30 || rows.length > 60 || new Set(rows.map(r => r.teamName)).size !== 2) throw new Error("PROTOCOL_COVERAGE_INVALID");
-  const attackTimeAvailable = rows.some(r => (r.attackZoneSeconds ?? 0) > 0);
-  if (!attackTimeAvailable) for (const row of rows) row.attackZoneSeconds = null;
-  return { officialMatchId, rows, attackTimeAvailable };
+  return verifiedProtocolRows(officialMatchId, rows);
+}
+
+/** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#protocols */
+function verifiedProtocolRows(officialMatchId: string, rows: KhlProtocolRow[]) {
+  const teams = new Set(rows.map(r => r.teamName));
+  if (teams.size !== 2 || rows.length < 30 || rows.length > 100) throw new Error("PROTOCOL_COVERAGE_INVALID");
+  // Expanded club lists include reserves who may not even be dressed for the match.
+  // Do not convert these names to absences or impute playing time from special teams.
+  const expanded = rows.length > 60;
+  let omittedReserves = 0, quarantinedRows = 0;
+  const verified = rows.filter(r => {
+    if (r.participationStatus === "PLAYED") return true;
+    if ([r.toiSeconds, r.ppToiSeconds, r.pkToiSeconds, r.attackZoneSeconds, r.shifts, r.saves, r.goalsAgainst,
+      r.goals, r.assists, r.pimMinutes, r.shotsOnGoal, r.blockedShots, r.plusMinus].some(v => v != null && v !== 0)) {
+      quarantinedRows++;
+      return false;
+    }
+    if (expanded) omittedReserves++;
+    return !expanded;
+  });
+  if (expanded || quarantinedRows) {
+    for (const team of teams) {
+      const played = verified.filter(r => r.teamName === team && r.participationStatus === "PLAYED");
+      if (played.length < 15 || played.length > 24 || !played.some(r => r.position === "G") ||
+          !played.some(r => r.position === "F") || !played.some(r => r.position === "D"))
+        throw new Error("PROTOCOL_COVERAGE_INVALID");
+    }
+  }
+  const attackTimeAvailable = verified.some(r => (r.attackZoneSeconds ?? 0) > 0);
+  if (!attackTimeAvailable) for (const row of verified) row.attackZoneSeconds = null;
+  return { officialMatchId, rows: verified, attackTimeAvailable, omittedReserves, quarantinedRows };
 }

@@ -85,6 +85,7 @@ export async function runProbableLineupSyncNow(
         let failedTeams = 0;
 
         for (const team of plan.teams) {
+          if (team.status === "NO_UPCOMING_FIXTURE") continue;
           if (team.status === "TEAM_UNMATCHED" || team.status === "PLAYERS_UNMATCHED") {
             logger.warn("Probable lineup skipped for one team; that team's prior flags were preserved.", {
               trigger,
@@ -124,13 +125,14 @@ export async function runProbableLineupSyncNow(
           team.status === "TEAM_UNMATCHED" || team.status === "PLAYERS_UNMATCHED"
         ).length;
         const status = failedTeams > 0 || skippedTeams > 0 ? "PARTIAL" : "SUCCEEDED";
+        const unavailable = plan.teams.filter(t => t.status === "NO_UPCOMING_FIXTURE").length;
         const result: SourceRunResult = {
           source: definition.key,
           status,
           parsedTeams: plan.parsedTeams,
           appliedTeams,
           unchangedTeams,
-          skippedTeams,
+          skippedTeams: skippedTeams + unavailable,
           failedTeams,
           error: null
         };

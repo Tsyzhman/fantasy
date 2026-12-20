@@ -26,7 +26,7 @@ import {
   type ProbableTeamLineup
 } from "./probable-lineup-parsers";
 import { normalizeFantasyPosition } from "./squad_logic";
-import { hasUpcomingSorareLineup } from "./sorareinside-protection";
+import { activeForecast, hasUpcomingSorareLineup, nextFixtureWhere } from "./sorareinside-protection";
 import { startingXiMatchOrderDecision } from "./starting-xi-from-match";
 
 const EXPECTED_PLAYERS_PER_TEAM = 11;
@@ -133,7 +133,7 @@ export type ProbableLineupPlayerResolution = {
   reason: "MATCHED" | "NO_MATCH" | "AMBIGUOUS" | "PROVIDER_PLAYER_NOT_IN_ROSTER";
 };
 
-export type ProbableLineupTeamPlanStatus = "READY" | "UNCHANGED" | "TEAM_UNMATCHED" | "PLAYERS_UNMATCHED";
+export type ProbableLineupTeamPlanStatus = "READY" | "UNCHANGED" | "TEAM_UNMATCHED" | "PLAYERS_UNMATCHED" | "NO_UPCOMING_FIXTURE";
 
 export type ProbableLineupTeamPlan = {
   source: ProbableLineupSource;
@@ -154,7 +154,8 @@ export type ProbableLineupTeamPlan = {
   startersToSet: number;
   startersToClear: number;
   problems: string[];
-  lastPlayedMatch?: { id: bigint; date: Date };
+  lastPlayedMatch?: { id: bigint; date: Date; rejectedMatchId?: bigint };
+  verifiedMatch?: { id: bigint; homeTeamId: bigint; awayTeamId: bigint; matchDate: Date };
   startPercentByPlayerId?: Record<string, number>;
 };
 
@@ -471,6 +472,51 @@ export function validateRemainingSerieARound(
   }
 }
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+export function bindUpcomingFixtures(
+  plans: ProbableLineupTeamPlan[], matches: Array<RoundMatch & { id: bigint }>, now: Date
+) {
+  // Match by round or opponent before checking the XI. Never promote last week's page
+  // just because all names still resolve against the active roster.
+  const next = new Map<bigint, (typeof matches)[number]>();
+  const ambiguous = new Set<bigint>();
+  for (const match of matches) {
+    if (match.finished || match.cancelled || match.started || !match.matchDate || match.matchDate <= now ||
+        +match.matchDate > +now + 14 * 86400_000 || match.status === "POSTPONED" ||
+        !match.homeTeamId || !match.awayTeamId || match.homeTeamId === match.awayTeamId) continue;
+    for (const teamId of [match.homeTeamId, match.awayTeamId]) {
+      const current = next.get(teamId);
+      if (!current || current.matchDate! > match.matchDate) {
+        next.set(teamId, match);
+        ambiguous.delete(teamId);
+      } else if (+current.matchDate! === +match.matchDate && current.id !== match.id) ambiguous.add(teamId);
+    }
+  }
+  for (const plan of plans) {
+    if (!plan.teamId || (plan.status !== "READY" && plan.status !== "UNCHANGED")) continue;
+    const m = next.get(plan.teamId);
+    const line = plan.sourceLineup;
+    const home = m?.homeTeamId === plan.teamId;
+    const opponentId = home ? m?.awayTeamId : m?.homeTeamId;
+    const opponent = plans.find(p => p.teamId === opponentId);
+    const matchesPage = plan.source === "FANTASY_COACH_LIGUE_1"
+      ? !!m?.round && line.sourceFixtureId === `journee-${m.round}`
+      : !!opponent && !!line.opponentName && (!line.venue || line.venue === (home ? "HOME" : "AWAY")) &&
+        [opponent.sourceLineup.teamName, opponent.databaseTeamName].some(name => name &&
+          probableLineupTeamScore(line.opponentName!, name) >= TEAM_MATCH_THRESHOLD) &&
+        (plan.source !== "GAZZETTA" || (!!line.sourceFixtureId &&
+          line.sourceFixtureId === opponent.sourceLineup.sourceFixtureId && line.venue !== opponent.sourceLineup.venue));
+    if (!m?.matchDate || !m.homeTeamId || !m.awayTeamId || ambiguous.has(plan.teamId) || !matchesPage) {
+      plan.status = "NO_UPCOMING_FIXTURE";
+      plan.problems.push("Source round or opponent does not match the next scheduled fixture.");
+      plan.startersToSet = plan.startersToClear = 0;
+      continue;
+    }
+    plan.verifiedMatch = { id: m.id, homeTeamId: m.homeTeamId, awayTeamId: m.awayTeamId, matchDate: m.matchDate };
+    plan.sourceLineup = { ...line, sourceKickoff: m.matchDate.toISOString() };
+  }
+}
+
 export async function buildProbableLineupSyncPlan(
   prisma: PrismaClient,
   input: {
@@ -535,12 +581,15 @@ export async function buildProbableLineupSyncPlan(
     activeTeams: leagueSeason.teams,
     providerCodeMaps
   }));
+  const matches = await prisma.coreMatch.findMany({
+    where: { leagueId: leagueSeason.leagueId, season: leagueSeason.season, ...(remainingRound
+      ? { round: { not: null } }
+      : { matchDate: { gt: fetchedAt, lte: new Date(+fetchedAt + 14 * 86400_000) } }) },
+    select: { id: true, round: true, homeTeamId: true, awayTeamId: true, matchDate: true, finished: true, started: true, cancelled: true, status: true },
+    take: 501
+  });
+  if (matches.length > 500) throw new ProbableLineupParseError("Fixture coverage exceeds limit.");
   if (remainingRound) {
-    const matches = await prisma.coreMatch.findMany({
-      where: { leagueId: leagueSeason.leagueId, season: leagueSeason.season, round: { not: null } },
-      select: { round: true, homeTeamId: true, awayTeamId: true, matchDate: true, finished: true, started: true, cancelled: true, status: true },
-      take: 501
-    });
     validateRemainingSerieARound(rawTeamPlans, matches, input.definition.expectedTeams, fetchedAt);
   }
   const duplicatedTeamIds = duplicateBigIntValues(rawTeamPlans.flatMap((team) => team.teamId === null ? [] : [team.teamId]));
@@ -557,6 +606,7 @@ export async function buildProbableLineupSyncPlan(
         problems: [...team.problems, "Multiple source teams resolved to the same database team."]
       }
     : team);
+  bindUpcomingFixtures(teams, matches, fetchedAt);
 
   return {
     sourceDefinition: input.definition,
@@ -685,7 +735,8 @@ export async function applyProbableLineupTeamPlan(
       select: { active: true, metadata: true, startingXiSourceMatchId: true, startingXiSourceMatchDate: true }
     });
     if (!seasonTeam?.active) throw new Error(`${teamName} is no longer active in ${plan.season}.`);
-    if (plan.source !== "SORAREINSIDE" && hasUpcomingSorareLineup(seasonTeam.metadata, appliedAt)) {
+    if (lastPlayed ? await activeForecast(tx, seasonTeam.metadata, { leagueId: plan.leagueId, season: plan.season, teamId }, appliedAt) :
+        plan.source !== "SORAREINSIDE" && hasUpcomingSorareLineup(seasonTeam.metadata, appliedAt)) {
       return unchanged(lastPlayed ? "UPCOMING_PREDICTION" : undefined);
     }
     if (lastPlayed && startingXiMatchOrderDecision({
@@ -694,6 +745,18 @@ export async function applyProbableLineupTeamPlan(
       nextMatchId: lastPlayed.id,
       nextMatchDate: lastPlayed.date
     }) === "OLDER_MATCH") return unchanged("NEWER_COMPLETED_MATCH");
+    if (plan.verifiedMatch) {
+      const fixture = await tx.coreMatch.findFirst({
+        where: nextFixtureWhere({ leagueId: plan.leagueId, season: plan.season, teamId }, new Date()),
+        orderBy: [{ matchDate: "asc" }, { id: "asc" }],
+        select: { id: true, matchDate: true, homeTeamId: true, awayTeamId: true, round: true }
+      });
+      if (fixture?.id !== plan.verifiedMatch.id || fixture.homeTeamId !== plan.verifiedMatch.homeTeamId ||
+          fixture.awayTeamId !== plan.verifiedMatch.awayTeamId ||
+          fixture.matchDate?.toISOString() !== plan.sourceLineup.sourceKickoff ||
+          (plan.source === "FANTASY_COACH_LIGUE_1" && plan.sourceLineup.sourceFixtureId !== `journee-${fixture.round}`))
+        throw new Error("Upcoming fixture changed after lineup verification");
+    }
     if (plan.source === "GAZZETTA" && plan.sourceLineup.sourceKickoff
         && !(Date.parse(plan.sourceLineup.sourceKickoff) > +appliedAt)) throw new Error("Gazzetta fixture has already started");
     if (plan.source === "SORAREINSIDE" && !(Date.parse(plan.sourceLineup.sourceKickoff ?? "") > Date.now())) throw new Error("SorareInside fixture has already started");
@@ -724,7 +787,11 @@ export async function applyProbableLineupTeamPlan(
         previousLineup && typeof previousLineup === "object" && "fingerprint" in previousLineup &&
         previousLineup.fingerprint === lineupFingerprint(plan.sourceLineup);
       const scope = { leagueId: plan.leagueId, season: plan.season, teamId };
-      if (plan.source === "SORAREINSIDE" || (lastPlayed && !samePlayedMatch)) {
+      const sameFixture = plan.verifiedMatch && previousLineup && typeof previousLineup === "object" &&
+        "verifiedMatchId" in previousLineup && previousLineup.verifiedMatchId === String(plan.verifiedMatch.id) &&
+        "sourceKickoff" in previousLineup && previousLineup.sourceKickoff === plan.sourceLineup.sourceKickoff &&
+        "fingerprint" in previousLineup && previousLineup.fingerprint === lineupFingerprint(plan.sourceLineup);
+      if (plan.source === "SORAREINSIDE" || (lastPlayed && !samePlayedMatch) || (plan.verifiedMatch && !sameFixture)) {
         await tx.leagueSeasonTeam.update({
           where: { leagueId_season_teamId: scope },
           data: { ...playedMatchFields, metadata: probableLineupMetadata(seasonTeam.metadata, plan, appliedAt, activePlayerIds) }
@@ -1095,6 +1162,8 @@ function probableLineupMetadata(existing: Prisma.JsonValue | null, plan: Probabl
       sourceUrl: plan.sourceUrl,
       sourceTeamCode: plan.sourceLineup.sourceTeamCode,
       sourceFixtureId: plan.sourceLineup.sourceFixtureId,
+      ...(plan.verifiedMatch ? { verifiedMatchId: String(plan.verifiedMatch.id) } : {}),
+      ...(plan.lastPlayedMatch?.rejectedMatchId ? { rejectedClubMatchId: String(plan.lastPlayedMatch.rejectedMatchId) } : {}),
       ...(plan.source === "SORAREINSIDE" && plan.startPercentByPlayerId ? {
         startPercentByPlayerId: Object.fromEntries(Object.entries(plan.startPercentByPlayerId).filter(([id]) => activePlayerIds.has(id)))
       } : {}),

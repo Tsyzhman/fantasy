@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { StartingXiTeamsChangedListener } from "./fantasy-player-pool-refresh-queue";
-import { hasUpcomingSorareLineup } from "./sorareinside-protection";
+import { activeForecast } from "./sorareinside-protection";
+import { normalizeFantasyPosition } from "./squad_logic";
 import { recordVerifiedXi } from "./starting-xi-freshness";
 
 const MAX_STARTERS = 11;
@@ -9,6 +10,8 @@ export type StartingXiTeamApplyReason =
   | "APPLIED"
   | "ALREADY_APPLIED"
   | "NO_STARTERS"
+  | "INCOMPLETE_XI"
+  | "ROSTER_MISMATCH"
   | "TOO_MANY_STARTERS"
   | "OLDER_MATCH"
   | "UPCOMING_PREDICTION"
@@ -74,7 +77,8 @@ export async function applyStartingXiFromCompletedMatch(
     const starters = uniqueStarters(match.playerStats
       .filter((row) => row.teamId === teamId)
       .map((row) => ({ playerId: row.playerId, position: row.position, shirtNumber: row.shirtNumber })));
-    const lineupBlockReason = startingXiLineupBlockReason(starters);
+    const lineupBlockReason = startingXiLineupBlockReason(starters)
+      ?? (starters.filter(p => normalizeFantasyPosition(p.position) === "GK").length === 1 ? null : "INCOMPLETE_XI");
     if (lineupBlockReason) {
       teams.push({
         teamId,
@@ -169,7 +173,7 @@ async function applyTeamStartingXi(
       }
     });
     if (!seasonTeam?.active) return { result: emptyTeamResult(input, "SEASON_TEAM_NOT_FOUND"), changedTeamIds: [] as bigint[] };
-    if (hasUpcomingSorareLineup(seasonTeam.metadata, input.appliedAt)) return { result: emptyTeamResult(input, "UPCOMING_PREDICTION"), changedTeamIds: [] as bigint[] };
+    if (await activeForecast(tx, seasonTeam.metadata, input, input.appliedAt)) return { result: emptyTeamResult(input, "UPCOMING_PREDICTION"), changedTeamIds: [] as bigint[] };
 
     const decision = startingXiMatchOrderDecision({
       previousMatchId: seasonTeam.startingXiSourceMatchId,
@@ -191,11 +195,13 @@ async function applyTeamStartingXi(
         season: input.season,
         teamId: { not: input.teamId },
         playerId: { in: starterIds },
-        isStarter: true
+        OR: [{ isStarter: true }, { active: true }]
       },
-      distinct: ["teamId"],
-      select: { teamId: true }
+      distinct: ["teamId", "active"],
+      select: { teamId: true, active: true }
     });
+    if (otherFlaggedTeams.some(t => t.active))
+      return { result: emptyTeamResult(input, "ROSTER_MISMATCH"), changedTeamIds: [] as bigint[] };
     const [clearedCurrentTeam, clearedOtherTeams] = await Promise.all([
       tx.teamPlayerSeason.updateMany({
         where: { leagueId: input.leagueId, season: input.season, teamId: input.teamId, isStarter: true },
@@ -303,11 +309,13 @@ export function startingXiMatchOrderDecision(input: {
   return input.nextMatchId > (input.previousMatchId ?? -1n) ? "APPLY" : "OLDER_MATCH";
 }
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
 export function startingXiLineupBlockReason(
   starters: ReadonlyArray<Pick<StarterRow, "playerId">>
-): Extract<StartingXiTeamApplyReason, "NO_STARTERS" | "TOO_MANY_STARTERS"> | null {
+): Extract<StartingXiTeamApplyReason, "NO_STARTERS" | "INCOMPLETE_XI" | "TOO_MANY_STARTERS"> | null {
   const uniqueStarterCount = new Set(starters.map((starter) => starter.playerId)).size;
   if (uniqueStarterCount === 0) return "NO_STARTERS";
+  if (uniqueStarterCount < MAX_STARTERS) return "INCOMPLETE_XI";
   if (uniqueStarterCount > MAX_STARTERS) return "TOO_MANY_STARTERS";
   return null;
 }

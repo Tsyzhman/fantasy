@@ -2,15 +2,17 @@
 import type { PrismaClient } from "@prisma/client";
 import { enqueueCurrentXiTeamsSnapshotRefresh } from "./fantasy-player-pool-refresh-queue";
 import { applyProbableLineupTeamPlan, type ProbableLineupTeamPlan } from "./probable-lineup-sync";
-import { hasUpcomingSorareLineup } from "./sorareinside-protection";
+import { activeForecast } from "./sorareinside-protection";
 import { normalizeFantasyPosition } from "./squad_logic";
 
 const XI_SIZE = 11;
 const SOURCE = "FOTMOB_LAST_PLAYED";
 
-export function loadLastPlayedClubMatch(db: Pick<PrismaClient, "coreMatch">, teamId: bigint, asOf: Date) {
+export function loadLastPlayedClubMatch(db: Pick<PrismaClient, "coreMatch">, teamId: bigint, asOf: Date,
+  scope?: { leagueId: bigint; season: string }) {
   return db.coreMatch.findFirst({
     where: {
+      ...(scope && { leagueId: scope.leagueId, season: scope.season }),
       finished: true,
       cancelled: false,
       matchDate: { lt: asOf },
@@ -19,6 +21,8 @@ export function loadLastPlayedClubMatch(db: Pick<PrismaClient, "coreMatch">, tea
     orderBy: [{ matchDate: "desc" }, { id: "desc" }],
     select: {
       id: true,
+      leagueId: true,
+      season: true,
       matchDate: true,
       homeTeamId: true,
       playerStats: {
@@ -39,9 +43,12 @@ export type LastPlayedXiReport = {
   matchId?: string;
   kickoff?: string;
   problem?: string;
+  basis?: "CLUB" | "COMPETITION";
+  rejectedMatchId?: string;
+  rejectedReason?: "INCOMPLETE_XI" | "ROSTER_MISMATCH";
 };
 
-export async function refreshLastPlayedClubXi(db: PrismaClient, input: {
+type LastPlayedInput = {
   leagueId: bigint;
   leagueName: string;
   season: string;
@@ -52,26 +59,51 @@ export async function refreshLastPlayedClubXi(db: PrismaClient, input: {
   match: LastPlayedClubMatch;
   checkedAt: Date;
   apply: boolean;
-}): Promise<LastPlayedXiReport> {
-  const { match, leagueId, season, teamId, teamName, checkedAt } = input;
-  if (hasUpcomingSorareLineup(input.metadata, checkedAt)) return { status: "UPCOMING_PREDICTION" };
-  if (!match?.matchDate) return { status: "NO_COMPLETED_MATCH" };
+};
 
-  const provenance = { matchId: String(match.id), kickoff: match.matchDate.toISOString() };
+function eligibleStarters(match: NonNullable<LastPlayedClubMatch>, roster: LastPlayedInput["roster"]) {
   const goalkeepers = match.playerStats.filter((player) => normalizeFantasyPosition(player.position) === "GK");
   if (match.playerStats.length !== XI_SIZE ||
       new Set(match.playerStats.map((player) => player.playerId)).size !== XI_SIZE || goalkeepers.length !== 1) {
-    return { ...provenance, status: "INCOMPLETE_XI" };
+    return "INCOMPLETE_XI" as const;
   }
   const [keeper] = goalkeepers;
   const starters = [keeper, ...match.playerStats.filter((player) => player !== keeper)];
   const targetPlayerIds = starters.map((player) => player.playerId);
-  const active = new Map(input.roster.filter((row) => row.active).map((row) => [row.player.id, row]));
+  const active = new Map(roster.filter((row) => row.active).map((row) => [row.player.id, row]));
   if (targetPlayerIds.some((id) => !active.has(id)) ||
       normalizeFantasyPosition(active.get(keeper.playerId)?.position) !== "GK" ||
       targetPlayerIds.slice(1).some((id) => normalizeFantasyPosition(active.get(id)?.position) === "GK")) {
-    return { ...provenance, status: "ROSTER_MISMATCH" };
+    return "ROSTER_MISMATCH" as const;
   }
+  return starters;
+}
+
+function sameMatch(a: LastPlayedClubMatch, b: NonNullable<LastPlayedClubMatch>) {
+  return a?.id === b.id && a.matchDate?.getTime() === b.matchDate?.getTime() &&
+    a.leagueId === b.leagueId && a.season === b.season && a.homeTeamId === b.homeTeamId &&
+    a.playerStats.length === b.playerStats.length && a.playerStats.every((row, i) =>
+      row.playerId === b.playerStats[i].playerId && row.position === b.playerStats[i].position);
+}
+
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+export async function refreshLastPlayedClubXi(db: PrismaClient, input: LastPlayedInput): Promise<LastPlayedXiReport> {
+  const { match: club, leagueId, season, teamId, teamName, checkedAt } = input;
+  if (await activeForecast(db, input.metadata, input, checkedAt)) return { status: "UPCOMING_PREDICTION" };
+  if (!club?.matchDate) return { status: "NO_COMPLETED_MATCH" };
+  // Select at most one alternative, never search backwards for a convenient XI.
+  const primary = eligibleStarters(club, input.roster);
+  const scoped = typeof primary === "string" && (club.leagueId !== leagueId || club.season !== season)
+    ? await loadLastPlayedClubMatch(db, teamId, checkedAt, { leagueId, season }) : null;
+  const match = scoped?.matchDate ? scoped : club;
+  const provenance = {
+    matchId: String(match.id), kickoff: match.matchDate!.toISOString(),
+    basis: scoped ? "COMPETITION" as const : "CLUB" as const,
+    ...(scoped && typeof primary === "string" ? { rejectedMatchId: String(club.id), rejectedReason: primary } : {})
+  };
+  const starters = scoped ? eligibleStarters(match, input.roster) : primary;
+  if (typeof starters === "string") return { ...provenance, status: starters };
+  const targetPlayerIds = starters.map(p => p.playerId);
   const currentStarterIds = input.roster.filter((row) => row.isStarter).map((row) => row.player.id);
   const current = new Set(currentStarterIds);
   const startersToSet = targetPlayerIds.filter((id) => !current.has(id)).length;
@@ -93,7 +125,7 @@ export async function refreshLastPlayedClubXi(db: PrismaClient, input: {
     },
     teamId, databaseTeamName: teamName, teamMatchedBy: "PROVIDER_CODE", teamConfidence: 1, status,
     playerResolutions: [], currentStarterIds, targetPlayerIds, startersToSet, startersToClear, problems: [],
-    lastPlayedMatch: { id: match.id, date: match.matchDate }
+    lastPlayedMatch: { id: match.id, date: match.matchDate!, ...(scoped && { rejectedMatchId: club.id }) }
   };
   const appliedAt = new Date();
   try {
@@ -101,11 +133,17 @@ export async function refreshLastPlayedClubXi(db: PrismaClient, input: {
       (change, tx) => enqueueCurrentXiTeamsSnapshotRefresh(tx, change),
       async (tx) => {
         const latest = await loadLastPlayedClubMatch(tx, teamId, appliedAt);
-        if (latest?.id !== match.id || latest.matchDate?.toISOString() !== provenance.kickoff ||
-            latest.playerStats.length !== match.playerStats.length ||
-            latest.playerStats.some((row, index) =>
-              row.playerId !== match.playerStats[index].playerId || row.position !== match.playerStats[index].position)) {
+        if (!sameMatch(latest, club) || (scoped &&
+            !sameMatch(await loadLastPlayedClubMatch(tx, teamId, appliedAt, { leagueId, season }), match))) {
           throw new Error("SorareInside: last played lineup changed during validation");
+        }
+        if (scoped && primary === "ROSTER_MISMATCH") {
+          const current = await tx.teamPlayerSeason.findMany({
+            where: { leagueId, season, teamId, playerId: { in: club.playerStats.map(p => p.playerId) } },
+            select: { playerId: true, active: true, position: true, isStarter: true }
+          });
+          if (typeof eligibleStarters(club, current.map(r => ({ ...r, player: { id: r.playerId } }))) !== "string")
+            throw new Error("SorareInside: club roster changed during validation");
         }
         const conflictingClub = await tx.teamPlayerSeason.findFirst({
           where: { leagueId, season, teamId: { not: teamId }, active: true, playerId: { in: targetPlayerIds } },

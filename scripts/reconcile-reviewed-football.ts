@@ -13,7 +13,7 @@ import { sportsRuGraphqlRequest } from "../src/lib/providers/sports-ru-fantasy";
 const season = "2026/2027";
 const db = new PrismaClient();
 const apply = process.argv.includes("--apply");
-const mode = process.argv.find(arg => ["fpl", "sports", "europa", "price-gaps", "history-gaps"].includes(arg));
+const mode = process.argv.find(arg => ["fpl", "sports", "europa", "price-gaps", "history-gaps", "league-roster"].includes(arg));
 const txOptions = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 25_000 };
 const one = (result: { count: number }) => {
   if (result.count !== 1) throw Error("Concurrent identity change. Recheck before retry.");
@@ -219,8 +219,54 @@ async function repairEuropa() {
   return apply ? recoverSportsRuMatchStats(db, { leagueId, season }, "86") : { verified: true };
 }
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#mapping */
+async function repairReviewedLeagueRoster() {
+  // Club and competition independently confirm the first-team left back, shirt 26.
+  // https://www.malagacf.com/jugadores/oscar-gonzalez
+  // https://www.laliga.com/es-GB/partido/temporada-2026-2027-laliga-ea-sports-malaga-cf-fc-barcelona-16
+  const scope = { leagueId: 87n, teamId: 9864n, season };
+  const playerId = 2472759n;
+  return db.$transaction(async tx => {
+    if (!apply) await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
+    await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '2s'");
+    if (apply) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`starting-xi:${scope.leagueId}:${season}:${scope.teamId}`}))`;
+    const member = await tx.teamPlayerSeason.findUniqueOrThrow({
+      where: { leagueId_season_teamId_playerId: { ...scope, playerId } }, include: { player: true, seasonTeam: true }
+    });
+    if (member.active) return { changed: 0 };
+    ensure(member.seasonTeam.active && member.player.name === "Óscar González" && member.player.source === "fotmob"
+      && !member.isStarter && member.shirtNumber === 26 && member.position === "Defender", "League identity changed");
+    ensure(await tx.leagueSeason.count({ where: { leagueId: scope.leagueId, season, isCurrent: true } }) === 1,
+      "Registration season has closed");
+    ensure(!await tx.teamPlayerSeason.count({ where: { season, active: true, OR: [
+      { playerId, teamId: { not: scope.teamId } }, { ...scope, shirtNumber: 26 }
+    ] } }), "Conflicting active registration");
+    const evidence = await tx.matchPlayerStat.findMany({
+      where: { playerId, minutes: { gt: 0 }, match: { season, finished: true, cancelled: false } },
+      orderBy: { match: { matchDate: "desc" } }, take: 10,
+      select: { matchId: true, teamId: true, started: true, shirtNumber: true, match: { select: {
+        leagueId: true, homeTeamId: true, awayTeamId: true, matchDate: true
+      } } }
+    });
+    const last = evidence[0]?.match.matchDate;
+    ensure(last && last <= new Date() && Date.now() - +last < 30 * 86400_000 && evidence.every(r => r.teamId === scope.teamId)
+      && evidence.some(r => r.matchId === 5868167n && r.match.leagueId === 87n && r.match.homeTeamId === scope.teamId &&
+        r.match.awayTeamId === 8634n && r.started && r.shirtNumber === 26)
+      && evidence.some(r => r.matchId === 1000024665n && r.match.leagueId === 138n && r.match.awayTeamId === scope.teamId &&
+        r.started && r.shirtNumber === 26), "Reviewed matches changed or expired");
+    if (apply) one(await tx.teamPlayerSeason.updateMany({
+      where: { ...scope, playerId, active: false, isStarter: false }, data: { active: true }
+    }));
+    return { verified: 1, changed: apply ? 1 : 0 };
+  }, txOptions);
+}
+
 async function main() {
-  if (!mode) throw Error("Choose fpl, sports, price-gaps, history-gaps or europa. Preview is the default.");
+  if (!mode) throw Error("Choose fpl, sports, price-gaps, history-gaps, league-roster or europa. Preview is the default.");
+  if (mode === "league-roster") {
+    console.log(JSON.stringify({ mode, apply, ...await repairReviewedLeagueRoster() }));
+    return;
+  }
   if (mode === "history-gaps") {
     const { recoverMissingPlayerHistory } = await import("../src/providers/fotmob/verified-player-history");
     const scope = { leagueId: 61n, season };

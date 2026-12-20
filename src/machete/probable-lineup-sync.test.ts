@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { activeForecast, hasUpcomingLineup } from "./sorareinside-protection";
 import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
@@ -19,6 +20,7 @@ import {
 } from "./probable-lineup-parsers";
 import {
   applyProbableLineupTeamPlan,
+  bindUpcomingFixtures,
   buildProbableLineupSyncPlan,
   fetchProbableLineupPage,
   probableLineupPlayerScore,
@@ -335,7 +337,7 @@ test("sync planning resolves all eleven players inside each active team roster",
     sourceTeamCode: `club-${teamIndex}`,
     sourceFixtureId: String(Math.floor(teamIndex / 2) + 1),
     teamName: `Club ${teamIndex}`,
-    opponentName: `Club ${(teamIndex + 1) % 20}`,
+    opponentName: `Club ${teamIndex ^ 1}`,
     venue: teamIndex % 2 === 0 ? "HOME" as const : "AWAY" as const,
     formation: "4-3-3",
     sourceUpdatedText: "Ultimo aggiornamento: test",
@@ -346,6 +348,10 @@ test("sync planning resolves all eleven players inside each active team roster",
     ))
   }));
   const prisma = {
+    coreMatch: { findMany: async () => Array.from({length: 10}, (_, i) => ({
+      id: BigInt(i + 1), homeTeamId: BigInt(100 + i * 2), awayTeamId: BigInt(101 + i * 2),
+      round: "2", started: false, finished: false, cancelled: false, status: null, matchDate: new Date(Date.now() + 86400000)
+    })) },
     leagueSeason: {
       findFirst: async () => ({
         leagueId: 55n,
@@ -384,6 +390,7 @@ test("sync planning resolves all eleven players inside each active team roster",
   assert.equal(plan.teams.length, 20);
   assert.equal(plan.teams.every((team) => team.status === "READY" && team.targetPlayerIds.length === 11), true);
   assert.equal(plan.teams.every((team) => team.problems.length === 0), true);
+  assert.ok(plan.teams.every(t => t.verifiedMatch?.matchDate.toISOString() === t.sourceLineup.sourceKickoff));
 });
 
 test("probable XI application is transactional and stores compact provenance without raw HTML", async () => {
@@ -570,6 +577,58 @@ function sourcePlayer(name: string, fullName: string | null = null, shirtNumber:
 function rosterPlayer(playerId: bigint, name: string, shirtNumber: number | null = null): ProbableLineupRosterPlayer {
   return { playerId, name, shirtNumber, position: null, isStarter: false };
 }
+
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+test("the latest published French round may already be over, and only the nearest upcoming fixture is eligible", async () => {
+  const now = new Date("2026-12-20T12:00:00Z");
+  const next = { id: 501n, matchDate: new Date("2027-01-02T20:00:00Z"), round: "15",
+    homeTeamId: 100n, awayTeamId: 200n, started: false, finished: false, cancelled: false, status: null };
+  const planFor = (round: number) => {
+    const plan = teamPlan(Array.from({ length: 11 }, (_, i) => BigInt(i + 1)));
+    plan.source = plan.sourceLineup.source = "FANTASY_COACH_LIGUE_1";
+    plan.sourceLineup.sourceFixtureId = `journee-${round}`;
+    return plan;
+  };
+  for (const round of [14, 16]) {
+    const plan = planFor(round);
+    bindUpcomingFixtures([plan], [next, { ...next, id: 502n, round: "16", matchDate: new Date(+next.matchDate + 3600000) }], now);
+    assert.equal(plan.status, "NO_UPCOMING_FIXTURE");
+    assert.equal(plan.verifiedMatch, undefined);
+  }
+  for (const other of [{started:true}, {cancelled:true}, {finished:true}, {status:"POSTPONED"},
+    {matchDate: now}, {matchDate:new Date(+now + 15*86400000)}]) {
+    const plan = planFor(15);
+    bindUpcomingFixtures([plan], [{ ...next, ...other }], now);
+    assert.equal(plan.status, "NO_UPCOMING_FIXTURE");
+  }
+  const plan = planFor(15);
+  bindUpcomingFixtures([plan], [next], now);
+  assert.equal(plan.verifiedMatch?.id, 501n);
+  const meta = { probableLineup: { source: plan.source, sourceKickoff: plan.sourceLineup.sourceKickoff, verifiedMatchId: "501" } };
+  assert.ok(hasUpcomingLineup(meta, now));
+  assert.equal(hasUpcomingLineup(meta, next.matchDate), false);
+  assert.equal(hasUpcomingLineup({probableLineup:{...meta.probableLineup,source:"FOTMOB_LAST_PLAYED"}}, now), false);
+  const scope = { teamId: 100n, season: "2026/2027", leagueId: 53n };
+  for (const fixture of [next, null, {...next,id: 502n}, {...next,matchDate: new Date(+next.matchDate+5000)}]) {
+    const db = {coreMatch: {findFirst:async()=>fixture}} as unknown as PrismaClient;
+    assert.equal(await activeForecast(db, meta, scope, now), fixture === next);
+  }
+});
+
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+test("wrong opponent and ambiguous same-time fixtures are skipped", () => {
+  const now = new Date();
+  const m = { id: 1n, homeTeamId: 200n, awayTeamId: 100n, matchDate: new Date(+now+3600000),
+    started: false, finished: false, cancelled: false, status: null, round: "1" };
+  for (const bad of [false,true]) {
+    const a=teamPlan([]), b=teamPlan([]);
+    b.teamId=200n;
+    b.databaseTeamName=b.sourceLineup.teamName=bad?"Milano":"Lecce";
+    b.sourceLineup.venue="HOME";b.sourceLineup.opponentName="Roma";
+    bindUpcomingFixtures([a,b], bad ? [m] : [m,{...m,id:2n}], now);
+    assert.equal(a.status,"NO_UPCOMING_FIXTURE");
+  }
+});
 
 function teamPlan(targetPlayerIds: bigint[]): ProbableLineupTeamPlan {
   const players = targetPlayerIds.map((playerId) => sourcePlayer(`Player ${playerId}`, null, Number(playerId)));

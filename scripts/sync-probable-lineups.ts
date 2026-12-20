@@ -127,7 +127,7 @@ async function main(cli: CliOptions) {
         }
         const readyTeams = plan.teams.filter((team) => team.status === "READY").length;
         const unchangedTeams = plan.teams.filter((team) => team.status === "UNCHANGED").length;
-        const sourceSkippedTeams = plan.teams.filter((team) => team.status === "TEAM_UNMATCHED" || team.status === "PLAYERS_UNMATCHED").length;
+        const sourceSkippedTeams = plan.teams.filter((team) => team.status !== "READY" && team.status !== "UNCHANGED").length;
         const failedTeams = teamReports.filter((team) => team.resultStatus === "FAILED").length;
         skippedTeams += sourceSkippedTeams;
         sourceReports.push({

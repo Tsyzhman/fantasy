@@ -48,7 +48,9 @@ export async function importKhlProtocolHtml(db: PrismaClient, input: { contestId
     rows.push({ ...facts, playerId, matchId: match.id, clubAtMatchId: team.id, started: null, fullGame: null });
   }
   if (new Set(rows.map(r => r.playerId)).size !== rows.length) throw new Error('PROTOCOL_DUPLICATE_CANONICAL_PLAYER');
-  if (input.dryRun) return { matched: rows.length, unlinked, newLinks, attackTimeAvailable: parsed.attackTimeAvailable };
+  const coverage = { matched: rows.length, unlinked, attackTimeAvailable: parsed.attackTimeAvailable,
+    quarantinedRows: parsed.quarantinedRows, omittedReserves: parsed.omittedReserves };
+  if (input.dryRun) return { ...coverage, newLinks };
   await db.$transaction(async tx => { await lockValidLease(tx, input.lease);
   for (const link of newLinks) await bindExternalEntity(tx, { provider: "KHL", entityType: "player", providerScope: "global", externalId: link.officialPlayerId, canonicalId: link.playerId, evidence: `${source}; ${link.evidence}: ${link.name}`, verifiedAt: input.observedAt });
   });
@@ -57,8 +59,8 @@ export async function importKhlProtocolHtml(db: PrismaClient, input: { contestId
   await db.$transaction(async tx => {
     await lockValidLease(tx, input.lease);
     const key = { provider: "KHL_PROTOCOL", scope: `${input.contestId}:${input.officialMatchId}`, jobType: "MATCH" };
-    const cursor = { matched: rows.length, unlinked, attackTimeAvailable: parsed.attackTimeAvailable };
+    const cursor = coverage;
     await tx.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, cursor, completedAt: input.observedAt }, update: { cursor, completedAt: input.observedAt } });
   });
-  return { ...result, matched: rows.length, unlinked, newLinks, attackTimeAvailable: parsed.attackTimeAvailable };
+  return { ...result, ...coverage, newLinks };
 }

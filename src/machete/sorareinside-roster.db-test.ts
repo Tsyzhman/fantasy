@@ -226,6 +226,51 @@ test('PostgreSQL: stale evidence and a failure after writing flags/metadata/queu
   } finally { await f.cleanup(); }
 });
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+test('PostgreSQL: a missing cup XI can use only the last league match from the target season', { skip }, async () => {
+  const f = await fixture(true);
+  const { scope } = f;
+  const now = new Date();
+  const primary = { id: scope.teamId + 50n, leagueId: scope.leagueId + 2n, season: scope.season,
+    homeTeamId: scope.teamId, matchDate: new Date(+now - 3600000), finished: true };
+  const league = { ...primary, id: primary.id - 1n, leagueId: scope.leagueId, matchDate: new Date(+now - 86400000) };
+  const earlier = { ...league, id: league.id - 1n, matchDate: new Date(+now - 2*86400000) };
+  const xi = f.ids.slice(0,11).map((playerId,i) => ({ playerId, teamId: scope.teamId, started: true, position: i ? 'MID' : 'GK' }));
+  const run = async (apply: boolean) => refreshLastPlayedClubXi(db, {
+    ...scope, teamName: 'Test club', leagueName: 'Test league', checkedAt: now, apply, metadata: null,
+    match: await loadLastPlayedClubMatch(db, scope.teamId, now),
+    roster: await db.teamPlayerSeason.findMany({ where: scope, include: { player: { select: { id: true } } } })
+  });
+  try {
+    await db.teamPlayerSeason.updateMany({ where: scope, data: { active: true } });
+    await db.coreMatch.createMany({ data: [primary, league, earlier] });
+    await db.matchPlayerStat.createMany({ data: [...xi.map(row => ({ ...row, matchId: earlier.id })),
+      ...xi.slice(0,10).map(row => ({ ...row, matchId: league.id }))] });
+    assert.equal((await run(true)).status,'INCOMPLETE_XI');
+    await db.matchPlayerStat.create({data:{...xi[10],matchId:league.id}});
+    const preview = await run(false);
+    assert.equal(preview.basis,'COMPETITION');
+    assert.equal(preview.matchId,String(league.id));
+    assert.equal(preview.rejectedMatchId,String(primary.id));
+    assert.equal(await db.fantasyPlayerPoolRefreshRequest.count({where:scope}),0);
+    assert.equal((await run(true)).status,'APPLIED');
+    const saved = await db.leagueSeasonTeam.findUniqueOrThrow({where:{leagueId_season_teamId:scope}});
+    assert.equal(saved.startingXiSourceMatchId,league.id);
+    const token = (await db.fantasyPlayerPoolRefreshRequest.findFirstOrThrow({where:scope})).requestToken;
+    await db.matchPlayerStat.createMany({data:xi.map((row,i)=>({...row, playerId:i===10 ? f.ids[11]:row.playerId,matchId:primary.id}))});
+    await db.teamPlayerSeason.updateMany({where:{...scope,playerId:f.ids[11]},data:{active:false}});
+    const retry=await run(true);
+    assert.equal(retry.status,'UNCHANGED');
+    assert.equal(retry.rejectedReason,'ROSTER_MISMATCH');
+    assert.equal((await db.fantasyPlayerPoolRefreshRequest.findFirstOrThrow({where:scope})).requestToken,token);
+    await db.teamPlayerSeason.updateMany({where:{...scope,playerId:f.ids[11]},data:{active:true}});
+    assert.equal((await run(true)).basis,'CLUB');
+  } finally {
+    await db.coreMatch.deleteMany({where:{id:{in:[primary.id,league.id,earlier.id]}}});
+    await f.cleanup();
+  }
+});
+
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
 test('PostgreSQL: last played XI selects the newest finished match, respects forecasts, and publishes once', { skip }, async () => {
   const f = await fixture();
