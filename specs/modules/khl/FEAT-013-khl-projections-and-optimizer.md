@@ -169,6 +169,9 @@ src/khl/forecast-model.ts, optimizer.ts, domain.test.ts, forecast-model.test.ts;
 
 ## Basic forecast for the next 7 days {#rolling-beta}
 
+Publish a daily estimate at 05:00 Europe/Moscow. Use a consistent input snapshot and a revision-checked publication transaction. A published estimate remains eligible for 24 hours plus the 36-minute job and lock allowance, subject to the actual forecast horizon and contest revision. Validate the bookmaker line at calculation time. Later line updates must not discard the published estimate. Retain the observation time and all independent transfer checks.
+
+
 Archival SOGs are taken from the exact KHL protocols if the Sports archive does not contain them. The implementation additionally uses past goals and shots known together in the same protocols, with a maximum weight of 20 of past matches. FP, G/A/+/−/PIM and Sports participation frequency retain their sample; source coverages do not stack like different matches.
 
 Before verification of official weeks, the calendar mode “Nearest 7 days · estimate” is separately available. It does not assign a fictitious fantasy week to matches or make unconfirmed transfers available. Official weeks and the horizon 1–4 weeks are saved in a separate mode.

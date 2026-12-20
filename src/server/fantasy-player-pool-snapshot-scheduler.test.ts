@@ -2,35 +2,53 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import {
-  FANTASY_PLAYER_POOL_SNAPSHOT_HOURS,
-  nextFantasyPlayerPoolSnapshotRun
-} from "./fantasy-player-pool-snapshot-scheduler";
+import { nextFootballRun, runDailyStages } from "./machete-daily-sync";
+import { footballWindowMs, orderUpcomingLeagues } from "./fantasy-source-registry";
+import { dailyForecastWindow } from "@/khl/daily-forecast";
 
-test("player-pool snapshots run at every exact Moscow hour from 10 through 23", () => {
-  assert.deepEqual(FANTASY_PLAYER_POOL_SNAPSHOT_HOURS, [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
-  const beforeWindow = nextFantasyPlayerPoolSnapshotRun(new Date("2026-08-29T06:59:59.000Z"));
-  assert.equal(beforeWindow.runAt.toISOString(), "2026-08-29T07:00:00.000Z");
-  assert.equal(beforeWindow.label, "2026-08-29 10:00 Europe/Moscow");
-
-  const duringWindow = nextFantasyPlayerPoolSnapshotRun(new Date("2026-08-29T12:12:00.000Z"));
-  assert.equal(duringWindow.runAt.toISOString(), "2026-08-29T13:00:00.000Z");
-  assert.equal(duringWindow.label, "2026-08-29 16:00 Europe/Moscow");
-
-  const afterWindow = nextFantasyPlayerPoolSnapshotRun(new Date("2026-08-29T20:00:01.000Z"));
-  assert.equal(afterWindow.runAt.toISOString(), "2026-08-30T07:00:00.000Z");
-  assert.equal(afterWindow.label, "2026-08-30 10:00 Europe/Moscow");
+test("one daily slot in Moscow, no startup catch-up or extra hourly refresh", () => {
+  for (const [at, next] of [
+    ["2026-07-12T03:59:59Z", "2026-07-12"],
+    ["2026-12-31T04:00:00Z", "2027-01-01"],
+    ["2026-12-20T08:00:01Z", "2026-12-21"]
+  ]) assert.equal(nextFootballRun(new Date(at)).runAt.toISOString(), next + "T04:00:00.000Z");
+  const source = readFileSync(new URL("../instrumentation.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /start(FantasyPlayerPoolSnapshot|Khl\w*|DataQualityAudit|FantasyModelForecastSync)Scheduler/);
+  assert.match(source, /startMacheteDailyFotMobSyncScheduler\(\)/);
+  assert.match(source, /startSorareInsideScheduler\(\)/);
+  assert.match(source, /startProbableLineupScheduler\(\)/);
+  const khl = readFileSync(new URL("../../ops/fantasy-khl-statistics.timer", import.meta.url), "utf8");
+  assert.match(khl, /OnCalendar=\*-\*-\* 05:00:00 Europe\/Moscow/);
+  assert.match(khl, /Persistent=false/);
+  const now = new Date();
+  const window = dailyForecastWindow(now);
+  assert.equal(+window.lte, +now);
+  assert.equal(+now - +window.gte, (24 * 60 + 36) * 60_000);
 });
 
-test("a due hourly refresh is queued behind incremental work instead of skipped", () => {
-  const source = readFileSync(new URL("./fantasy-player-pool-snapshot-scheduler.ts", import.meta.url), "utf8");
-  assert.match(source, /if \(state\.running\) \{\s+state\.pendingFullRefresh = trigger/);
-  assert.match(source, /state\.running = false;\s+runPendingFullRefresh\(state\)/);
-  assert.match(source, /FANTASY_PLAYER_POOL_REFRESH_QUEUE_POLL_MS = 2_000/);
-  assert.doesNotMatch(source, /runFantasyPlayerPoolSnapshotRefreshNow\("STARTUP"\)/);
-  assert.match(source, /runFantasyPlayerPoolSnapshotRefreshNow\("BOOTSTRAP"\)/);
-  assert.match(source, /onlyMissing: trigger === "BOOTSTRAP"/);
-  const instrumentation = readFileSync(new URL("../instrumentation.ts", import.meta.url), "utf8");
-  const worker = instrumentation.slice(instrumentation.indexOf("if (plan.worker)"), instrumentation.indexOf("if (plan.fpl)"));
-  assert.match(worker, /startFantasyPlayerPoolSnapshotScheduler\(\)/);
+test("each stage awaits completion, reports failures and releases the next stage", async () => {
+  const events: string[] = [];
+  const failed = await runDailyStages([
+    ["model", async () => { events.push("start"); await Promise.resolve(); events.push("done"); }],
+    ["pool", async () => { events.push("pool"); return false; }],
+    ["quality", async () => events.push("quality")]
+  ]);
+  assert.deepEqual(failed, ["pool"]);
+  assert.deepEqual(events, ["start", "done", "pool", "quality"]);
+});
+
+test("14-day calendar includes the boundary, rejects expired, cancelled, postponed and duplicate fixtures and prioritizes kickoff", () => {
+  const now = new Date("2026-12-20T04:00:00Z");
+  const season = "2026/2027";
+  const scopes = [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n, 1n].map(leagueId => ({ leagueId, season }));
+  const match = (leagueId: bigint, delta: number, status: string | null = null) =>
+    ({ leagueId, season, kickoff: new Date(+now + delta), status });
+  const fixtures = [
+    match(1n, footballWindowMs), match(2n, 0), match(2n, 1), match(3n, -1), match(4n, footballWindowMs + 1),
+    match(5n, 5, "Postponed"), match(6n, 5, "FINISHED"), { ...match(7n, 10), cancelled: true },
+    { ...match(8n, 2), season: "2025/2026" }, { ...match(9n, 20), kickoff: null }, match(10n, 5)
+  ];
+  assert.deepEqual(orderUpcomingLeagues(scopes, fixtures, now).map(s => s.leagueId), [2n, 1n]);
+  assert.deepEqual(orderUpcomingLeagues(scopes, [], now), []);
+  assert.equal(footballWindowMs, 1_209_600_000);
 });

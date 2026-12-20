@@ -1,5 +1,6 @@
 type CacheEntry<Value> = {
   expiresAt: number;
+  timer?: ReturnType<typeof setTimeout>;
   promise: Promise<Value>;
   bytes: number;
 };
@@ -56,7 +57,8 @@ export class ExpiringPromiseCache<Key, Value> {
     }
   }
 
-  getOrCreate(key: Key, ttlMs: number, loader: () => Promise<Value>, now = Date.now()) {
+  getOrCreate(key: Key, ttlMs: number, loader: () => Promise<Value>, clock?: number) {
+    const now = clock ?? Date.now();
     if (!Number.isFinite(ttlMs) || ttlMs < 0) {
       throw new Error("ExpiringPromiseCache ttlMs must be a non-negative finite number.");
     }
@@ -85,6 +87,7 @@ export class ExpiringPromiseCache<Key, Value> {
             // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
             // Share in-flight reads even when an empty result needs a retry.
             if (value === null && !this.cacheNull) {
+              if (entry.timer) clearTimeout(entry.timer);
               this.entries.delete(key);
               return value;
             }
@@ -103,11 +106,20 @@ export class ExpiringPromiseCache<Key, Value> {
       );
     entry = { expiresAt: now + ttlMs, promise, bytes: 0 };
     this.entries.set(key, entry);
+    // Cold keys should release resolved pools even when nobody reads again.
+    // Synthetic clocks are advanced explicitly by the caller.
+    if (clock === undefined && ttlMs <= 2_147_483_647) {
+      entry.timer = setTimeout(() => {
+        if (this.entries.get(key) === entry) this.deleteEntry(key, "expired");
+      }, ttlMs);
+      entry.timer.unref?.();
+    }
     this.trimToLimits();
     return promise;
   }
 
   clear() {
+    for (const entry of this.entries.values()) if (entry.timer) clearTimeout(entry.timer);
     this.entries.clear();
     this.totalBytes = 0;
   }
@@ -160,6 +172,7 @@ export class ExpiringPromiseCache<Key, Value> {
   private deleteEntry(key: Key, reason: "expired" | "evicted" | "rejected") {
     const entry = this.entries.get(key);
     if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
     this.entries.delete(key);
     this.totalBytes = Math.max(0, this.totalBytes - entry.bytes);
     if (reason === "expired") this.expirations += 1;

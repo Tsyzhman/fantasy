@@ -19,7 +19,7 @@ type ObservedInputs = {
 };
 
 const inputsCache = new ExpiringPromiseCache<string, ObservedInputs | null>(16);
-const fplMaximumInputAgeHours = 13;
+const fplMaximumInputAgeHours = 26;
 
 export function withSportsRuPlannerInputs(
   db: PrismaClient,

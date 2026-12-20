@@ -9,12 +9,11 @@ import { isFantasySquadLeague } from "@/lib/leagues/display";
 import { createLogger } from "@/lib/logger";
 import { recalculateFantasyModelForecasts } from "@/machete/foontasy_style_forecast_service";
 import { loadSharedLeagueOptions } from "@/machete/shared_read_model";
+import { leagueKey } from "./fantasy-source-registry";
 import { spawnHeavyJob } from "@/server/heavy-job-process";
 
 const logger = createLogger("fantasy-model-forecast:scheduler");
 
-const initialDelayMs = 30_000;
-const retryDelayMs = 10 * 60 * 1_000;
 const defaultIntervalHours = 6;
 const minimumIntervalHours = 0.25;
 const isolatedChildPort = "39001";
@@ -27,40 +26,23 @@ type SchedulerState = {
 
 const globalForScheduler = globalThis as unknown as { fantasyModelForecastScheduler?: SchedulerState };
 
-export function startFantasyModelForecastScheduler() {
-  if (process.env.FANTASY_MODEL_FORECAST_SYNC_ENABLED === "false") return;
-  const state = globalForScheduler.fantasyModelForecastScheduler ?? { running: false, started: false };
-  if (state.started) return;
-  state.started = true;
-  globalForScheduler.fantasyModelForecastScheduler = state;
-  scheduleNextRun(state, initialDelayMs);
-}
-
 /** Manual entry point that shares the serialized cycle with the scheduled runs. */
-export async function runFantasyModelForecastSyncNow() {
+export async function runFantasyModelForecastSyncNow(key = process.env.FANTASY_MODEL_FORECAST_CHILD === "true" ? process.env.FANTASY_DAILY_LEAGUE : undefined) {
   const state = globalForScheduler.fantasyModelForecastScheduler ?? { running: false, started: false };
   state.started = true;
   globalForScheduler.fantasyModelForecastScheduler = state;
-  return runForecastCycle(state);
+  return runForecastCycle(state, key);
 }
 
-function scheduleNextRun(state: SchedulerState, delayMs: number) {
-  state.timer = setTimeout(() => {
-    void runForecastCycle(state).finally(() => scheduleNextRun(state, forecastSyncIntervalMs()));
-  }, delayMs);
-  state.timer.unref?.();
-  logger.info("Scheduled fantasy model forecast recalculation.", { delayMs });
-}
-
-async function runForecastCycle(state: SchedulerState) {
+async function runForecastCycle(state: SchedulerState, key?: string) {
   const standaloneServerPath = join(process.cwd(), "server.js");
   if (process.env.FANTASY_MODEL_FORECAST_CHILD === "true" || !existsSync(standaloneServerPath)) {
-    return runCycle(state);
+    return runCycle(state, key);
   }
-  return runIsolatedForecastCycle(state, standaloneServerPath);
+  return runIsolatedForecastCycle(state, standaloneServerPath, key);
 }
 
-async function runIsolatedForecastCycle(state: SchedulerState, standaloneServerPath: string) {
+async function runIsolatedForecastCycle(state: SchedulerState, standaloneServerPath: string, key?: string) {
   if (state.running) return false;
   state.running = true;
   try {
@@ -73,7 +55,7 @@ async function runIsolatedForecastCycle(state: SchedulerState, standaloneServerP
       };
       const child = spawnHeavyJob(["--expose-gc", standaloneServerPath], {
         cwd: process.cwd(),
-        env: fantasyModelForecastChildEnvironment(),
+        env: { ...fantasyModelForecastChildEnvironment(), FANTASY_DAILY_LEAGUE: key },
         stdio: ["ignore", "inherit", "inherit"]
       });
       logger.info("Started isolated fantasy model forecast recalculation process.", { pid: child.pid });
@@ -108,11 +90,12 @@ export function fantasyModelForecastChildEnvironment(environment: NodeJS.Process
   };
 }
 
-async function runCycle(state: SchedulerState) {
+async function runCycle(state: SchedulerState, only?: string) {
   if (state.running) return false;
   state.running = true;
   try {
-    const scopes = await loadFantasyModelForecastScopes(prisma);
+    const scopes = (await loadFantasyModelForecastScopes(prisma)).filter(scope => !only || leagueKey(scope) === only);
+    if (only && !scopes.length) throw new Error("Missing daily forecast contest " + only);
     const summaries = [];
     let explicitGcRuns = 0;
     let succeeded = true;

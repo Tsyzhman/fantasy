@@ -255,6 +255,10 @@ export type FantasyPlannerPlayer = {
   valueScore: number;
   roundPoints: number[];
   roundFixtureCounts?: number[];
+  nextFixtureKickoff?: string | null;
+  nextFixtureRoundIndex?: number;
+  // A reversible view over daily Alt data. Never stored in the daily snapshot.
+  xiMask?: { round: number; points: number | null; predicted: number | null | undefined; adjusted?: number | null };
   fixtures: string[];
   fixtureFullNames?: string[];
   fixtureDifficulties: (number | null)[];

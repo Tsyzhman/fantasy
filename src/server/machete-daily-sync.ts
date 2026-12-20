@@ -1,86 +1,55 @@
+/** @spec spec://common/INFRA-006-continuous-deployment#heavy-jobs */
+import { observeHeavyJob } from "./runtime-diagnostics";
+import { leagueKey, loadActiveFantasySourceScopes, upcomingFootballLeagues } from "./fantasy-source-registry";
 import { run_incremental_update } from "@/core_data/ingestion-jobs";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { runSportsRuFantasySyncNow } from "@/server/sports-ru-fantasy-sync-scheduler";
 import { syncMissingFotMobPlayerSeasonArchives } from "@/providers/fotmob/sync-player-season-archives";
 
-const DEFAULT_SYNC_TIME = "03:00";
-const DEFAULT_TIME_ZONE = "Europe/Moscow";
 const INGESTION_POLL_INTERVAL_MS = 30_000;
 const INGESTION_MAX_WAIT_MS = 12 * 60 * 60 * 1000;
 const logger = createLogger("ingestion");
 
-type SchedulerState = {
-  running: boolean;
-  started: boolean;
-  timer?: ReturnType<typeof setTimeout>;
-};
+const runtime = globalThis as typeof globalThis & { dailyFootballStarted?: boolean };
 
-const globalForScheduler = globalThis as unknown as {
-  macheteDailyFotMobSyncScheduler?: SchedulerState;
-};
-
+/** @spec spec://common/INFRA-006-continuous-deployment#heavy-jobs */
 export function startMacheteDailyFotMobSyncScheduler() {
-  if (process.env.MACHETE_DAILY_SYNC_ENABLED === "false") return;
-
-  const state =
-    globalForScheduler.macheteDailyFotMobSyncScheduler ??
-    ({
-      running: false,
-      started: false
-    } satisfies SchedulerState);
-
-  if (state.started) return;
-
-  state.started = true;
-  globalForScheduler.macheteDailyFotMobSyncScheduler = state;
-
-  scheduleNextRun(state);
-}
-
-function scheduleNextRun(state: SchedulerState) {
-  const schedule = nextDailyRun();
-  state.timer = setTimeout(async () => {
-    await runScheduledSync(state, schedule.label);
-    scheduleNextRun(state);
-  }, schedule.delayMs);
-  state.timer.unref?.();
-
-  logger.info("Scheduled shared FotMob incremental update.", { scheduledFor: schedule.label });
-}
-
-async function runScheduledSync(state: SchedulerState, scheduledFor: string) {
-  if (state.running) return;
-
-  state.running = true;
-  try {
-    logger.info("Queueing scheduled shared FotMob incremental update.", { scheduledFor });
-    const queued = await run_incremental_update(prisma, { startedByUserId: null });
-    logger.info("Scheduled shared FotMob incremental update queued for the ingestion worker loop.", { jobId: queued.job.id });
-    const terminalStatus = await waitForIngestionJobTerminal(prisma, queued.job.id);
-    if (terminalStatus === "completed" || terminalStatus === "completed_with_errors") {
+  if (runtime.dailyFootballStarted) return;
+  runtime.dailyFootballStarted = true;
+  function schedule() {
+    const { delayMs, label } = nextFootballRun(new Date());
+    const timer = setTimeout(async () => {
       try {
-        const archiveResult = await syncMissingFotMobPlayerSeasonArchives(prisma);
-        logger.info("Post-FotMob gap-only player archive sync finished.", archiveResult);
+        const stop = observeHeavyJob("football");
+        try { await runDailyFootball(label); } finally { stop(); }
       } catch (error) {
-        logger.error("Post-FotMob player archive sync failed; continuing with Sports.ru sync.", { error });
+        logger.error("Daily football pipeline failed.", { error });
+      } finally {
+        schedule();
       }
-      const sportsRu = await runSportsRuFantasySyncNow("post-fotmob");
-      logger.info("Post-FotMob Sports.ru fantasy price sync finished.", {
-        jobId: queued.job.id,
-        ingestionStatus: terminalStatus,
-        ...sportsRu
-      });
-    } else {
-      logger.warn("Post-FotMob Sports.ru fantasy price sync was not started because ingestion did not complete.", {
-        jobId: queued.job.id,
-        ingestionStatus: terminalStatus
-      });
+    }, delayMs);
+    timer.unref();
+    logger.info("Scheduled shared FotMob incremental update.", { scheduledFor: label });
+  }
+  schedule();
+}
+
+async function ingestDailyStats(scheduledFor: string) {
+  if (process.env.MACHETE_DAILY_SYNC_ENABLED === "false") return;
+  logger.info("Queueing scheduled shared FotMob incremental update.", { scheduledFor });
+  const queued = await run_incremental_update(prisma, { startedByUserId: null });
+  logger.info("Scheduled shared FotMob incremental update queued for the ingestion worker loop.", { jobId: queued.job.id });
+  const terminalStatus = await waitForIngestionJobTerminal(prisma, queued.job.id);
+  if (terminalStatus === "completed" || terminalStatus === "completed_with_errors") {
+    try {
+      const archiveResult = await syncMissingFotMobPlayerSeasonArchives(prisma);
+      logger.info("Post-FotMob gap-only player archive sync finished.", archiveResult);
+    } catch (error) {
+      logger.error("Post-FotMob player archive sync failed; continuing with Sports.ru sync.", { error });
     }
-  } catch (error) {
-    logger.error("Scheduled shared FotMob incremental update crashed.", { error });
-  } finally {
-    state.running = false;
+  } else {
+    throw new Error("Incomplete FotMob job: " + terminalStatus);
   }
 }
 
@@ -104,79 +73,73 @@ export async function waitForIngestionJobTerminal(
   return "timeout";
 }
 
-function nextDailyRun() {
-  const { hour, minute } = parseDailySyncTime(process.env.MACHETE_DAILY_SYNC_TIME ?? DEFAULT_SYNC_TIME);
-  const timeZone = process.env.MACHETE_DAILY_SYNC_TIMEZONE ?? DEFAULT_TIME_ZONE;
-  const now = new Date();
-  const nowParts = getZonedParts(now, timeZone);
-  let target = zonedDateTimeToUtc(nowParts.year, nowParts.month, nowParts.day, hour, minute, 0, timeZone);
+/** Moscow uses UTC+03 year-round. No startup catch-up on a release or restart. */
+export function nextFootballRun(now: Date) {
+  const runAt = new Date(now);
+  runAt.setUTCHours(4, 0, 0, 0);
+  if (+runAt <= +now) runAt.setUTCDate(runAt.getUTCDate() + 1);
+  return { runAt, delayMs: +runAt - +now, label: runAt.toISOString().slice(0, 10) + " 07:00 Europe/Moscow" };
+}
 
-  if (target.getTime() <= now.getTime()) {
-    target = zonedDateTimeToUtc(nowParts.year, nowParts.month, nowParts.day + 1, hour, minute, 0, timeZone);
+export type DailyStage = readonly [name: string, run: () => Promise<unknown>];
+export async function runDailyStages(stages: readonly DailyStage[]) {
+  const failed: string[] = [];
+  for (const [name, run] of stages) {
+    const start = performance.now();
+    try {
+      const result = await run();
+      if (result === false || result === null) throw new Error("Stage did not complete");
+    } catch (error) {
+      failed.push(name);
+      logger.error("Daily football stage failed.", { name, error });
+    } finally {
+      logger.info("Daily football stage ended.", {
+        name, durationMs: Math.round(performance.now() - start), rss: process.memoryUsage.rss(), failed: failed.includes(name)
+      });
+    }
   }
-
-  return {
-    delayMs: target.getTime() - now.getTime(),
-    label: `${formatZonedDate(target, timeZone)} ${pad(hour)}:${pad(minute)} ${timeZone}`
-  };
+  return failed;
 }
 
-function parseDailySyncTime(value: string) {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(value);
-  if (!match) return { hour: 3, minute: 0 };
-
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  if (hour > 23 || minute > 59) return { hour: 3, minute: 0 };
-
-  return { hour, minute };
-}
-
-function zonedDateTimeToUtc(year: number, month: number, day: number, hour: number, minute: number, second: number, timeZone: string) {
-  let utc = Date.UTC(year, month - 1, day, hour, minute, second);
-
-  for (let index = 0; index < 2; index += 1) {
-    utc = Date.UTC(year, month - 1, day, hour, minute, second) - getTimeZoneOffsetMs(new Date(utc), timeZone);
+async function runDailyFootball(label: string) {
+  const env = process.env;
+  const stages: DailyStage[] = [["statistics", () => ingestDailyStats(label)]];
+  // Never publish prices for an unfinished or failed statistical import.
+  const statistics = await runDailyStages(stages);
+  if (statistics.length) return;
+  stages.length = 0;
+  if (env.SPORTS_RU_FANTASY_SYNC_ENABLED !== "false") {
+    stages.push(["sports-prices", async () => {
+      const result = await runSportsRuFantasySyncNow("post-fotmob");
+      return result.started && !result.failed;
+    }]);
   }
-
-  return new Date(utc);
-}
-
-function getTimeZoneOffsetMs(date: Date, timeZone: string) {
-  const parts = getZonedParts(date, timeZone);
-  const zonedAsUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
-  return zonedAsUtc - date.getTime();
-}
-
-function getZonedParts(date: Date, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-    minute: "2-digit",
-    month: "2-digit",
-    second: "2-digit",
-    timeZone,
-    year: "numeric"
-  }).formatToParts(date);
-
-  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
-
-  return {
-    year: value("year"),
-    month: value("month"),
-    day: value("day"),
-    hour: value("hour"),
-    minute: value("minute"),
-    second: value("second")
-  };
-}
-
-function formatZonedDate(date: Date, timeZone: string) {
-  const parts = getZonedParts(date, timeZone);
-  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
-}
-
-function pad(value: number) {
-  return String(value).padStart(2, "0");
+  stages.push(
+    ["foontasy", async () => (await import("./foontasy-forecast-scheduler")).runDailyFoontasyForecasts()],
+    ["sportlab", async () => (await import("./sportlab-fun-scheduler")).runDailySportLabFun()]
+  );
+  if (env.SPORTS_RU_FANTASY_SYNC_ENABLED !== "false" && env.SPORTS_RU_SQUAD_SYNC_ENABLED !== "false")
+    stages.push(["squads", async () => (await import("./sports-ru-squad-snapshot-scheduler")).runSportsRuSquadSnapshotSyncNow("interval")]);
+  if ((await import("./sports-trends/config")).sportsTrendsEnabled())
+    stages.push(["trends", async () => (await import("./sports-trends/scheduler")).runSportsTrendsNow("interval")]);
+  const failed = await runDailyStages(stages);
+  // Read calendars after both imports. Freeze the window once, including across midnight.
+  const scopes = await loadActiveFantasySourceScopes(prisma);
+  const leagues = await upcomingFootballLeagues(prisma, scopes);
+  const selected = new Set(leagues.map(leagueKey));
+  logger.info("Daily football schedule.", { selected: [...selected], skipped: scopes.map(leagueKey).filter(key => !selected.has(key)) });
+  for (const league of leagues) {
+    const key = leagueKey(league);
+    const tasks: DailyStage[] = [];
+    if (env.FANTASY_MODEL_FORECAST_SYNC_ENABLED !== "false") tasks.push([key + "/model", async () =>
+      (await import("./fantasy-model-forecast-scheduler")).runFantasyModelForecastSyncNow(key)]);
+    if (env.FANTASY_PLAYER_POOL_SNAPSHOT_ENABLED !== "false") tasks.push([key + "/pool", async () =>
+      (await import("./fantasy-player-pool-snapshot-scheduler")).runFantasyPlayerPoolSnapshotRefreshNow("SCHEDULED", league)]);
+    tasks.push([key + "/quality", async () => (await import("./data-quality-audit-scheduler")).runDailyQualityAudit(label, league)]);
+    failed.push(...await runDailyStages(tasks));
+  }
+  if (env.SQUAD_PLANNING_SNAPSHOT_ENABLED !== "false" && selected.size)
+    failed.push(...await runDailyStages([["plans", async () =>
+      (await import("./squad-planning-snapshot-scheduler")).runSquadPlanningSnapshotSyncNow("scheduled", selected)]]));
+  logger.info("Daily football pipeline ended.", { label, failed });
 }

@@ -19,7 +19,6 @@ export const SQUAD_PLANNING_SNAPSHOT_RETRY_DELAY_MS = 30 * 1_000;
 const CAPTURE_RETRY_DELAY_MS = SQUAD_PLANNING_SNAPSHOT_RETRY_DELAY_MS;
 const CAPTURE_GRACE_MS = 15 * 60 * 1_000;
 const SCHEDULE_LOOKAHEAD_MS = 60 * 24 * 60 * 60 * 1_000;
-const CAPTURE_CONCURRENCY = 4;
 const MAX_CAPTURES_PER_SYNC = 32;
 
 export const SQUAD_PLANNING_SNAPSHOT_STATUS_PENDING = "PENDING";
@@ -219,7 +218,8 @@ function withinSnapshotHorizon(firstKickoffAt: Date, now: Date) {
 
 async function planSquadPlanningSnapshotSchedule(
   prisma: PrismaClient,
-  now: Date
+  now: Date,
+  selected?: Set<string>
 ): Promise<Pick<SquadPlanningSyncResult, "scopes" | "created" | "updated">> {
   const leagues = await loadCurrentFantasyLeagueSeasons(prisma);
   let created = 0;
@@ -227,6 +227,7 @@ async function planSquadPlanningSnapshotSchedule(
   let scopes = 0;
 
   for (const league of leagues) {
+    if (selected && !selected.has(String(league.leagueId) + ":" + league.season)) continue;
     const providers = await resolveSquadPlanningProviders(prisma, league);
     if (providers.length === 0) continue;
 
@@ -314,30 +315,31 @@ export function squadPlanningPayloadHash(players: readonly FantasyPlannerPlayer[
 
 async function captureDueSquadPlanningSnapshots(
   prisma: PrismaClient,
-  now: Date
+  now: Date,
+  selected?: Set<string>
 ): Promise<Pick<SquadPlanningSyncResult, "due" | "captured" | "failed">> {
+  // Daily capture covers kickoffs until tomorrow's pass. Manual captures
+  // retain the previous exact deadline check.
+  const dueBy = selected ? new Date(+now + 86_400_000) : now;
   const candidates = await prisma.squadPlanningSnapshot.findMany({
     where: {
       status: SQUAD_PLANNING_SNAPSHOT_STATUS_PENDING,
-      dueAt: { lte: now },
+      dueAt: { lte: dueBy },
+      ...(selected ? { firstKickoffAt: { gte: new Date(+now - CAPTURE_GRACE_MS) } } : {}),
       OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }]
     },
     orderBy: { dueAt: "asc" },
     take: MAX_CAPTURES_PER_SYNC
   });
-  const due = candidates.filter((snapshot) => isCapturableSquadPlanningSnapshot(snapshot, now));
+  const due = candidates.filter((snapshot) => isCapturableSquadPlanningSnapshot(snapshot, dueBy));
   let captured = 0;
   let failed = 0;
 
-  // Many leagues share the same first kickoff slot, so captures run in
-  // parallel batches to finish well inside the one-minute pre-kickoff window.
-  for (let index = 0; index < due.length; index += CAPTURE_CONCURRENCY) {
-    const batch = due.slice(index, index + CAPTURE_CONCURRENCY);
-    const results = await Promise.all(batch.map((snapshot) => captureSnapshot(prisma, snapshot, now)));
-    for (const result of results) {
-      if (result === "captured") captured += 1;
-      else failed += 1;
-    }
+  for (const snapshot of due) {
+    if (selected && !selected.has(String(snapshot.leagueId) + ":" + snapshot.season)) continue;
+    const result = await captureSnapshot(prisma, snapshot, now);
+    if (result === "captured") captured += 1;
+    else failed += 1;
   }
 
   return { due: due.length, captured, failed };
@@ -381,14 +383,12 @@ async function captureSnapshot(
       isCurrent: leagueSeason.isCurrent,
       updatedAt: leagueSeason.updatedAt
     };
-    const players = await loadCachedFantasySquadPlayerPool(
-      prisma,
-      SQUAD_PLANNING_SNAPSHOT_SYSTEM_USER_ID,
-      league,
-      defaultFantasyHistorySettings,
-      snapshot.provider,
-      snapshot.contestId ?? undefined
-    );
+    const players = snapshot.provider === "SPORTS_RU" && snapshot.contestId
+      ? await dailyPlanningPlayers(prisma, snapshot.contestId, league, now)
+      : await loadCachedFantasySquadPlayerPool(
+          prisma, SQUAD_PLANNING_SNAPSHOT_SYSTEM_USER_ID, league,
+          defaultFantasyHistorySettings, snapshot.provider, snapshot.contestId ?? undefined
+        );
     if (!players || players.length === 0) throw new Error("The planner returned an empty player pool.");
     const payloadHash = squadPlanningPayloadHash(players);
     // Prisma JSON input rejects Date instances; the DTO already carries dates
@@ -423,10 +423,24 @@ async function captureSnapshot(
 
 export async function syncSquadPlanningSnapshots(
   prisma: PrismaClient,
-  options: { now?: Date } = {}
+  options: { now?: Date; selected?: Set<string> } = {}
 ): Promise<SquadPlanningSyncResult> {
   const now = options.now ?? new Date();
-  const plan = await planSquadPlanningSnapshotSchedule(prisma, now);
-  const capture = await captureDueSquadPlanningSnapshots(prisma, now);
+  const plan = await planSquadPlanningSnapshotSchedule(prisma, now, options.selected);
+  const capture = await captureDueSquadPlanningSnapshots(prisma, now, options.selected);
   return { ...plan, ...capture };
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+async function dailyPlanningPlayers(prisma: PrismaClient, contestId: string, league: SharedLeagueSeasonOption, now: Date) {
+  const { latestFantasyPlayerPoolSnapshot, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI } = await import("./fantasy-player-pool-snapshots");
+  const { loadSquadXi } = await import("./squad-xi-read");
+  const { applySquadXi } = await import("./squad-xi");
+  const pool = await latestFantasyPlayerPoolSnapshot(prisma, { contestId, variant: FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI });
+  if (!pool || +now - +pool.calculatedAt > 26 * 3_600_000) throw new Error("Missing current daily player pool");
+  const rows = await prisma.fantasyPlayerPoolSnapshotPlayer.findMany({
+    where: { snapshotId: pool.id }, select: { payload: true }, orderBy: { playerId: "asc" }
+  });
+  if (rows.length !== pool.playersCount) throw new Error("Incomplete daily player pool");
+  return applySquadXi(rows.map(row => row.payload as unknown as FantasyPlannerPlayer), await loadSquadXi(prisma, league), +now);
 }

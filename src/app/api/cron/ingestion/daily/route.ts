@@ -14,7 +14,7 @@ export const GET = withApiHandler(async (request: Request) => {
     return NextResponse.json(
       {
         ...result,
-        schedule: "03:00 Europe/Moscow",
+        schedule: "07:00 Europe/Moscow",
         mode: "incremental_update"
       },
       { status: result.started ? 202 : 200 }

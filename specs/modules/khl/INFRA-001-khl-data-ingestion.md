@@ -49,7 +49,7 @@ The archive of the previous season is supplemented by the official KHL match pro
 | FP history, exact time, G/A/+−/PIM, ownership %, week calendar | Sports.ru `/fantasy/hockey/player/info/107/{playerId}.html` | HTML parser with version. Previous season reviewed `?s=1317639`; do not confuse season ID with tournament ID |
 | Matches, teams, line-ups of completed matches, goals/assists, deletions, starting six | `https://khl.api.webcaster.pro/api/khl_mobile/data.json`, `events_v2.json`, `event_v2.json` | Mobile backend does not promise a public SLA. stage_id=407 corresponds to khl_id=1436 in the check 6 September; compare seasons separately |
 | TOI/PP TOI/PK TOI, смены, броски, блоки, SV/GA | Протоколы khl.ru `/game/{season}/{match}/protocol/` | Публичный REST, используемый страницей протокола, проверен с production 20 сентября; HTTP-клиент curl_cffi, без браузера. Анонимное чтение по запросу пользователя; коммерческая лицензия не заявляется |
-| Injuries | Section “Injured” of club applications khl.ru | Not a complete register of all injuries. Disappearance from the list does not in itself prove readiness to play |
+| Injuries | Once at 05:00 Europe/Moscow | Not a complete register of all injuries. Disappearance from the list does not in itself prove readiness to play |
 | Ready xG | Separately selected supplier: KHL/Wisesport or other with verified KHL | The existence of the indicator is confirmed; automatic upload not found. Mandatory dependency XG-01 below |
 | Odds | Fonbet | Separate hockey adapter according to INFRA-003 |
 | Future start of the goalkeeper, PP1/PP2, full links | Until a reliable automatic source is confirmed | Fact, forecast and unknown are separate; played does not prove starter |
@@ -122,7 +122,7 @@ State is persisted before ingestion begins and after it ends. One checkpoint per
 
 ## Sports fantasy-week reconciliation {#fantasy-weeks}
 
-The hourly cycle reads one identity-checked current Sports card per active club, independently of the player-history cache: at most 32 clubs, sequential requests, 20-second request timeout and 2 MiB per response. A leased job bounds the complete pass to two minutes. HTML is discarded after parsing; only normalized observations and correction evidence survive.
+The 05:00 Europe/Moscow daily cycle reads one identity-checked current Sports card per active club, independently of the player-history cache: at most 32 clubs, sequential requests, 20-second request timeout and 2 MiB per response. A leased job bounds the complete pass to two minutes. HTML is discarded after parsing; only normalized observations and correction evidence survive.
 
 Match identity requires the official season, Moscow date, both mapped clubs and home/away, with exactly one matching official match. A week assignment is created or corrected only when fresh observations from both clubs agree on the same positive provider week number. Missing, ambiguous, stale or disagreeing observations preserve the last-good assignment and remain visible as deferred. Existing verified week assignments are protected. Observed week numbers do not prove exact week boundaries: starts/ends/timezone and verified readiness are never inferred from weekdays or match times.
 
@@ -136,11 +136,11 @@ The initial settings below are limited budgets for the pilot, adjusted according
 
 | Object | Schedule / TTL | Old data |
 |---|---|---|
-| Catalog/prices | Every 15 min; every 60 s in the window −60 min…unlocking matches | To save the transfer scenario price ≤5 min, lock ≤60 s; otherwise require background update |
-| Calendar | Every 60 min, next 48 hours every 5 min | Changing the date/status immediately invalidates plans; overdue >2 h blocks new recommendations |
-| Match Statistics/FP | After completion, re-+1 h, +24 h, +72 h; rolling reconciliation of the last 7 days | Early result provisional; the original official FP and calculation are stored separately |
+| Catalog/prices | Once at 05:00 Europe/Moscow | To save the transfer scenario price ≤5 min, lock ≤60 s; otherwise require background update |
+| Calendar | Once at 05:00 Europe/Moscow | Changing the date/status immediately invalidates plans; overdue >2 h blocks new recommendations |
+| Match Statistics/FP | Once at 05:00 Europe/Moscow | Early result provisional; the original official FP and calculation are stored separately |
 | Card history | Changed/played players; full catalog once a day | Do not pump cards 694 every minute |
-| Injuries | Every 60 min, before matches according to permissible limits | >2 h stale; “not on the list” not “healthy” |
+| Injuries | Once at 05:00 Europe/Moscow | >2 h stale; “not on the list” not “healthy” |
 | xG | According to the agreed supplier schedule, re-verification of corrections | Unavailability does not turn into 0; save the last fact with prescription |
 | Read model | Set version; cache TTL up to 5 min, invalidation according to revisions | UI reads the last complete published set with status |
 
@@ -154,7 +154,7 @@ Idempotent repeat does not change the number of entity/price revisions; a new re
 
 ### Implemented limited history launch
 
-`KHL_STATS_SYNC_ENABLED=true`, together with general sync, includes only workers. Every 60 seconds after the previous batch, a maximum of 20 cards are processed, sequentially with a pause of 300 ms, timeout 20 s and a size of up to 2 MiB. Each player's checkpoint allows a partially completed import to continue. Cards are updated when the price changes or the last completed match of the club and at least once a day. The calendar is updated once every hour in the range −13/+28 days. Exact correction intervals +1/+24/+72 and full seasonal backfill remain requirements above, and not the stated readiness of this partial launch.
+The systemd timer owns the daily catalogue, statistics, history, injury and EP pass. The worker only polls bookmaker odds under the original provider TTL and backoff. Odds revisions are independent from the daily contest publication. Transfer quotes and lock checks retain their original safety windows.
 
 The initial loading is continued by the same fenced coordinator: `node scripts/khl-runner.cjs statistics CONTEST --all` in the worker image; limit 100 batches per launch. HTML is not saved in the runtime cache, normalized changes are versioned, replay preserves the number of revisions. Limited source coverage/checkpoints save the number of processed profiles and quarantine. History outside the already loaded calendar is not published until it is expanded.
 

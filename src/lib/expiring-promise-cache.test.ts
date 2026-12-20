@@ -103,3 +103,15 @@ test("expiring promise cache reports hit, miss, build, byte and entry metrics", 
   assert.equal(metrics.entries, 1);
   assert.ok(metrics.buildMs >= 0);
 });
+
+test("idle cache frees memory without a second lookup, even after key replacement", async () => {
+  const cache = new ExpiringPromiseCache<string, string>({ maxEntries: 1, estimateBytes: s => s.length });
+  await cache.getOrCreate("a", 5, async () => "old");
+  cache.clear();
+  await cache.getOrCreate("a", 15, async () => "new");
+  assert.equal(cache.bytes, 3);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(cache.size, 0);
+  assert.equal(cache.bytes, 0);
+  assert.equal(cache.getMetrics().expirations, 1);
+});

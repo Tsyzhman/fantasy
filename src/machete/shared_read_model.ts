@@ -1142,22 +1142,14 @@ async function loadRecentClubPlayerHistory(
       }
     }) as Promise<SharedClubMembershipRow[]>
   );
-  const allowedPairs = new Set(
-    memberships
-      .filter(isClubRosterMembership)
-      .map((row) => teamPlayerKey(row.teamId, row.playerId))
-  );
-  const teamNameById = new Map(
-    memberships
-      .filter(isClubRosterMembership)
-      .map((row) => [String(row.teamId), row.team.name] as const)
-  );
   const clubMemberships = memberships.filter(isClubRosterMembership);
+  const allowedPairs = new Set(clubMemberships.map(row => teamPlayerKey(row.teamId, row.playerId)));
+  const teamNameById = new Map(clubMemberships.map(row => [String(row.teamId), row.team.name] as const));
   const clubTeamIds = uniqueBigints(clubMemberships.map((row) => row.teamId));
   if (supportsRawQueries(prisma)) {
     const bounded = await loadBoundedRecentClubHistory(
       prisma,
-      playerIds,
+      clubMemberships,
       leagueIds,
       allowedPairs,
       currentTeamsByPlayer
@@ -1216,11 +1208,18 @@ type RawRecentClubStat = Awaited<ReturnType<typeof loadStatsForMatchIds>>[number
 
 async function loadBoundedRecentClubHistory(
   prisma: PrismaClient,
-  playerIds: bigint[],
+  memberships: SharedClubMembershipRow[],
   leagueIds: bigint[],
   allowedPairs: Set<string>,
   currentTeamsByPlayer: Map<string, Set<string>>
 ) {
+  const eligible = new Map(memberships
+    .filter(row => !currentTeamsByPlayer.get(String(row.playerId))?.has(String(row.teamId)))
+    .map(row => [teamPlayerKey(row.teamId, row.playerId), row]));
+  if (!eligible.size) return { stats: [], matchRefsByTeamId: new Map<string, SharedTeamMatchRef[]>() };
+  const pairs = Prisma.join([...eligible.values()].map(row =>
+    Prisma.sql`(${row.playerId}::bigint, ${row.teamId}::bigint)`
+  ));
   const leagueFilter = leagueIds.length > 0
     ? Prisma.sql`AND match_row."league_id" IN (${Prisma.join(leagueIds)})`
     : Prisma.sql``;
@@ -1230,11 +1229,10 @@ async function loadBoundedRecentClubHistory(
       stats."team_id" AS "teamId",
       match_row."match_date" AS "latestMatchDate",
       match_row."season" AS "season"
-    FROM "match_player_stats" stats
+    FROM (VALUES ${pairs}) AS eligible("player_id", "team_id")
+    JOIN "match_player_stats" stats USING ("player_id", "team_id")
     INNER JOIN "matches" match_row ON match_row."id" = stats."match_id"
-    WHERE stats."player_id" IN (${Prisma.join(playerIds)})
-      AND stats."team_id" IS NOT NULL
-      AND match_row."finished" = TRUE
+    WHERE match_row."finished" = TRUE
       AND match_row."cancelled" = FALSE
       AND match_row."match_date" IS NOT NULL
       AND match_row."status" IS DISTINCT FROM 'SEASON_AGGREGATE'

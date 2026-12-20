@@ -2,7 +2,6 @@
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { prisma } from "@/lib/db";
 export async function storeKhlRaw(db: PrismaClient, input: { provider: string; scope: string; parserVersion: string; raw: Buffer; now: Date }) {
   if (input.raw.byteLength > 20 * 1024 * 1024) throw new Error("PAYLOAD_TOO_LARGE");
   const compressed = gzipSync(input.raw);
@@ -52,17 +51,4 @@ export async function pruneKhl(db: PrismaClient, now: Date, options: { batchSize
     }
   }
   return counts;
-}
-
-let retentionStarted = false;
-/** Hourly physical cleanup; logical expiry is enforced by every reader. */
-export function startKhlRetentionScheduler() {
-  if (retentionStarted) return;
-  retentionStarted = true;
-  const tick = async () => {
-    try { await pruneKhl(prisma, new Date()); }
-    catch (error) { console.error("KHL retention failed", error); }
-    finally { setTimeout(() => { void tick(); }, 60 * 60_000).unref(); }
-  };
-  setTimeout(() => { void tick(); }, 60_000).unref();
 }

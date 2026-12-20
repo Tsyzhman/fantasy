@@ -4,6 +4,8 @@ import type { PrismaClient } from "@prisma/client";
 import { ExpiringPromiseCache } from "@/lib/expiring-promise-cache";
 import { createLogger } from "@/lib/logger";
 import type { SharedPlayerRowsScope } from "./shared_read_model";
+import { applySquadXi } from "./squad-xi";
+import { loadSquadXi } from "./squad-xi-read";
 import { withSquadSorareStartChances } from "./sorareinside-start-chances";
 import type { FantasyPlannerPlayer } from "./squad_logic";
 
@@ -19,7 +21,9 @@ const clubStartHistoryCache = new ExpiringPromiseCache<string, Map<string, Squad
 export async function withSquadStartEvidence(db: PrismaClient, scope: SharedPlayerRowsScope, players: FantasyPlannerPlayer[]) {
   const hasRplPlayers = scope.leagueId === 63n && players.some(player => player.priceSource === "SPORTS_RU" && !player.isProviderPlaceholder);
   const [withSorare, history] = await Promise.all([
-    withSquadSorareStartChances(db, scope, players),
+    players.some(p => p.priceSource === "SPORTS_RU" && !p.isProviderPlaceholder)
+      ? loadSquadXi(db, scope).then(update => applySquadXi(players, update))
+      : withSquadSorareStartChances(db, scope, players),
     hasRplPlayers
       ? clubStartHistoryCache.getOrCreate(scope.season, 5 * 60_000, () => readClubStartHistory(db, scope).catch(error => {
           logger.warn("Club start history could not be loaded.", { ...scope, error });

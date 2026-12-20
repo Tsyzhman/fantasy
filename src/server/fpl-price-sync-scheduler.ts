@@ -5,9 +5,9 @@ import { FplPublicClient } from "@/lib/providers/fpl";
 import { syncFplPrices, type FplPriceSyncResult } from "./fpl-price-sync";
 import { syncRecentFplOfficialScores } from "./fpl-official-score-sync";
 
-export const FPL_SCHEDULE_TIME_ZONE = "Europe/London";
-export const FPL_SCHEDULE_MINUTE = 1;
-export const FPL_SCHEDULE_HOURS = [0, 12] as const;
+export const FPL_SCHEDULE_TIME_ZONE = "Europe/Moscow";
+export const FPL_SCHEDULE_MINUTE = 0;
+export const FPL_SCHEDULE_HOURS = [7] as const;
 const logger = createLogger("fpl:price-scheduler");
 
 type SchedulerState = {
@@ -26,11 +26,7 @@ export function startFplPriceSyncScheduler() {
   if (state.started) return;
   state.started = true;
   globalForScheduler.fplPriceSyncScheduler = state;
-  void runFplPriceSyncNow("STARTUP").finally(() => scheduleNextFplPriceSync(state));
-  logger.info("Started FPL price scheduler with startup catch-up.", {
-    timezone: FPL_SCHEDULE_TIME_ZONE,
-    runs: FPL_SCHEDULE_HOURS.map((hour) => `${String(hour).padStart(2, "0")}:01`)
-  });
+  scheduleNextFplPriceSync(state);
 }
 
 export async function runFplPriceSyncNow(trigger: "STARTUP" | "SCHEDULED" | "MANUAL"): Promise<{

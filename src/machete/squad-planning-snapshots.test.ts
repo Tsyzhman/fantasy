@@ -14,8 +14,10 @@ import type { SquadPlanningScheduleMatch } from "./squad_planning_snapshots";
 
 const instrumentationSource = readFileSync(new URL("../instrumentation.ts", import.meta.url), "utf8");
 
-test("Squad planning snapshot scheduler starts with the server", () => {
-  assert.match(instrumentationSource, /startSquadPlanningSnapshotScheduler/);
+test("Squad planning snapshot runs in the morning pipeline only", () => {
+  assert.doesNotMatch(instrumentationSource, /startSquadPlanningSnapshotScheduler/);
+  const daily = readFileSync(new URL("../server/machete-daily-sync.ts", import.meta.url), "utf8");
+  assert.match(daily, /runSquadPlanningSnapshotSyncNow/);
 });
 
 function match(overrides: Partial<SquadPlanningScheduleMatch> = {}): SquadPlanningScheduleMatch {

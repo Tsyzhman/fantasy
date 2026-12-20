@@ -14,7 +14,6 @@ import {
 import { activeFantasyScope } from "./fantasy-source-registry";
 
 const SYNC_LEAD_TIME_MS = 10 * 60 * 60 * 1_000;
-const CHECK_INTERVAL_MS = 30 * 60 * 1_000;
 const logger = createLogger("foontasy:scheduler");
 
 type SchedulerState = {
@@ -37,7 +36,7 @@ const globalForScheduler = globalThis as unknown as {
   foontasyForecastScheduler?: SchedulerState;
 };
 
-export function startFoontasyForecastScheduler() {
+export async function runDailyFoontasyForecasts() {
   if (process.env.FOONTASY_SYNC_ENABLED !== "true") return;
   let credentials: FoontasySyncConfig;
   try {
@@ -51,18 +50,8 @@ export function startFoontasyForecastScheduler() {
   }
 
   const state = globalForScheduler.foontasyForecastScheduler ?? { running: false, started: false };
-  if (state.started) return;
-  state.started = true;
   globalForScheduler.foontasyForecastScheduler = state;
-
-  async function run() {
-    try {
-      await runScheduledFoontasyPass(state, credentials);
-    } finally {
-      setTimeout(run, CHECK_INTERVAL_MS).unref();
-    }
-  }
-  setTimeout(run, 20_000).unref();
+  await runScheduledFoontasyPass(state, credentials);
 }
 
 export function activeScheduledFoontasyScopes(scopes: readonly FoontasySyncScope[], now: Date) {
@@ -92,7 +81,9 @@ async function runScheduledFoontasyPass(state: SchedulerState, credentials: Foon
           logger.info("Foontasy has no open Sports.ru tour to import.", fields);
           continue;
         }
-        if (!foontasyImportDue(target.tour, target.fetchedAt, now)) {
+        const slot = new Date(now);
+        slot.setUTCHours(4, 0, 0, 0);
+        if (target.fetchedAt && target.fetchedAt >= slot && !foontasyImportDue(target.tour, target.fetchedAt, now)) {
           counts.current++;
           logger.info("Foontasy already has a forecast for the open Sports.ru tour.", { ...fields, tourId: target.tour.tourId });
           continue;

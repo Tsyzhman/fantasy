@@ -80,21 +80,21 @@ export default async function FantasySquadPage({ searchParams, mode }: FantasySq
         provider
       )
     : null;
-  const freshness = selectedLeague
-    ? await mergeSquadDataFreshness(selectedLeague, data?.dataFreshness)
-    : null;
-  const sportsRuSquadStatus = selectedLeague && provider !== "FPL"
-    ? await loadSportsRuSquadSnapshotStatus(prisma, {
-        userId: user.id,
-        leagueId: selectedLeague.leagueId,
-        season: selectedLeague.season
-      })
-    : null;
+  const [freshness, sportsRuSquadStatus, selectedPlayers] = await Promise.all([
+    selectedLeague ? mergeSquadDataFreshness(selectedLeague, data?.dataFreshness) : null,
+    selectedLeague && provider !== "FPL"
+      ? loadSportsRuSquadSnapshotStatus(prisma, {
+          userId: user.id,
+          leagueId: selectedLeague.leagueId,
+          season: selectedLeague.season
+        })
+      : null,
+    // @spec spec://modules/machete/INFRA-004-sorareinside-starters#starting-chances
+    selectedLeague && data ? withSquadStartEvidence(prisma, selectedLeague,
+      initialSquadPlayers(data.players, data.squad.roundPlans.flatMap(plan => plan.selections))) : []
+  ]);
   const transferSuggestionsBlockedByReadiness = data ? plannerReadinessBlocksTransferSuggestions(data.readiness) : true;
   const inputStatus = data && transferSuggestionsBlockedByReadiness ? plannerInputStatus(data.readiness) : null;
-  // @spec spec://modules/machete/INFRA-004-sorareinside-starters#starting-chances
-  const selectedPlayers = selectedLeague && data ? await withSquadStartEvidence(prisma, selectedLeague,
-    initialSquadPlayers(data.players, data.squad.roundPlans.flatMap(plan => plan.selections))) : [];
   const leagueHistoryParams = new URLSearchParams();
   applyFantasyHistorySearchParams(leagueHistoryParams, historySettings);
 

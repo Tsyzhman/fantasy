@@ -1,3 +1,4 @@
+import { dailyForecastWindow } from "@/khl/daily-forecast";
 /** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#transactions */
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { apiError } from "@/lib/api-handler";
@@ -34,7 +35,7 @@ export async function createTransferPreview(db: PrismaClient, userId: string, sq
     if (structural.length) throw apiError("INVALID_ROSTER", structural.join(", "), 422);
     const baselineHash = contentHash({ revision: squad.revision, bank: squad.bankUnits, entries: squad.entries.map(e => e.fantasyPlayerId) });
     if (body.baselineHash !== undefined && body.baselineHash !== baselineHash) throw apiError("BASELINE_STALE", "Baseline изменился", 409);
-    const forecast = await tx.khlForecastRevision.findFirst({ where: { contestId, dataRevision: contest.revision, status: "PUBLISHED", asOf: { lte: now, gte: new Date(now.getTime() - 3600000) } }, orderBy: { asOf: "desc" }, include: { players: { where: { playerId: { in: candidates.flatMap(p => p.playerId ? [p.playerId] : []) } }, take: 40000 } } });
+    const forecast = await tx.khlForecastRevision.findFirst({ where: { contestId, dataRevision: contest.revision, status: "PUBLISHED", asOf: dailyForecastWindow(now) }, orderBy: { asOf: "desc" }, include: { players: { where: { playerId: { in: candidates.flatMap(p => p.playerId ? [p.playerId] : []) } }, take: 40000 } } });
     const ep = week.endsAt && contest.calendarComplete ? intervalPlanEp({ owned: squad.entries.map(e => e.fantasyPlayerId), steps: steps.map(s => ({ ...s, at: now.getTime() })), games: pool.flatMap(p => p.fixtures.map(f => ({ playerId: p.id, matchId: f.id, startsAt: Date.parse(f.startsAt), status: f.status, ep: forecast?.players.find(v => v.playerId === p.playerId && v.matchId === f.id)?.expectedPoints ?? null }))), asOf: now.getTime(), horizonEnd: week.endsAt.getTime() }) : { baseline: null, planned: null, gain: null, reason: "CALENDAR_INCOMPLETE" };
     const violations = [...preview.violations, ...(!baselineVerified ? ["PROVIDER_BASELINE_UNVERIFIED"] : []), ...(!contest.calendarComplete ? ["CALENDAR_INCOMPLETE"] : []), ...(!week.verified ? ["WEEK_BOUNDARY_UNVERIFIED"] : [])];
     const result = { entries: preview.players.map(p => ({ id: p.id, keepForOptimizer: squad.entries.find(e => e.fantasyPlayerId === p.id)?.keepForOptimizer ?? false })), bankUnits: preview.bank, violations, ep, externalExecuted: false, eligibility: violations.length ? "CONDITIONAL" : "LOCAL_PLAN" };

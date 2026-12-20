@@ -1,3 +1,5 @@
+import { applySquadXi } from "@/machete/squad-xi";
+import { loadSquadXi } from "@/machete/squad-xi-read";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
 import {
@@ -315,7 +317,8 @@ async function buildOneReport(
   if (series && !altAllowed) degradedNotes.push("личная формула ALT: показан только календарь и XI");
 
   const priceByPlayer = new Map(prices.map((row) => [String(row.playerId), row]));
-  const poolByPlayer = new Map(pool.players.map((player) => [player.playerId, player]));
+  const visiblePool = applySquadXi(pool.players, await loadSquadXi(prisma, input.contest));
+  const poolByPlayer = new Map(visiblePool.map((player) => [player.playerId, player]));
   const xiByPlayer = new Map(xiRows.map((row) => [String(row.playerId), row]));
   const metadataByTeam = new Map(teamRows.map((row) => [String(row.teamId), row.metadata]));
 

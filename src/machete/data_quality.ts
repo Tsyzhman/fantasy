@@ -49,7 +49,7 @@ export type DataQualityThresholds = {
 export function evaluateFantasyDataQuality(
   candidates: ForecastCoverageCandidate[],
   matches: MatchDataCoverageInput[],
-  statRows: BasicPlayerStatInput[],
+  statRows: BasicPlayerStatInput[] | StatCoverage,
   thresholds: DataQualityThresholds = {}
 ) {
   const coverageThreshold = nonNegativePercent(thresholds.coveragePercent, 98);
@@ -61,13 +61,15 @@ export function evaluateFantasyDataQuality(
   const forecastsAvailable = forecastEvaluations.filter((candidate) => candidate.missing.length === 0).length;
   const playersWithBasicStats = candidates.filter((candidate) => candidate.hasBasicStats).length;
   const matchesWithPlayerStats = matches.filter((match) => match.hasPlayerStats).length;
-  const completeStatRows = statRows.filter(isBasicPlayerStatComplete).length;
+  const coverage = statRows instanceof StatCoverage ? statRows : new StatCoverage();
+  if (Array.isArray(statRows)) for (const row of statRows) coverage.add(row);
+  const completeStatRows = coverage.complete;
   const matchLatencies = matches.map((match) => promotionLatency(match, maximumPromotionLatencyHours));
   const timelyMatches = matchLatencies.filter((match) => match.timely).length;
   const forecastCoveragePercent = percentage(forecastsAvailable, candidates.length);
   const playerDataCoveragePercent = percentage(playersWithBasicStats, candidates.length);
   const matchDataCoveragePercent = percentage(matchesWithPlayerStats, matches.length);
-  const statRowCoveragePercent = percentage(completeStatRows, statRows.length);
+  const statRowCoveragePercent = percentage(completeStatRows, coverage.total);
   const promotionLatencyCoveragePercent = percentage(timelyMatches, matches.length);
   const gateChecks = {
     forecastCoverage: forecastCoveragePercent >= coverageThreshold,
@@ -118,10 +120,10 @@ export function evaluateFantasyDataQuality(
       latencyFailures: matchLatencies.filter((match) => !match.timely)
     },
     statRows: {
-      total: statRows.length,
+      total: coverage.total,
       complete: completeStatRows,
       coveragePercent: statRowCoveragePercent,
-      fieldAvailabilityPercent: fieldAvailability(statRows)
+      fieldAvailabilityPercent: coverage.fieldAvailability()
     },
     betaGate: {
       checks: gateChecks,
@@ -189,8 +191,7 @@ function promotionLatency(match: MatchDataCoverageInput, maximumHours: number) {
   };
 }
 
-function fieldAvailability(rows: BasicPlayerStatInput[]) {
-  const keys: Array<keyof BasicPlayerStatInput> = [
+const coverageKeys: Array<keyof BasicPlayerStatInput> = [
     "position",
     "minutes",
     "rating",
@@ -208,7 +209,27 @@ function fieldAvailability(rows: BasicPlayerStatInput[]) {
     "saves",
     "goalsConceded"
   ];
-  return Object.fromEntries(keys.map((key) => [key, percentage(rows.filter((row) => row[key] !== null && row[key] !== undefined).length, rows.length)]));
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+export class StatCoverage {
+  total = 0;
+  complete = 0;
+  private available = coverageKeys.map(() => 0);
+
+  add(row: BasicPlayerStatInput) {
+    this.total++;
+    const complete = isBasicPlayerStatComplete(row);
+    if (complete) this.complete++;
+    for (let i = 0; i < coverageKeys.length; i++) {
+      if (row[coverageKeys[i]] != null) this.available[i]++;
+    }
+    return complete;
+  }
+
+  fieldAvailability() {
+    return Object.fromEntries(coverageKeys.map((key, index) => [key, percentage(this.available[index], this.total)]));
+  }
+
 }
 
 function validDate(value: Date | string | null) {

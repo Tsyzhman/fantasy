@@ -8,6 +8,7 @@ import {
   latestFantasyPlayerPoolSnapshot,
   parseFantasyPlayerPoolSnapshotMetadata
 } from "@/machete/fantasy-player-pool-snapshots";
+import { loadSquadXi } from "@/machete/squad-xi-read";
 import { loadSquadFoontasyUpdate, squadFoontasyRound } from "@/machete/squad-foontasy";
 
 export const runtime = "nodejs";
@@ -39,8 +40,8 @@ export const GET = withApiHandler(async (request: Request) => {
     contestId: contest.id,
     variant: FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI
   });
-  const foontasy = snapshot && snapshot.id === params.get("snapshotId")
-    ? await loadSquadFoontasyUpdate(
+  const [xi, foontasy] = snapshot && snapshot.id === params.get("snapshotId")
+    ? await Promise.all([loadSquadXi(prisma, { leagueId, season }), loadSquadFoontasyUpdate(
         prisma,
         squadFoontasyRound(
           { leagueId, season },
@@ -48,11 +49,12 @@ export const GET = withApiHandler(async (request: Request) => {
           parseFantasyPlayerPoolSnapshotMetadata(snapshot.metadata)?.rounds[0]?.id
         ),
         params.get("foontasyRevision")
-      )
-    : undefined;
+      )])
+    : [];
   return NextResponse.json(
     {
       foontasy,
+      xi: xi && xi.revision !== params.get("xiRevision") ? xi : undefined,
       snapshot: snapshot
         ? {
             id: snapshot.id,

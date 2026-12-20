@@ -1,5 +1,6 @@
 /** @spec spec://common/INFRA-006-continuous-deployment#observability */
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 type SqlSummary = { count: number; totalMs: number; maxMs: number };
 type DiagnosticState = { queries: Map<string, SqlSummary>; windowStart: number; started: boolean };
@@ -8,7 +9,8 @@ const diagnosticsGlobal = globalThis as typeof globalThis & { __fantasyRuntimeDi
 const state = diagnosticsGlobal.__fantasyRuntimeDiagnosticsV1 ??= { queries: new Map(), windowStart: Date.now(), started: false };
 const queries = state.queries;
 export function recordSqlQuery(query: string, durationMs: number) {
-  const fingerprint = createHash("sha256").update(query).digest("hex").slice(0, 16);
+  const template = query.replace(/\$\d+(?:\s*,\s*\$\d+)+/g, "?list");
+  const fingerprint = createHash("sha256").update(template).digest("hex").slice(0, 16);
   const key = queries.has(fingerprint) || queries.size < 127 ? fingerprint : "other";
   const old = queries.get(key) ?? { count: 0, totalMs: 0, maxMs: 0 };
   old.count++; old.totalMs += durationMs; old.maxMs = Math.max(old.maxMs, durationMs); queries.set(key, old);
@@ -36,4 +38,39 @@ export function startRuntimeDiagnostics() {
       if (row) priorDb = { ...row, at: now };
     } catch { console.error("Database diagnostic interval unavailable"); }
   }, 60000); timer.unref();
+}
+
+// No SQL text, parameters, user IDs, environment or process arguments.
+export async function workerResources() {
+  if (process.platform !== "linux") return {};
+  const files = ["memory.current", "memory.stat", "memory.events", "cpu.stat", "memory.pressure", "io.pressure", "cpu.pressure"];
+  const values = await Promise.all(files.map(name => readFile("/sys/fs/cgroup/" + name, "utf8").catch(() => "")));
+  const [current, memory, events, cpu, ...pressure] = values;
+  const counters = (value: string, keys: string[]) => Object.fromEntries(value.split("\n").flatMap(line => {
+    const [key, count] = line.split(" ");
+    return keys.includes(key) && Number.isFinite(Number(count)) ? [[key, Number(count)]] : [];
+  }));
+  return {
+    bytes: current ? Number(current) : null,
+    ...counters(memory, ["anon", "file"]),
+    ...counters(events, ["high", "max", "oom", "oom_kill"]),
+    ...counters(cpu, ["usage_usec", "throttled_usec"]),
+    psiTotalUs: pressure.map(value => [...value.matchAll(/total=(\d+)/g)].map(match => Number(match[1])))
+  };
+}
+
+export function observeHeavyJob(job: string) {
+  let reading = false;
+  async function sample() {
+    if (reading) return;
+    reading = true;
+    try {
+      console.info(JSON.stringify({ scope: "heavy-job", job, pid: process.pid, at: new Date().toISOString(),
+        rss: process.memoryUsage.rss(), cpu: process.cpuUsage(), group: await workerResources() }));
+    } finally { reading = false; }
+  }
+  void sample();
+  const timer = setInterval(() => void sample(), 10_000);
+  timer.unref();
+  return () => clearInterval(timer);
 }

@@ -23,10 +23,10 @@ test("Sports.ru fantasy sync interval and health thresholds reject unsafe config
   assert.equal(sportsRuFantasySyncIntervalMilliseconds("24"), 24 * 60 * 60 * 1000);
   assert.deepEqual(
     sportsRuFantasyPriceHealthThresholds({
-      SPORTS_RU_FANTASY_MAXIMUM_AGE_HOURS: "0",
+      SPORTS_RU_FANTASY_DAILY_MAXIMUM_AGE_HOURS: "0",
       SPORTS_RU_FANTASY_MINIMUM_PLAYERS: "99.5",
       SPORTS_RU_FANTASY_MINIMUM_MAPPED_PERCENT: "101"
     }),
-    { maximumAgeHours: 7, minimumPlayers: 100, minimumMappedPercent: 98 }
+    { maximumAgeHours: 26, minimumPlayers: 100, minimumMappedPercent: 98 }
   );
 });

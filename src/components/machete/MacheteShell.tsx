@@ -40,7 +40,7 @@ export function MacheteShell({
     { label: section ?? current.label }
   ];
   const scheduleNote = pathname === "/machete/leagues" && !section
-    ? <I18nText en="FotMob refresh at 03:00 Moscow time" ru="обновление в 03:00 МСК" />
+    ? <I18nText en="FotMob refresh at 07:00 Moscow time" ru="обновление в 07:00 МСК" />
     : null;
 
   return (

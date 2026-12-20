@@ -633,16 +633,16 @@ export async function loadCachedFantasySquadPlayerPool(
       where: { userId_modelSource: { userId, modelSource: "MACHETE" } },
       select: { id: true, updatedAt: true }
     }),
-    prisma.leagueSeasonTeam.aggregate({
+    provider === FPL_PROVIDER ? prisma.leagueSeasonTeam.aggregate({
       where: { leagueId: league.leagueId, season: league.season, active: true },
       _max: { startingXiChangedAt: true }
-    }),
+    }) : null,
     provider === FPL_PROVIDER && resolvedContestId
       ? loadLatestFplOfficialScoreRevision(prisma, resolvedContestId)
       : loadLatestFoontasyForecastRevision(prisma, league)
   ]);
   const preferenceKey = preference ? `${preference.id}:${preference.updatedAt.toISOString()}` : "global";
-  const startingXiRevision = latestStartingXiChange._max.startingXiChangedAt?.toISOString() ?? "no-xi-change";
+  const startingXiRevision = latestStartingXiChange?._max.startingXiChangedAt?.toISOString() ?? "no-xi-change";
   return loadCachedFantasySquadPlayerPoolWithMetadata(
     prisma,
     userId,
@@ -678,18 +678,18 @@ export async function loadCachedFantasySquadPlayerPools(
       where: { userId: { in: uniqueUserIds }, modelSource: "MACHETE" },
       select: { userId: true, id: true, updatedAt: true }
     }),
-    prisma.leagueSeasonTeam.aggregate({
+    provider === FPL_PROVIDER ? prisma.leagueSeasonTeam.aggregate({
       where: { leagueId: league.leagueId, season: league.season, active: true },
       _max: { startingXiChangedAt: true }
-    }),
+    }) : null,
     provider === FPL_PROVIDER && resolvedContestId
       ? loadLatestFplOfficialScoreRevision(prisma, resolvedContestId)
       : loadLatestFoontasyForecastRevision(prisma, league)
   ]);
-  const startingXiRevision = latestStartingXiChange._max.startingXiChangedAt?.toISOString() ?? "no-xi-change";
+  const startingXiRevision = latestStartingXiChange?._max.startingXiChangedAt?.toISOString() ?? "no-xi-change";
   const groups = fantasyPlayerPoolPreferenceGroups(uniqueUserIds, preferences);
   const results = new Map<string, CachedFantasySquadPlayerPoolResult>();
-  await Promise.all([...groups.entries()].map(async ([preferenceKey, group]) => {
+  for (const [preferenceKey, group] of groups) {
     try {
       const players = await loadCachedFantasySquadPlayerPoolWithMetadata(
         prisma,
@@ -707,7 +707,7 @@ export async function loadCachedFantasySquadPlayerPools(
     } catch (error) {
       for (const userId of group.userIds) results.set(userId, { players: null, error });
     }
-  }));
+  }
   return results;
 }
 
@@ -810,7 +810,13 @@ function loadCachedFantasySquadPlayerPoolWithMetadata(
     fantasyPlayerScoringOverlayCache.getOrCreate(overlayKey, fantasyPlayerPoolCacheTtlMs, async () =>
       (await loadFullPool()).map(fantasyPlayerScoringOverlay)
     )
-  ]).then(([features, overlays]) => mergeFantasyPlayerScoringOverlay(features, overlays));
+  ]).then(async ([features, overlays]) => {
+    const players = mergeFantasyPlayerScoringOverlay(features, overlays);
+    if (provider !== "SPORTS_RU") return players;
+    const { loadSquadXi } = await import("./squad-xi-read");
+    const { applySquadXi } = await import("./squad-xi");
+    return applySquadXi(players, await loadSquadXi(prisma, league));
+  });
 }
 
 /**
@@ -914,7 +920,7 @@ export async function loadFantasySquadPlannerData(
       options?.playerIds,
       options?.deferFormulaProjections,
       rosterOverrides,
-      isFpl && !starterStatusKnown,
+      !isFpl || !starterStatusKnown,
       !isFpl && preferredProjectionEngine === "COMPONENT_XFP_V1"
     ),
     schedule,
@@ -1014,7 +1020,8 @@ export async function loadFantasySquadPlannerData(
         roundsAndFixtures,
         providerPositionsByPlayerId,
         effectivePlayerRows.alternativeProjectionConfig,
-        true,
+        // Calculate every Sports player once. Apply XI availability on read.
+        isFpl,
         isFpl ? "FPL" : "GENERIC"
       );
   const researchAsOf = new Date();
@@ -1041,7 +1048,7 @@ export async function loadFantasySquadPlannerData(
     const positionGroup = normalizeFantasyPosition(position);
     // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#research-forecasts
     const pointHistory = provider === "SPORTS_RU" && !options?.deferFormulaProjections
-      ? squadPointHistory(positionGroup, row.isStarter === true, projected?.rawMetrics, projected?.recentFp)
+      ? squadPointHistory(positionGroup, false, projected?.rawMetrics, projected?.recentFp)
       : null;
     const foCalibration = playerRows.standardExpected ? squadPointCalibration("fo", pointHistory) : undefined;
     const altCalibration = playerRows.standardAlt ? squadPointCalibration("alt", pointHistory) : undefined;
@@ -1164,7 +1171,7 @@ export async function loadFantasySquadPlannerData(
     const researchRoundFivePlus = fivePlusFeatures
       ? teamFixturesByRound.map((fixtures, i) => scoreSquadFivePlusRound(
           researchRounds[i], fixtures, playerId, positionGroup, componentProjections, fivePlusFeatures,
-          { age: row.age, price: price.price, confidence: projected?.forecastConfidence, starter: row.isStarter },
+          { age: row.age, price: price.price, confidence: projected?.forecastConfidence, starter: false },
           projected?.rawMetrics, recentFp
         ))
       : undefined;
@@ -1250,7 +1257,7 @@ export async function loadFantasySquadPlannerData(
       forecastConfidence: projected?.forecastConfidence ?? null,
       recentFp,
       fixtureDifficulties,
-      isStarter: row.isStarter === true
+      isStarter: isFpl && row.isStarter === true
     });
     if (projectionEngine === "COMPONENT_XFP_V1" && componentPredictedFp !== null) {
       forecastExplanation.factors.unshift("Component xFP: team forecast allocated by player xG/xA and expected minutes");
@@ -1371,6 +1378,8 @@ export async function loadFantasySquadPlannerData(
         valueScore: price.price > 0 ? roundFantasyValue((roundPoints[0] ?? predictedFp ?? 0) / price.price) : 0,
         roundPoints,
         roundFixtureCounts,
+        nextFixtureKickoff: nextFixture?.kickoffAt?.toISOString() ?? null,
+        nextFixtureRoundIndex: nextFixture ? teamFixturesByRound.findIndex(fixtures => fixtures.some(f => f.id === nextFixture.id)) : -1,
         fixtures,
         fixtureFullNames,
         fixtureDifficulties,
@@ -1490,6 +1499,9 @@ export async function loadSportsRuFantasySquadPlannerShellData(
     readiness?: PlannerReadiness;
     historySettings?: FantasyHistorySettings;
     contestId?: string | null;
+    // Save checks require current prices, schedule and transfer state, not projections.
+    savePlayerIds?: readonly string[];
+    onMissingSaveMapping?: () => Promise<FantasySquadPlannerData>;
   }
 ): Promise<FantasySquadPlannerData> {
   const contest = await fantasyContestClient(prisma).findFirst({
@@ -1505,7 +1517,7 @@ export async function loadSportsRuFantasySquadPlannerShellData(
     throw new Error("Fantasy contest does not exist for the selected provider and league season.");
   }
 
-  const snapshotShell = contest
+  const snapshotShell = contest && !options.savePlayerIds
     ? await loadSportsRuFantasySquadSnapshotShellData(prisma, userId, league, squadId, contest, options.historySettings)
     : null;
   if (snapshotShell) return snapshotShell;
@@ -1565,6 +1577,8 @@ export async function loadSportsRuFantasySquadPlannerShellData(
 
   const savedSquad = (squadId ? savedSquads.find((squad) => squad.id === squadId) : null) ?? savedSquads[0] ?? null;
   const selectedPlayerIds = [...new Set([
+    ...(options.savePlayerIds ?? []),
+    ...(options.savePlayerIds ? fantasySquadTransferBaselineFromFilters(savedSquad?.filters) ?? [] : []),
     ...(savedSquad?.players.map((player) => String(player.playerId)) ?? []),
     ...fantasySquadRoundPlansFromFilters(savedSquad?.filters, []).flatMap(plan => plan.selections.map(player => player.playerId))
   ])];
@@ -1572,7 +1586,7 @@ export async function loadSportsRuFantasySquadPlannerShellData(
     contest
       ? loadFantasySquadPlayerPoolBaseBatch(prisma, league, contest.id, selectedPlayerIds)
       : Promise.resolve([]),
-    contest
+    contest && !options.savePlayerIds
       ? loadFantasySquadPlayerPoolLoadPlan(prisma, league, contest.id, selectedPlayerIds)
       : Promise.resolve({ playerIds: [], priorityPlayerIds: [], priorityPlayers: 0 })
   ]);
@@ -1583,6 +1597,13 @@ export async function loadSportsRuFantasySquadPlannerShellData(
   );
   const players = mergeFantasyPlannerPlayerPools(basePlayers, placeholderPlayers);
   const playersById = new Map(players.map((player) => [player.playerId, player]));
+  if (options.savePlayerIds && options.onMissingSaveMapping && (!contest || selectedPlayerIds.some(id => {
+    const player = playersById.get(id);
+    return !player || (!player.isProviderPlaceholder && (player.positionGroup === "UNK" || !player.teamId || !(Number(player.price) > 0)));
+  }))) {
+    // Older aliases or incomplete mappings still use the authoritative planner.
+    return options.onMissingSaveMapping();
+  }
   const savedSelections = savedSquad?.players.flatMap((player): FantasySquadSelection[] => {
     const playerId = String(player.playerId);
     const plannerPlayer = playersById.get(playerId);
@@ -1658,7 +1679,7 @@ async function loadSportsRuFantasySquadSnapshotShellData(
   userId: string,
   league: SharedLeagueSeasonOption,
   squadId: string | null | undefined,
-  contest: { id: string; maxPlayersPerTeam: number; rules: unknown },
+  contest: { id: string; maxPlayersPerTeam: number; rules: unknown; scheduleRevision?: string | null },
   historySettings: FantasyHistorySettings | undefined
 ): Promise<FantasySquadPlannerData | null> {
   const requestedHistory = historySettings ?? defaultFantasyHistorySettings;
@@ -1769,7 +1790,9 @@ async function loadSportsRuFantasySquadSnapshotShellData(
       { contestId: contest.id, leagueId: league.leagueId, season: league.season }, metadata.readiness.sportsRuInputs ?? null),
     rules: metadata.rules,
     rounds: metadata.rounds,
-    bookmakerFavorites: metadata.bookmakerFavorites,
+    // The odds schedule is independent from the daily player projections.
+    bookmakerFavorites: await loadUpcomingRoundFixtures(prisma, league, "SPORTS_RU", contest.id, contest.scheduleRevision)
+      .then(buildBookmakerFavorites).catch(() => metadata.bookmakerFavorites),
     fixtureCalendar: parseFantasyFixtureCalendar(metadata.fixtureCalendar),
     players,
     squads: savedSquads.map((squad) => ({

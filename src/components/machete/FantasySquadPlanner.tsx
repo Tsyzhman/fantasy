@@ -102,6 +102,7 @@ import {
   type TransferPlanSuggestion,
   type TransferSuggestionForecastSource
 } from "@/machete/squad_logic";
+import { applySquadXi, type SquadXi } from "@/machete/squad-xi";
 import { forecastPointsPerPrice } from "@/machete/fantasy-value-efficiency";
 import { applySquadFoontasyUpdate, type SquadFoontasyUpdate } from "@/machete/squad-player-dto";
 import { useSportLabFun } from "./use-sportlab-fun";
@@ -1033,6 +1034,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
 
     let cancelled = false;
     let statusPending = false;
+    let xiRevision: string | null = null;
     let foontasyRevision: string | null = null;
     const controller = new AbortController();
     const cancelBackgroundPlayerPoolLoad = () => {
@@ -1117,6 +1119,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       try {
         const statusUrl = new URL(statusHref!, window.location.origin);
         statusUrl.searchParams.set("snapshotId", activeSnapshotId);
+        if (xiRevision) statusUrl.searchParams.set("xiRevision", xiRevision);
         if (foontasyRevision !== null) statusUrl.searchParams.set("foontasyRevision", foontasyRevision);
         const response = await fetch(statusUrl, {
           cache: "no-store",
@@ -1127,18 +1130,22 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         const payload = await response.json().catch(() => ({})) as {
           snapshot?: { id?: unknown } | null;
           foontasy?: SquadFoontasyUpdate;
+          xi?: SquadXi;
         };
         const snapshotId = typeof payload.snapshot?.id === "string" ? payload.snapshot.id : null;
         if (cancelled || !snapshotId || activePlayerPoolSnapshotIdRef.current !== activeSnapshotId) return;
         if (snapshotId !== activeSnapshotId) {
           await refreshSnapshot(snapshotId);
           foontasyRevision = null;
-        } else if (payload.foontasy && payload.foontasy.revision !== foontasyRevision) {
-          const update = payload.foontasy;
-          foontasyRevision = update.revision;
+          xiRevision = null;
+        } else if (payload.xi || payload.foontasy) {
+          const { xi, foontasy: update } = payload;
+          if (update) foontasyRevision = update.revision;
+          if (xi) xiRevision = xi.revision;
           startPlayerPoolTransition(() => {
             setSourcePlayers((current) => {
-              const updated = applySquadFoontasyUpdate(current, update);
+              const withExternal = update ? applySquadFoontasyUpdate(current, update) : current;
+              const updated = xi ? applySquadXi(withExternal, xi) : withExternal;
               sourcePlayersRef.current = updated;
               return updated;
             });

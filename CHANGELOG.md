@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.42 - 2026-12-20
+
+- Run KHL statistics and projections at 05:00 Moscow and the football pipeline at 07:00. Calculate one league at a time for fixtures in the next 14 days.
+- Keep Live, bookmaker feeds and predicted lineups on their existing schedules. Show the current XI over the daily forecast without rebuilding the player pool.
+- Bound audit memory, limit history reads to eligible previous clubs and validate Sports.ru saves without rebuilding projections when mappings are complete.
+
 ## 0.4.41 - 2026-12-19
 
 - Show the last successful starting XI refresh in Squad, Home and league views, including checks that confirm the same eleven players.

@@ -11,6 +11,7 @@ import {
   loadFantasySquadPlayerPoolBaseBatch,
   loadFantasySquadPlayerPoolLoadPlan,
   loadFantasySquadPlannerData,
+  loadSportsRuFantasySquadPlannerShellData,
   defaultFantasySquadNameForUser,
   fantasyPlayerPoolCacheMetrics,
   mergeFantasyPlannerPlayerPools,
@@ -345,7 +346,9 @@ export const POST = withApiHandler(async (request: Request) => {
     country: leagueSeason.country ?? leagueSeason.league.country,
     providerLeagueId: String(leagueSeason.leagueId)
   });
-  const plannerData = await loadFantasySquadPlannerData(prisma, userId, {
+  const requestedSelections = parseSelections(body.selections);
+  const parsedRoundPlans = parseRoundPlans(body.roundPlans, requestedSelections);
+  const league = {
     leagueId,
     season,
     name: leagueSeason.name ?? leagueSeason.league.name,
@@ -354,7 +357,15 @@ export const POST = withApiHandler(async (request: Request) => {
     providerLeagueId: String(leagueSeason.leagueId),
     isCurrent: leagueSeason.isCurrent,
     updatedAt: leagueSeason.updatedAt
-      }, squadId, { historySettings, provider });
+  };
+  const savePlayerIds = [...new Set([...requestedSelections, ...parsedRoundPlans.flatMap(plan => plan.selections)]
+    .map(selection => selection.playerId))];
+  const fullValidation = () => loadFantasySquadPlannerData(prisma, userId, league, squadId, { historySettings, provider });
+  const plannerData = provider === "SPORTS_RU" && savePlayerIds.length <= 200
+    ? await loadSportsRuFantasySquadPlannerShellData(prisma, userId, league, squadId, {
+        historySettings, savePlayerIds, onMissingSaveMapping: fullValidation
+      })
+    : await fullValidation();
   if (squadId && plannerData.squad.id !== squadId) {
     return jsonError("NOT_FOUND", "Squad not found for this league and season.", 404);
   }
@@ -365,8 +376,6 @@ export const POST = withApiHandler(async (request: Request) => {
   }
   const rules = plannerData.rules;
   const horizonRounds = normalizeFantasyHorizon(body.horizonRounds, rules.horizonOptions);
-  const requestedSelections = parseSelections(body.selections);
-  const parsedRoundPlans = parseRoundPlans(body.roundPlans, requestedSelections);
   const clientRoundIds = fantasySquadRoundIdsFromFilters({ roundPlanRoundIds: body.roundPlanRoundIds });
   const currentRoundIds = plannerData.rounds.map((round) => round.id);
   const plansForCurrentRound = rolloverFantasySquadRoundPlans({

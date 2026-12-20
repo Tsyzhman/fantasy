@@ -121,13 +121,12 @@ async function snapshotPool(db: PrismaClient, squad: OwnedSquad, league: SharedL
   const current = await loadFantasySquadPlayerPoolBaseBatch(db, league, contest.id, [...forecasts.keys()]);
   if (current.some(player => {
     const previous = forecasts.get(player.playerId)!;
-    return previous.teamId !== player.teamId || previous.positionGroup !== player.positionGroup ||
-      (previous.isStarter !== undefined && player.isStarter !== undefined && previous.isStarter !== player.isStarter);
+    return previous.teamId !== player.teamId || previous.positionGroup !== player.positionGroup;
   })) return null;
   const players = current.map(player => {
     const forecast = forecasts.get(player.playerId)!;
     return {
-      ...forecast, id: player.id, playerId: player.playerId, name: player.name, teamId: player.teamId, teamName: player.teamName,
+      ...forecast, isStarter: player.isStarter, id: player.id, playerId: player.playerId, name: player.name, teamId: player.teamId, teamName: player.teamName,
       position: player.position, positionGroup: player.positionGroup, price: player.price, priceSource: player.priceSource,
       ownershipPercent: player.ownershipPercent,
       fixtures: forecast.fixtures ?? [], fixtureDifficulties: forecast.fixtureDifficulties ?? []

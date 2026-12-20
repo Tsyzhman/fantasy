@@ -498,14 +498,14 @@ async function buildMatchWindowRows({
     loadSharedMatchWindowSummary(prisma, scopes, matchWindow, combineTeamCompetitions),
     loadSportsRuFantasyPriceRefsByScopedPlayer(prisma, { scopes }),
     userId
-      ? Promise.all(selectedLeagueScopes.map(async (scope) => {
+      ? mapLeaguesInOrder(selectedLeagueScopes, async (scope) => {
           try {
             return { scope, players: await loadCachedFantasySquadPlayerPool(prisma, userId, scope) };
           } catch (error) {
             console.error("Failed to load player forecast pool", { leagueId: String(scope.leagueId), season: scope.season, error });
             return { scope, players: [] };
           }
-        }))
+        })
       : Promise.resolve([]),
     loadSorareStartChances(prisma, scopes)
   ]);
@@ -846,4 +846,11 @@ function filterHrefRemovingArrayValue(params: SearchParams, key: string, valueTo
   }
   const qs = query.toString();
   return `/machete/players${qs ? `?${qs}` : ""}`;
+}
+
+/** @spec spec://common/INFRA-006-continuous-deployment#heavy-jobs */
+async function mapLeaguesInOrder<T, R>(scopes: readonly T[], read: (scope: T) => Promise<R>) {
+  const results: R[] = [];
+  for (const scope of scopes) results.push(await read(scope));
+  return results;
 }

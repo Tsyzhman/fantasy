@@ -176,3 +176,7 @@ for retrieval. Release exports omit archived documentation and work evidence.
 ## Sports Live
 
 `src/server/sports-live/`, `src/app/machete/live/` and `src/app/api/machete/live/` own the linked-profile collector, shared match scores, stored round cohorts and the database-backed matchday view. The Sports Live scheduler runs on the ingestion worker. Contract in `spec://modules/machete/FEAT-011-sports-live#root`.
+
+### Daily football and KHL processing
+
+See `spec://common/INFRA-006-continuous-deployment#heavy-jobs`. `src/server/machete-daily-sync.ts` coordinates the daily run and `src/server/fantasy-source-registry.ts` owns eligibility and kickoff order. `src/machete/squad-xi-read.ts` reads the active league roster and percentages in one statement. `src/machete/squad-xi.ts` applies the reversible view in the API and the browser. `src/khl/daily-forecast.ts` defines the publication age window. KHL prices, quotes and transfer locks keep their own checks.

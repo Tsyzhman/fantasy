@@ -78,7 +78,7 @@ test('public hockey history: exact matches, nulls, repeat and played-to-DNP corr
  assert.equal(projected.ep.quality,'ESTIMATE'); assert.equal(projected.ep.value,12);
  assert.equal(projected.fixtures.filter(f=>f.expectedPoints?.value!==null).length,1);
  assert.equal(projected.ixg.value,null);
- const late=(await hydratePlayers(db,[player],{now:new Date(now.getTime()+3600001)}))[0];
+ const late=(await hydratePlayers(db,[player],{now:new Date(now.getTime()+(24*60+36)*60_000+1)}))[0];
  assert.equal(late.ep.value,null);
 
  const futureMatch=await db.khlMatch.findFirstOrThrow({where:{seasonId:season.id,startsAt:new Date(future.startsAt)}});

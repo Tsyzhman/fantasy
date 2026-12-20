@@ -12,13 +12,13 @@ import type { HockeyMarket } from "@/providers/fonbet/hockey-markets";
 const MODEL = "khl-opponent-explained-beta-v4";
 /** @spec spec://modules/khl/FEAT-013-khl-projections-and-optimizer#rolling-beta */
 export async function publishRollingForecast(db: PrismaClient, contestId: string, asOf = new Date()) {
-  return db.$transaction(async tx => {
-    await tx.$queryRaw`SELECT id FROM khl_contests WHERE id = ${contestId} FOR UPDATE`;
+  // Keep the input snapshot consistent without locking out catalogue imports.
+  const prepared = await db.$transaction(async tx => {
     const contest = await tx.khlContest.findUniqueOrThrow({ where: { id: contestId }, include: { season: true } });
     const horizonEnd = new Date(asOf.getTime() + 7 * 86400000);
     if (!contest.calendarComplete || !contest.calendarFrom || contest.calendarFrom > asOf || !contest.calendarTo || contest.calendarTo < horizonEnd) throw new Error("CALENDAR_NOT_READY");
     const fresh = await tx.khlForecastRevision.findFirst({ where: { contestId, modelVersion: MODEL, dataRevision: contest.revision, status: "PUBLISHED", asOf: { gte: new Date(asOf.getTime() - 60000), lte: asOf } }, orderBy: { asOf: "desc" } });
-    if (fresh) return fresh;
+    if (fresh) return { fresh } as const;
     // Calculation needs membership, the previous season and the next seven
     // days, not the current dashboard, prior forecasts or display aggregates.
     const pool = await tx.khlFantasyPlayer.findMany({
@@ -82,9 +82,19 @@ export async function publishRollingForecast(db: PrismaClient, contestId: string
     });
     if (!inputs.some(p => p.fixtures.length)) throw new Error("HISTORY_NOT_READY");
     const inputHash = contentHash({ inputs, dataRevision: contest.revision, asOf: asOf.toISOString() });
+    return { contest, horizonEnd, inputHash, inputs } as const;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60000 });
+  if (prepared.fresh) return prepared.fresh;
+  const { contest, horizonEnd, inputHash, inputs } = prepared;
+  return db.$transaction(async tx => {
+    // Claim exactly the version we read. A concurrent import invalidates all derived values.
+    const claimed = await tx.khlContest.updateMany({
+      where: { id: contestId, revision: contest.revision },
+      data: { revision: { increment: 1 } }
+    });
+    if (claimed.count !== 1) throw new Error("FORECAST_INPUTS_CHANGED");
     const forecast = await tx.khlForecastRevision.create({ data: { contestId, dataRevision: contest.revision + 1, modelVersion: MODEL, rulesVersion: "provider-official-fp", inputHash, asOf, horizonEnd, status: "PUBLISHED", quality: "BETA_BASELINE", diagnostics: { horizon: "NEXT_7_DAYS", xgReady: false, fittedModel: false, participation: "Empirical appearances with previous-season prior; not probability of starting", historicalPlayers: inputs.filter(p => p.explanation.previousGames > 0).length, warnings: ["BETA_UNCALIBRATED", "XG_UNAVAILABLE"] } } });
     await tx.khlPlayerMatchForecast.createMany({ data: inputs.flatMap(p => p.fixtures.map(f => ({ forecastId: forecast.id, playerId: p.playerId, matchId: f.id, expectedPoints: f.match.perGame * p.explanation.appearanceRate, participationProbability: null, components: { ...p.explanation, match: f.match } as unknown as Prisma.InputJsonValue, uncertainty: null }))) });
-    await tx.khlContest.update({ where: { id: contestId }, data: { revision: { increment: 1 } } });
     // Restrict FK: remove owned projections before the bounded revision audit window.
     const expired = { contestId, modelVersion: { in: [MODEL, "khl-history-protocols-beta-v3", "khl-history-components-beta-v2", "khl-fp10-participation-beta-v1"] }, asOf: { lt: new Date(asOf.getTime() - 7 * 86400000) } };
     await tx.khlPlayerMatchForecast.deleteMany({ where: { forecast: expired } });

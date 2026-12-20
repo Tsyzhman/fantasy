@@ -27,7 +27,8 @@ export function sportsRuFantasyPriceHealthThresholds(
   environment: Record<string, string | undefined> = process.env
 ): SportsRuFantasyPriceHealthThresholds {
   return {
-    maximumAgeHours: positiveNumber(environment.SPORTS_RU_FANTASY_MAXIMUM_AGE_HOURS, 7),
+    // The deployed 7h setting belonged to the former six-hour interval.
+    maximumAgeHours: positiveNumber(environment.SPORTS_RU_FANTASY_DAILY_MAXIMUM_AGE_HOURS, 26),
     minimumPlayers: positiveInteger(environment.SPORTS_RU_FANTASY_MINIMUM_PLAYERS, 100),
     minimumMappedPercent: nonNegativePercent(environment.SPORTS_RU_FANTASY_MINIMUM_MAPPED_PERCENT, 98)
   };

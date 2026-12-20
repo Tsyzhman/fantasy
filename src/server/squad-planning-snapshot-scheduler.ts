@@ -30,7 +30,7 @@ export function startSquadPlanningSnapshotScheduler() {
   scheduleNextRun(state, STARTUP_DELAY_MS);
 }
 
-export async function runSquadPlanningSnapshotSyncNow(trigger: "startup" | "scheduled" | "manual" = "manual") {
+export async function runSquadPlanningSnapshotSyncNow(trigger: "startup" | "scheduled" | "manual" = "manual", selected?: Set<string>) {
   const state = schedulerState();
   if (state.running) {
     logger.info("Squad planning snapshot sync is already running; the trigger was skipped.", { trigger });
@@ -38,7 +38,7 @@ export async function runSquadPlanningSnapshotSyncNow(trigger: "startup" | "sche
   }
   state.running = true;
   try {
-    const result = await syncSquadPlanningSnapshots(prisma);
+    const result = await syncSquadPlanningSnapshots(prisma, { selected });
     logger.info("Squad planning snapshot sync finished.", { trigger, ...result });
     return result;
   } catch (error) {

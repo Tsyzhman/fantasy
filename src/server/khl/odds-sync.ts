@@ -1,5 +1,6 @@
 /** @spec spec://modules/khl/INFRA-003-khl-fonbet-odds#snapshots */
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { prisma } from "@/lib/db";
 import { randomUUID } from 'node:crypto';
 import { fetchHockeyJson, parseHockeyLine, verifyHockeyDictionary, KHL_LINE_VERSION } from '@/providers/fonbet/hockey-line';
 import { storeHockeyOdds } from './odds-storage';
@@ -48,8 +49,8 @@ export async function refreshKhlOdds(db: PrismaClient, contestId: string, force 
     const coverage = { events: events.length, upcoming: matches.length, matched, changed, market: '1X2_REGULATION_60', source: line.source };
     const data = { capabilities: ['1x2_regulation_60'], permissionStatus: 'VERIFIED', evidence: 'Public Fonbet tables: Исходы 921/922/923; hockey rule 10.1; 12 KHL prematch samples 2026-09-14. Other markets unverified.', definitionVersion: KHL_LINE_VERSION, verifiedAt: verifyDictionary ? now : source!.verifiedAt, health: 'HEALTHY', lastSuccessAt: observedAt, coverage };
     await db.khlSourceContract.upsert({ where: { provider }, create: { provider, ...data }, update: data });
-    // A refreshed unchanged line can make an old fallback usable again.
-    await db.khlContest.update({ where: { id: contestId }, data: { revision: { increment: 1 } } });
+    // Odds have independent revisions. Updating the line during the day must
+    // not invalidate the immutable daily forecast or a user's transfer draft.
     return coverage;
   } }, job.id);
   if (result && 'error' in result && result.error) {
@@ -57,4 +58,22 @@ export async function refreshKhlOdds(db: PrismaClient, contestId: string, force 
     await db.khlSourceContract.upsert({ where: { provider }, create: { provider, capabilities: ['1x2_regulation_60'], evidence: 'Public line probe failed; last-good data retained.', ...data }, update: data });
   }
   return result;
+}
+
+let started = false;
+export function startHockeyOddsScheduler() {
+  if (started || process.env.KHL_SYNC_ENABLED !== "true" || process.env.KHL_STATS_SYNC_ENABLED !== "true") return;
+  started = true;
+  async function tick() {
+    try {
+      const ids = (process.env.KHL_CATALOG_CONTEST_IDS ?? "").split(",").filter(id => /^\d{1,12}$/.test(id)).slice(0, 5);
+      const contests = await prisma.khlContest.findMany({ where: { provider: "SPORTS_RU", providerContestId: { in: ids } }, take: 5 });
+      for (const contest of contests) {
+        try { await refreshKhlOdds(prisma, contest.id); }
+        catch (error) { console.warn("KHL odds", error instanceof Error ? error.message : "FAILED"); }
+      }
+    } catch (error) { console.error("KHL odds scheduler failed", error); }
+    finally { setTimeout(() => { void tick(); }, 60000).unref(); }
+  }
+  void tick();
 }

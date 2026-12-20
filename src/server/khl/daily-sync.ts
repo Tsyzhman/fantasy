@@ -34,7 +34,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
     let c = await db.khlContest.findUniqueOrThrow({ where: { id: contestId } });
     if (c.catalogCheckedAt && c.catalogCheckedAt.getTime() >= freshness) return { updatedAt: c.catalogCheckedAt, cached: true };
     await refreshKhlCatalogs(contestId);
-    // The resident worker can own the catalogue lease during deployment/startup.
+    // A manual refresh may already own the catalogue lease.
     // Wait for that publication, rather than reporting a false source failure.
     for (let attempt = 0; attempt < 15; attempt++) {
       c = await db.khlContest.findUniqueOrThrow({ where: { id: contestId } });
@@ -67,7 +67,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
       }
     }
     if (last.failedProfiles) throw new Error(`CURRENT_PROFILES_FAILED:${last.failedProfiles}`);
-    return { ...last, remaining: last.remaining ?? 1, deferred: 'HOURLY_BUDGET' };
+    return { ...last, remaining: last.remaining ?? 1, deferred: 'DAILY_BUDGET' };
   });
   await step('Sports: календарь', () => refreshKhlFantasyCalendar(db, contestId));
   await step('КХЛ: текущие протоколы', async () => {
@@ -84,7 +84,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
         return coverage;
       }
     }
-    return { ...last, remaining: last?.remaining ?? 1, deferred: 'HOURLY_BUDGET' };
+    return { ...last, remaining: last?.remaining ?? 1, deferred: 'DAILY_BUDGET' };
   });
   await step('Sports: прошлый сезон', async () => {
     const r = await refreshHistoricalSeason(db, contestId);
@@ -93,7 +93,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
     return r;
   });
   await step('КХЛ: архивные протоколы', async () => {
-    if (Date.now() >= deadline) return { remaining: 1, deferred: 'HOURLY_BUDGET' };
+    if (Date.now() >= deadline) return { remaining: 1, deferred: 'DAILY_BUDGET' };
     return refreshOfficialArchive(db, contestId);
   });
   await step('Фонбет: линия КХЛ', async () => { const r = await refreshKhlOdds(db, contestId, true); if (!r || 'skipped' in r && r.skipped === 'SOURCE_BACKOFF' || 'status' in r && r.status !== 'DONE') throw new Error('ODDS_NOT_REFRESHED'); return r; });
@@ -104,7 +104,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
   const data = { completedAt, cursor: khlCompletedCursor(previous, startedAt, completedAt, results) };
   const status = data.cursor.status;
   await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, ...data }, update: data });
-  const health = { capabilities: ['scheduled_statistics'], permissionStatus: 'PUBLIC_READ', evidence: 'User-requested incremental server refresh every hour at :22 Europe/Moscow; no browser; bounded batches with checkpoints.', health: status === 'DONE' ? 'HEALTHY' : 'DEGRADED', lastSuccessAt: status === 'DONE' ? completedAt : undefined, coverage: data.cursor };
+  const health = { capabilities: ['scheduled_statistics'], permissionStatus: 'PUBLIC_READ', evidence: 'User-requested incremental server refresh once daily at 05:00 Europe/Moscow; no browser; bounded batches with checkpoints.', health: status === 'DONE' ? 'HEALTHY' : 'DEGRADED', lastSuccessAt: status === 'DONE' ? completedAt : undefined, coverage: data.cursor };
   await db.khlSourceContract.upsert({ where: { provider: 'KHL_DAILY' }, create: { provider: 'KHL_DAILY', ...health }, update: health });
   return { status, startedAt: startedAt.toISOString(), results };
 }

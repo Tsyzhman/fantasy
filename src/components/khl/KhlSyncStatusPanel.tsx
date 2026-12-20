@@ -40,6 +40,7 @@ export function KhlSyncStatusPanel({ contestId, initialStatus }: { contestId: st
   const failed = status.lastAttempt?.sources.filter(s => s.status === "FAILED") ?? [];
   return <section aria-label="Обновление данных КХЛ" className="space-y-1 rounded-xl border border-slate-500/30 px-4 py-3 text-sm">
     <h2 className="font-semibold">Обновление на сервере</h2>
+    <p>КХЛ обновляется ежедневно в 05:00 МСК. Прогноз учитывает линию на момент расчёта.</p>
     <p>Каталог и цены: <time dateTime={status.catalogUpdatedAt ?? undefined}>{formatKhlSyncTime(status.catalogUpdatedAt)}</time></p>
     <p>Полное успешное обновление: {status.lastSuccessAt ? <time dateTime={status.lastSuccessAt}>{formatKhlSyncTime(status.lastSuccessAt)}</time> : "ещё не зафиксировано"}</p>
     {status.lastAttempt ? <p>Последняя завершённая попытка: <time dateTime={status.lastAttempt.completedAt}>{formatKhlSyncTime(status.lastAttempt.completedAt)}</time> · <strong>{outcomes[status.lastAttempt.status]}</strong></p> : <p>Завершённых попыток обновления пока нет.</p>}

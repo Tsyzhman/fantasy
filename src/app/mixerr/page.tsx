@@ -277,8 +277,8 @@ export default async function MixerrPage({ searchParams }: PageProps) {
       {leagueOptions.length === 0 || teams.length === 0 ? (
         <section className="mt-6 rounded border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-soft">
           <I18nText
-            en="No shared FotMob league rosters are synced yet. Run the safe DB update, then let the 03:00 incremental ingestion populate league seasons, teams and players."
-            ru="Общие составы лиг FotMob еще не синхронизированы. Запустите безопасное обновление БД, затем дождитесь инкрементальной загрузки в 03:00: она заполнит сезоны лиг, команды и игроков."
+            en="No shared FotMob league rosters are synced yet. Run the safe DB update, then let the 07:00 incremental ingestion populate league seasons, teams and players."
+            ru="Общие составы лиг FotMob еще не синхронизированы. Запустите безопасное обновление БД, затем дождитесь инкрементальной загрузки в 07:00: она заполнит сезоны лиг, команды и игроков."
           />
         </section>
       ) : (

@@ -100,7 +100,7 @@ export async function recalculateFantasyModelForecasts(prisma: PrismaClient, opt
       history: historyByPlayer.get(String(row.playerId)) ?? [],
       teamPositionFallback: teamFallbacks.get(`${row.teamId}:${position}`) ?? null,
       leaguePositionFallback: leagueFallbacks.get(position) ?? defaultProfile(position),
-      isRosterStarter: row.isStarter
+      isRosterStarter: false // XI is applied on read, never to the daily model.
     };
   });
 

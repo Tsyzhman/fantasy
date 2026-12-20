@@ -4,7 +4,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { getActiveScoringModelBundleForSource } from "@/lib/scoring";
 
-import { evaluateFantasyDataQuality, isBasicPlayerStatComplete, type BasicPlayerStatInput } from "./data_quality";
+import { evaluateFantasyDataQuality, StatCoverage, type BasicPlayerStatInput } from "./data_quality";
 import { stableFantasyModelConfiguration } from "./fantasy_backtest";
 import { FANTASY_PROJECTION_CALIBRATION, fantasyProjectionCalibrationConfiguration } from "./fantasy_projection_calibration";
 import { loadSharedMachetePlayerRows } from "./shared_read_model";
@@ -73,7 +73,8 @@ export async function runFantasyDataQualityAudit(
           season,
           active: true
         },
-        include: {
+        select: {
+          playerId: true, teamId: true, position: true,
           player: { select: { name: true } },
           team: { select: { name: true } }
         },
@@ -86,9 +87,7 @@ export async function runFantasyDataQualityAudit(
           finished: true,
           cancelled: false
         },
-        include: {
-          playerStats: true
-        },
+        select: { id: true, status: true, normalizedAt: true, rawReceivedAt: true },
         orderBy: [{ matchDate: "asc" }, { id: "asc" }]
       })
     ]);
@@ -107,15 +106,21 @@ export async function runFantasyDataQualityAudit(
       })
     );
     const rosterPositionByPlayerTeam = new Map(rosterRows.map((row) => [`${String(row.teamId)}:${String(row.playerId)}`, row.position]));
-    const statRows: BasicPlayerStatInput[] = [];
+    const statRows = new StatCoverage();
     const playerKeysWithBasicStats = new Set<string>();
-
-    for (const match of matches) {
-      for (const stat of match.playerStats) {
-        const key = stat.teamId ? `${String(stat.teamId)}:${String(stat.playerId)}` : null;
+    const matchesWithStats = new Set<bigint>();
+    // Bound the retained data independently of season length. Read exactly
+    // the same finished matches, including all players outside the active roster.
+    for (let start = 0; start < matches.length; start += 32) {
+      const stats = await prisma.matchPlayerStat.findMany({
+        where: { matchId: { in: matches.slice(start, start + 32).map(match => match.id) } },
+        select: auditStatSelect
+      });
+      for (const stat of stats) {
+        matchesWithStats.add(stat.matchId);
+        const key = stat.teamId ? String(stat.teamId) + ":" + String(stat.playerId) : null;
         const basicStat = toBasicStat(stat, (key ? rosterPositionByPlayerTeam.get(key) : null) ?? null);
-        statRows.push(basicStat);
-        if (key && isBasicPlayerStatComplete(basicStat)) playerKeysWithBasicStats.add(key);
+        if (statRows.add(basicStat) && key) playerKeysWithBasicStats.add(key);
       }
     }
 
@@ -137,7 +142,7 @@ export async function runFantasyDataQualityAudit(
     });
     const matchCoverage = matches.map((match) => ({
       matchId: String(match.id),
-      hasPlayerStats: match.playerStats.length > 0,
+      hasPlayerStats: matchesWithStats.has(match.id),
       rawReceivedAt: match.rawReceivedAt,
       normalizedAt: match.normalizedAt
     }));
@@ -204,7 +209,13 @@ export async function runFantasyDataQualityAudit(
   }
 }
 
-function toBasicStat(stat: Prisma.MatchPlayerStatGetPayload<Record<string, never>>, fallbackPosition: string | null): BasicPlayerStatInput {
+const auditStatSelect = {
+  matchId: true, playerId: true, teamId: true, position: true, minutes: true, started: true, substitutedIn: true,
+  rating: true, goals: true, assists: true, xg: true, xa: true, shots: true, shotsOnTarget: true, keyPasses: true,
+  tacklesWon: true, interceptions: true, clearances: true, recoveries: true, saves: true, goalsConceded: true
+} satisfies Prisma.MatchPlayerStatSelect;
+
+function toBasicStat(stat: Prisma.MatchPlayerStatGetPayload<{ select: typeof auditStatSelect }>, fallbackPosition: string | null): BasicPlayerStatInput {
   return {
     position: stat.position ?? fallbackPosition,
     minutes: stat.minutes,

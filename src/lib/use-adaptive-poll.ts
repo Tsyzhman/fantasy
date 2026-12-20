@@ -18,15 +18,19 @@ export function useAdaptivePoll<T>(
 
   useEffect(() => {
     let cancelled = false;
+    let pending = false;
     let timeoutId: number | null = null;
 
     function schedule(delayMs: number) {
+      if (cancelled || document.hidden) return;
       timeoutId = window.setTimeout(() => {
         void poll();
       }, delayMs);
     }
 
     async function poll() {
+      if (cancelled || pending || document.hidden) return;
+      pending = true;
       try {
         const nextData = await fetcher();
         if (cancelled) return;
@@ -48,13 +52,22 @@ export function useAdaptivePoll<T>(
         schedule(nextDelay);
       } catch {
         if (!cancelled) schedule(idleIntervalMs);
+      } finally {
+        pending = false;
       }
     }
 
+    function onVisibilityChange() {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      timeoutId = null;
+      if (!document.hidden) void poll();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
     void poll();
 
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       if (timeoutId !== null) window.clearTimeout(timeoutId);
     };
   }, [activeIntervalMs, fetcher, idleIntervalMs, initialIntervalMs, isActive]);

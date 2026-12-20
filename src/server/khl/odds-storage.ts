@@ -7,7 +7,7 @@ export async function storeHockeyOdds(db: PrismaClient, input: { eventId: string
   for (const m of input.markets) if (!["REGULATION_60", "INCLUDING_OT_SO"].includes(m.scope) || !["1X2", "WINNER", "TOTAL"].includes(m.type) || !Number.isInteger(m.period) || m.period < 0 || m.period > 3 || m.odds !== null && (!Number.isFinite(m.odds) || m.odds <= 1) || m.line !== null && !Number.isFinite(m.line)) throw new Error("ODDS_MARKET_INVALID");
   return db.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM khl_odds_event_maps WHERE id = ${input.eventId} FOR UPDATE`;
-    const event = await tx.khlOddsEventMap.findUniqueOrThrow({ where: { id: input.eventId }, include: { match: true } });
+    const event = await tx.khlOddsEventMap.findUniqueOrThrow({ where: { id: input.eventId }, select: { id: true, dictionaryVersion: true } });
     if (event.dictionaryVersion !== input.dictionaryVersion || input.dictionaryVersion === "unverified") throw new Error("HOCKEY_DICTIONARY_UNVERIFIED");
     const previous = await tx.khlOddsSnapshot.findMany({ where: { eventId: event.id }, orderBy: [{ observedAt: "desc" }, { revision: "desc" }], distinct: ["marketKey"], take: 500 });
     if (previous.some(s => s.observedAt > input.observedAt)) return { changed: 0, stale: true };
@@ -22,7 +22,6 @@ export async function storeHockeyOdds(db: PrismaClient, input: { eventId: string
       await tx.khlOddsSnapshot.create({ data: { eventId: event.id, marketKey, revision: revision.sequence, status: market.status, prices: { ...market }, probabilities: noVig(family) ?? Prisma.DbNull, observedAt: input.observedAt } });
       changed++;
     }
-    if (changed) await tx.khlContest.updateMany({ where: { seasonId: event.match.seasonId }, data: { revision: { increment: 1 } } });
     return { changed, stale: false };
   });
 }

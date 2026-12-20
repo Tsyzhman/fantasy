@@ -1,20 +1,16 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */
 import type { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
-import { prisma } from "@/lib/db";
 import { fetchMobileRange } from "@/providers/khl-mobile/transport";
 import { fetchHockeyHistory, parseHockeyHistory } from "@/providers/sports-ru-hockey/history";
 import { importCalendar } from "./data-layer";
 import { importHockeyHistory } from "./history-import";
-import { refreshKhlProtocols } from "./protocol-scheduler";
-import { publishRollingForecast } from "./rolling-forecast";
 import { enqueueKhl } from "./jobs";
 import { runNextKhl } from "./coordinator";
 import { lockValidLease } from "./lease";
 import { hockeyTeamLinks } from "@/providers/sports-ru-hockey/teams";
-import { refreshKhlOdds } from "./odds-sync";
 
-/** Retry isolated profile failures on the hourly cadence without repeating them in one cycle. */
+/** Retry isolated profile failures on the next scheduled pass without repeating them in one cycle. */
 export function historyProfileRetryState(cursor: { error?: string; quarantined?: string[] } | undefined, completedAt: Date | undefined, now: Date) {
   if (!cursor?.error && !cursor?.quarantined?.some(q => q.startsWith('HISTORY_DNP_CONFLICT:'))) return 'NONE';
   return completedAt && now.getTime() - completedAt.getTime() < 50 * 60000 ? 'WAIT' : 'DUE';
@@ -103,30 +99,4 @@ export async function refreshKhlHistory(db: PrismaClient, contestId: string, ref
     });
     return summary;
   } }, job.id);
-}
-
-let started = false;
-export function startKhlHistoryScheduler() {
-  if (started || process.env.KHL_SYNC_ENABLED !== "true" || process.env.KHL_STATS_SYNC_ENABLED !== "true") return;
-  started = true;
-  async function tick() {
-    try {
-      const ids = (process.env.KHL_CATALOG_CONTEST_IDS ?? "").split(",").filter(id => /^\d{1,12}$/.test(id)).slice(0, 5);
-      const contests = await prisma.khlContest.findMany({ where: { provider: "SPORTS_RU", providerContestId: { in: ids } }, take: 5 });
-      for (const contest of contests) {
-        if (process.env.KHL_DAILY_STATS_ENABLED !== "true") {
-          const result = await refreshKhlHistory(prisma, contest.id);
-          if (result && result.status !== "DONE") console.warn("KHL history sync", result);
-          try { await refreshKhlProtocols(prisma, contest.id); }
-          catch (error) { console.warn("KHL protocols", error instanceof Error ? error.message : "FAILED"); }
-        }
-        try { await refreshKhlOdds(prisma, contest.id); }
-        catch (error) { console.warn("KHL odds", error instanceof Error ? error.message : "FAILED"); }
-        try { await publishRollingForecast(prisma, contest.id); }
-        catch (error) { console.warn("KHL rolling forecast", error instanceof Error ? error.message : "FAILED"); }
-      }
-    } catch (error) { console.error("KHL history scheduler failed", error); }
-    finally { setTimeout(() => { void tick(); }, 60000).unref(); }
-  }
-  void tick();
 }

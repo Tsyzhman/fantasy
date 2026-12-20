@@ -2,7 +2,6 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { fantasyProviderRoundKey } from "@/machete/squad_planner";
-import { captureSportsOwnershipSnapshots } from "@/server/sports-trends/ownership";
 import {
   DEADLINE_BUILD_HOUR,
   DEADLINE_BUILD_MINUTE,
@@ -391,32 +390,37 @@ export async function executeDueStageJobs(prisma: PrismaClient, options: { now?:
     try {
       if (job.stage === "SQUAD_IMPORT") {
         if (!scope) throw new Error("Sports sync scope is not configured for the contest.");
-        const { syncSportsRuSquadSnapshots } = await import("@/machete/sports_ru_squad_snapshots");
-        const result = await syncSportsRuSquadSnapshots(prisma, [scope]);
-        const published = await finishStageJob(prisma, job, { status: "SUCCEEDED", result }, clock(), async (tx) => {
+        // The morning pipeline already imported published squads. Record the
+        // actual receipt, including a missing import, without a second provider call.
+        const last = await prisma.sportsRuSquadSnapshot.findFirst({
+          where: { leagueId: scope.leagueId, season: scope.season, status: "COMPLETE", fetchedAt: { not: null } },
+          select: { fetchedAt: true }, orderBy: { fetchedAt: "desc" }
+        });
+        const result = { observedAt: last?.fetchedAt?.toISOString() ?? null, source: "daily" };
+        const ready = Boolean(last?.fetchedAt && +last.fetchedAt <= +now && +now - +last.fetchedAt <= 26 * 3_600_000);
+        const published = await finishStageJob(prisma, job, { status: ready ? "SUCCEEDED" : "DEGRADED", result }, clock(), async (tx) => {
           await tx.deadlineDataSnapshot.upsert({
             where: { campaignId_inputVersion_dataset: { campaignId: campaign.id, inputVersion: job.inputVersion, dataset: "SQUAD_IMPORT" } },
-            create: { campaignId: campaign.id, inputVersion: job.inputVersion, dataset: "SQUAD_IMPORT", status: "READY", revision: null, coverage: result as Prisma.InputJsonValue, freshness: { at: now.toISOString() } },
-            update: { status: "READY", coverage: result as Prisma.InputJsonValue, freshness: { at: now.toISOString() }, capturedAt: now }
+            create: { campaignId: campaign.id, inputVersion: job.inputVersion, dataset: "SQUAD_IMPORT", status: ready ? "READY" : "DEGRADED", revision: null, coverage: result as Prisma.InputJsonValue, freshness: { at: result.observedAt } },
+            update: { status: ready ? "READY" : "DEGRADED", coverage: result as Prisma.InputJsonValue, freshness: { at: result.observedAt }, capturedAt: now }
           });
         });
-        if (published) summary.succeeded += 1;
+        if (published) { if (ready) summary.succeeded += 1; else summary.degraded += 1; }
       } else if (job.stage === "DATA_REFRESH") {
-        const { runSportsRuFantasySyncNow } = await import("@/server/sports-ru-fantasy-sync-scheduler");
         const { runSorareInsideSyncNow } = await import("@/server/sorareinside-scheduler");
         const xiThreshold = campaign.reportDate ? dueAt(campaign.reportDate, DEADLINE_REFRESH_HOUR, DEADLINE_REFRESH_MINUTE) : now;
-        const [syncResult, xi] = await Promise.all([
-          scope ? runSportsRuFantasySyncNow("manual", [scope]) : Promise.resolve(null),
+        const [receipt, xi] = await Promise.all([
+          prisma.fantasyPlayerPrice.aggregate({ where: { contestId: campaign.contestId, provider: "SPORTS_RU" }, _max: { lastSeenAt: true } }),
           runSorareInsideSyncNow({ notBefore: xiThreshold })
         ]);
-        const ownership = await captureSportsOwnershipSnapshots(prisma, { contestIds: [campaign.contestId], now: () => now });
-        const sync = syncResult?.started === true && syncResult.failed === 0 && syncResult.unavailable === 0 && syncResult.succeeded > 0;
+        const lastPrice = receipt._max.lastSeenAt;
+        const sync = Boolean(lastPrice && +lastPrice <= +now && +now - +lastPrice <= 26 * 3_600_000);
         const xiCoverage = contest && xi ? xi.byScope[`${contest.leagueId}:${contest.season}`] ?? {} : {};
         const xiCount = Object.values(xiCoverage).reduce((total, count) => total + count, 0);
         const xiReady = xi != null && Date.parse(xi.startedAt) >= xiThreshold.getTime() && xiCount > 0 &&
           (xiCoverage.APPLIED ?? 0) + (xiCoverage.UNCHANGED ?? 0) === xiCount;
         const degraded = !sync || !xiReady;
-        const result = { ownership, sync, xi: xi ? { status: xi.status, startedAt: xi.startedAt, finishedAt: xi.finishedAt ?? null, coverage: xiCoverage } : null };
+        const result = { pricesAt: lastPrice?.toISOString() ?? null, sync, xi: xi ? { status: xi.status, startedAt: xi.startedAt, finishedAt: xi.finishedAt ?? null, coverage: xiCoverage } : null };
         const finishedAt = clock();
         const retryInMs = xi?.status === "ALREADY_RUNNING" && job.attempts < STAGE_MAX_ATTEMPTS && cutoff && finishedAt < cutoff ? 5 * 60 * 1000 : null;
         const published = await finishStageJob(prisma, job, { status: degraded ? "DEGRADED" : "SUCCEEDED", result,

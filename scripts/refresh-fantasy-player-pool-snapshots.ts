@@ -1,4 +1,5 @@
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+import { recordSqlQuery, diagnosticSqlWindow, observeHeavyJob } from "../src/server/runtime-diagnostics";
 import { PrismaClient } from "@prisma/client";
 
 import { refreshFantasyPlayerPoolSnapshots } from "../src/machete/fantasy-player-pool-snapshots";
@@ -20,7 +21,9 @@ async function main() {
   const leagueId = value("--league-id");
   const season = value("--season");
   if (season && !leagueId) throw new Error("--season requires --league-id");
-  const prisma = new PrismaClient();
+  const prisma = new PrismaClient({ log: [{ level: "query", emit: "event" }] });
+  prisma.$on("query", event => recordSqlQuery(event.query, event.duration));
+  const stop = observeHeavyJob("pool");
   const startedAt = performance.now();
   try {
     const result = await refreshFantasyPlayerPoolSnapshots(prisma, {
@@ -33,6 +36,8 @@ async function main() {
       await new Promise<void>((resolve, reject) => process.send!({ type: "player-pool-result", result }, (error) => error ? reject(error) : resolve()));
     } else if (result.failed.length > 0 || result.scopes === 0) process.exitCode = 1;
   } finally {
+    stop();
+    console.log(JSON.stringify({ scope: "pool-sql", leagueId, ...diagnosticSqlWindow() }));
     await prisma.$disconnect();
     if (process.connected) process.disconnect?.();
   }

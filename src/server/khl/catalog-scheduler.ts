@@ -7,10 +7,6 @@ import { importCatalog } from "./catalog-sync";
 import { enqueueKhl } from "./jobs";
 import { runNextKhl } from "./coordinator";
 import { lockValidLease } from "./lease";
-import { startKhlRetentionScheduler } from "./retention";
-import { startKhlHistoryScheduler } from "./history-scheduler";
-
-let started = false;
 
 export async function refreshKhlCatalogs(contestId?: string) {
   if (process.env.KHL_SYNC_ENABLED !== "true") return;
@@ -39,17 +35,4 @@ export async function refreshKhlCatalogs(contestId?: string) {
     } }, queued.id);
     if (result?.status !== "DONE" && result) console.warn("KHL catalog sync", result);
   }
-}
-
-export function startKhlCatalogScheduler() {
-  if (started || process.env.KHL_SYNC_ENABLED !== "true") return;
-  started = true;
-  startKhlHistoryScheduler();
-  startKhlRetentionScheduler();
-  async function tick() {
-    try { await refreshKhlCatalogs(); }
-    catch (error) { console.error("KHL catalog scheduler failed", error); }
-    finally { setTimeout(() => { void tick(); }, 45000).unref(); }
-  }
-  void tick();
 }

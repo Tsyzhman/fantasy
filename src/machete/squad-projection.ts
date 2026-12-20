@@ -253,10 +253,11 @@ export function buildFormulaProjectionIndex(
       const team = pipelineTeamTotals(fixture, participants, teamContext);
       const projection = projectTeamPlayers(team, participants);
 
+      const byId = new Map(candidates.map(entry => [entry.input.playerId, entry]));
       for (const player of projection.players) {
         if (player.playerId === teamAttackAllocationReservePlayerId) continue;
         const key = fixturePlayerProjectionKey(fixture.id, player.playerId);
-        const candidate = candidates.find((entry) => entry.input.playerId === player.playerId);
+        const candidate = byId.get(player.playerId);
         byFixturePlayer.set(key, player);
         formulaMetricsByFixturePlayer.set(key, {
           ...(candidate?.metrics ?? {}),

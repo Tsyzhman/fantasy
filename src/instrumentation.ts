@@ -14,10 +14,11 @@ export const onRequestError: Instrumentation.onRequestError = (error, request, c
 
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const { startRuntimeDiagnostics } = await import("./server/runtime-diagnostics");
+  const { startRuntimeDiagnostics, observeHeavyJob } = await import("./server/runtime-diagnostics");
   startRuntimeDiagnostics();
 
   if (process.env.FANTASY_MODEL_FORECAST_CHILD === "true") {
+    const stop = observeHeavyJob("model");
     let exitCode = 1;
     try {
       const { runFantasyModelForecastSyncNow } = await import("./server/fantasy-model-forecast-scheduler");
@@ -25,6 +26,7 @@ export async function register() {
     } catch (error) {
       console.error("Isolated fantasy model forecast recalculation crashed.", error);
     } finally {
+      stop();
       const { prisma } = await import("./lib/db");
       await prisma.$disconnect().catch((error) => console.error("Could not disconnect isolated forecast database client.", error));
     }
@@ -40,23 +42,17 @@ export async function register() {
     // @spec spec://modules/machete/INFRA-004-sorareinside-starters#runtime
     const { startSorareInsideScheduler } = await import("./server/sorareinside-scheduler");
     startSorareInsideScheduler();
-    const { startKhlCatalogScheduler } = await import("./server/khl/catalog-scheduler");
-    startKhlCatalogScheduler();
+    // @spec spec://modules/machete/FEAT-011-sports-live#source
+    const { startSportsLiveScheduler } = await import("./server/sports-live/scheduler");
+    startSportsLiveScheduler();
+    const { startFixtureOddsScheduler } = await import("./server/fixture-odds-scheduler");
+    startFixtureOddsScheduler();
+    // KHL statistics and forecasts share the 05:00 job. Only odds keep their cadence.
+    const { startHockeyOddsScheduler } = await import("./server/khl/odds-sync");
+    startHockeyOddsScheduler();
     const { startMacheteDailyFotMobSyncScheduler } = await import("./server/machete-daily-sync");
     const { startIngestionWorkerLoop } = await import("./server/ingestion-worker-loop");
     const { startLeagueSeasonRetentionScheduler } = await import("./server/league-season-retention-scheduler");
-    const { startDataQualityAuditScheduler } = await import("./server/data-quality-audit-scheduler");
-    const { startSportsRuFantasySyncScheduler } = await import("./server/sports-ru-fantasy-sync-scheduler");
-    const { startSportsRuSquadSnapshotScheduler } = await import("./server/sports-ru-squad-snapshot-scheduler");
-    const { startFixtureOddsScheduler } = await import("./server/fixture-odds-scheduler");
-    const { startSquadPlanningSnapshotScheduler } = await import("./server/squad-planning-snapshot-scheduler");
-    const { startFoontasyForecastScheduler } = await import("./server/foontasy-forecast-scheduler");
-    // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#sportlab-fun
-    const { startSportLabFunScheduler } = await import("./server/sportlab-fun-scheduler");
-    const { startFantasyModelForecastScheduler } = await import("./server/fantasy-model-forecast-scheduler");
-    const { startFantasyPlayerPoolSnapshotScheduler } = await import("./server/fantasy-player-pool-snapshot-scheduler");
-    // @spec spec://modules/machete/FEAT-006-sports-popularity#scenarios
-    const { startSportsTrendsScheduler } = await import("./server/sports-trends/scheduler");
     // @spec spec://modules/telegram/INFRA-005-deadline-pipeline#pipeline
     const { startDeadlineReportScheduler } = await import("./server/deadline-reports/scheduler");
     // @spec spec://modules/telegram/FEAT-007-deadline-assistant#actors
@@ -64,19 +60,6 @@ export async function register() {
 
     startMacheteDailyFotMobSyncScheduler();
     startLeagueSeasonRetentionScheduler();
-    startDataQualityAuditScheduler();
-    startSportsRuFantasySyncScheduler();
-    startSportsRuSquadSnapshotScheduler();
-    // @spec spec://modules/machete/FEAT-011-sports-live#source
-    const { startSportsLiveScheduler } = await import("./server/sports-live/scheduler");
-    startSportsLiveScheduler();
-    startFixtureOddsScheduler();
-    startSquadPlanningSnapshotScheduler();
-    startFoontasyForecastScheduler();
-    startSportLabFunScheduler();
-    startFantasyModelForecastScheduler();
-    startFantasyPlayerPoolSnapshotScheduler();
-    startSportsTrendsScheduler();
     startDeadlineReportScheduler();
     startTelegramPollingScheduler();
     startIngestionWorkerLoop();

@@ -1,9 +1,9 @@
 [Unit]
-Description=KHL incremental statistics refresh hourly at minute 22
+Description=KHL incremental statistics refresh daily at 05:00 Moscow
 
 [Timer]
-OnCalendar=*-*-* *:22:00 Europe/Moscow
-Persistent=true
+OnCalendar=*-*-* 05:00:00 Europe/Moscow
+Persistent=false
 AccuracySec=1s
 RandomizedDelaySec=0
 Unit=fantasy-khl-statistics.service

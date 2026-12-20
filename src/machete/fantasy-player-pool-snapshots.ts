@@ -139,43 +139,37 @@ export async function buildAndPublishFantasyPlayerPoolSnapshot(
   scope: SnapshotScope,
   variant: FantasyPlayerPoolSnapshotVariant
 ) {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const xiBefore = await loadFantasyStartingXiState(prisma, scope.league);
-    const data = await loadFantasySquadPlannerData(
-      prisma,
-      FANTASY_PLAYER_POOL_SNAPSHOT_SYSTEM_USER_ID,
-      scope.league,
-      null,
-      {
-        readiness: undefined,
-        historySettings: defaultFantasyHistorySettings,
-        skipSavedSquads: true,
-        provider: "SPORTS_RU",
-        contestId: scope.contestId
-      }
-    );
-    const xiAfter = await loadFantasyStartingXiState(prisma, scope.league);
-    if (xiBefore.revision !== xiAfter.revision) {
-      if (attempt === 0) continue;
-      throw new Error("Starting XI changed while CURRENT_XI was being calculated; stale revision was not published.");
+  const startedAt = new Date();
+  // XI may change mid-calculation. The UI applies the latest complete roster.
+  const xiAfter = await loadFantasyStartingXiState(prisma, scope.league);
+  const data = await loadFantasySquadPlannerData(
+    prisma,
+    FANTASY_PLAYER_POOL_SNAPSHOT_SYSTEM_USER_ID,
+    scope.league,
+    null,
+    {
+      readiness: undefined,
+      historySettings: defaultFantasyHistorySettings,
+      skipSavedSquads: true,
+      provider: "SPORTS_RU",
+      contestId: scope.contestId
     }
-
-    const players = data.players.map(snapshotPlayer);
-    if (players.length === 0) throw new Error("The planner returned an empty player pool.");
-    const dataFreshness = await loadFantasyPlayerPoolDataFreshness(prisma, scope.league);
-    return publishFullFantasyPlayerPoolSnapshot(prisma, {
-      scope,
-      variant,
-      sourceXiRevision: xiAfter.revision,
-      players,
-      metadata: {
-        ...fantasyPlayerPoolSnapshotMetadata(data, dataFreshness),
-        providerScheduleRevision: scope.scheduleRevision,
-        startingXiTeamRevisions: xiAfter.teamRevisions
-      }
-    });
-  }
-  throw new Error("Fantasy player-pool snapshot could not reach a stable starting-XI revision.");
+  );
+  const players = data.players.map(snapshotPlayer);
+  if (players.length === 0) throw new Error("The planner returned an empty player pool.");
+  const dataFreshness = await loadFantasyPlayerPoolDataFreshness(prisma, scope.league);
+  return publishFullFantasyPlayerPoolSnapshot(prisma, {
+    scope,
+    startedAt,
+    variant,
+    sourceXiRevision: xiAfter.revision,
+    players,
+    metadata: {
+      ...fantasyPlayerPoolSnapshotMetadata(data, dataFreshness),
+      providerScheduleRevision: scope.scheduleRevision,
+      startingXiTeamRevisions: xiAfter.teamRevisions
+    }
+  });
 }
 
 export async function refreshCurrentXiTeamSnapshot(
@@ -583,6 +577,7 @@ async function publishFullFantasyPlayerPoolSnapshot(
     scope: SnapshotScope;
     variant: FantasyPlayerPoolSnapshotVariant;
     sourceXiRevision: string | null;
+    startedAt: Date;
     players: SnapshotPlayer[];
     metadata: FantasyPlayerPoolSnapshotMetadata;
   }
@@ -600,9 +595,6 @@ async function publishFullFantasyPlayerPoolSnapshot(
   const snapshot = await prisma.$transaction(async (tx) => {
     const lockKey = `fantasy-player-pool-snapshot:${input.scope.contestId}:${input.variant}`;
     await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
-    if (await loadFantasyStartingXiRevision(tx, input.scope.league) !== input.sourceXiRevision) {
-      throw new Error("Starting XI advanced before snapshot publication; stale revision was not published.");
-    }
     await requireCurrentProviderSchedule(tx, input.scope);
     const created = await tx.fantasyPlayerPoolSnapshot.create({
       data: {
@@ -623,6 +615,10 @@ async function publishFullFantasyPlayerPoolSnapshot(
       }
     });
     await insertSnapshotPlayers(tx, snapshotId, input.players);
+    // Keep requests submitted during calculation for the next daily pass.
+    await tx.fantasyPlayerPoolRefreshRequest.deleteMany({
+      where: { leagueId: input.scope.league.leagueId, season: input.scope.league.season, requestedAt: { lte: input.startedAt } }
+    });
     await pruneFantasyPlayerPoolSnapshotRevisions(tx, input.scope.contestId, input.variant);
     return created;
   }, { maxWait: 10_000, timeout: publishTransactionTimeoutMs });

@@ -14,6 +14,8 @@ test("Sports.ru squad scheduler checks frequently without accepting unsafe inter
   assert.equal(sportsRuSquadSnapshotIntervalMilliseconds("61"), 5 * 60 * 1_000);
 });
 
-test("Sports.ru squad snapshot scheduler starts with the server", () => {
-  assert.match(instrumentationSource, /startSportsRuSquadSnapshotScheduler/);
+test("Sports.ru squad snapshot runs in the morning pipeline only", () => {
+  assert.doesNotMatch(instrumentationSource, /startSportsRuSquadSnapshotScheduler/);
+  const daily = readFileSync(new URL("../server/machete-daily-sync.ts", import.meta.url), "utf8");
+  assert.match(daily, /runSportsRuSquadSnapshotSyncNow/);
 });

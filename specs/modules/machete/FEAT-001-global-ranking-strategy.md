@@ -68,6 +68,8 @@ Context: N, rank, team and leader points, T/R, ER for no more than 6 completed r
 
 ## 7. Contracts {#contracts}
 
+Scheduled calculations follow `spec://common/INFRA-006-continuous-deployment#heavy-jobs`. The 07:00 Moscow run prepares a daily Sports.ru snapshot, including the complete requested horizon. Starting XI updates have a separate revision, checked by visible tabs. Pending legacy refresh markers are coalesced by club and acknowledged only after successful daily publication. Read current prices and saved transfer state for saves. Use the complete planner when a required player or position cannot be verified. Price health uses a daily 26-hour budget with a separate operator override.
+
 The desktop pool remains virtualized and touch pool remains paginated at 18 players. Column selection and its existing persisted preferences are also available on touch screens; expanded mobile analytics use the selected metrics, including FFO and rotation risk, with touch/keyboard explanations. Confidence percentages have a visible data-quality label. Resize separators are focusable and support arrows, Shift acceleration, Home/End bounds and Enter reset, with current/min/max ARIA values; pointer resize and double-click reset remain. Pool rendering, forecast explanations, projection arithmetic and team-strength inputs have separate responsibility modules while preserving planner public exports and recommendations.
 
 Touch users can choose a supported player column/metric and reverse ascending/descending order through visible controls before the mobile player list. The active column and direction remain explicit. Supported fixed columns and selected sortable analytical columns use the same sort state and arithmetic as desktop; fixtures/actions are not presented as numeric sort options. Sorting applies to the complete filtered pool before pagination, retains null-last and stable ties, returns pagination to its first group, and preserves the squad, active filters and selected column preferences.
@@ -82,7 +84,7 @@ Pure functions in `src/machete/global-strategy.ts` and `src/machete/global-strat
 
 ### Playing time for marked starters in Sports.ru FO {#starter-event-minutes}
 
-In the nearest projected fixture, a field player marked in the club XI gets at least 55 minutes of exposure for per-90 events in the primary component FO forecast. Use the larger of 55 and the history-adjusted exposure, within the existing expected playing time. The mark is a lineup forecast. Appearance thresholds, rate estimates, position priors and team event totals keep their own calculations. The fixture breakdown shows the event-minute floor when it raises exposure. Alt, FPL, and the external FFO feed use their own forecasts.
+Sports.ru projections use historical evidence without changing formula inputs or allocating additional minutes on a predicted XI change. Compute base FO and Alt for the whole eligible roster in the morning. Overlay current club flags and probabilities after the read. For a complete eleven, the nearest Alt slot outside the XI remains unavailable, including its adjusted view. Preserve FO, FFO, later rounds, the saved squad and the original Alt value. Restore the original when the lineup changes. Never apply a dated lineup to a different or started match. The existing generic formula primitives remain available for independent simulations.
 
 Squad pool metadata records the component projection version. Earlier READY pools remain readable until sequential refresh publishes a full revision with the current version. Incremental team refreshes copy player rows only from a revision using that version.
 
@@ -214,8 +216,8 @@ changes again before publication.
 The official FPL planner checks its separately synchronized contest calendar
 and price roster. Require current official fixtures with canonical match
 bindings, at least 11 mapped players per upcoming club, and confirmed results
-and player minutes for completed matches. The 13-hour freshness limit covers
-the twice-daily FPL sync. Preserve the upstream import and audit signals for
+and player minutes for completed matches. The 26-hour freshness limit covers
+the daily FPL sync. Preserve the upstream import and audit signals for
 diagnosis.
 
 On each official FPL sync, check the last five finalized gameweeks, refresh the
@@ -358,7 +360,7 @@ Each pass uses one sign-in for the leagues that need data. A failure, an unpubli
 
 Sports.ru Squad shows `FUN` as a sortable, filterable and exportable player-pool column. It shows SportLab's expected points with playing probability included for the selected tour. Numeric scores display to two decimals. Missing players or tours show a dash. The default layout shows `FUN`, and existing layouts gain it once and can subsequently hide it.
 
-The worker signs in to SportLab once per hourly pass and reads the Sports.ru builder for each active supported competition: RPL, Premier League, Championship, LaLiga, Bundesliga, Serie A, Ligue 1, Eredivisie, Liga Portugal, Süper Lig, Champions League and Europa League. It binds the feed to the exact Sports.ru contest season and published tour IDs, takes `pts` at the matching tour index, and uses the Sports.ru player ID from the price-backed pool. Partial horizons can contain unpublished tours. An invalid scope, unavailable tour or failed request preserves its latest published forecast. Each contest season and tour keeps one versioned snapshot, and an older observation cannot replace a newer one. Keep the account credentials in the worker's protected configuration.
+The worker signs in to SportLab once per morning pass and reads the Sports.ru builder for each active supported competition: RPL, Premier League, Championship, LaLiga, Bundesliga, Serie A, Ligue 1, Eredivisie, Liga Portugal, Süper Lig, Champions League and Europa League. It binds the feed to the exact Sports.ru contest season and published tour IDs, takes `pts` at the matching tour index, and uses the Sports.ru player ID from the price-backed pool. Partial horizons can contain unpublished tours. An invalid scope, unavailable tour or failed request preserves its latest published forecast. Each contest season and tour keeps one versioned snapshot, and an older observation cannot replace a newer one. Keep the account credentials in the worker's protected configuration.
 
 The authenticated Squad read route serves the selected tour independently of the materialized player pool. An open visible pool refreshes the selected forecast without replacing the user's selected squad or refreshing projections. `FUN` is a comparison in the player pool. Existing optimizer inputs and suggestions keep using their selected forecast source.
 

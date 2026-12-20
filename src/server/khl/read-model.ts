@@ -1,3 +1,4 @@
+import { dailyForecastWindow } from "@/khl/daily-forecast";
 /** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api */
 import type { KhlFantasyPlayer, Prisma } from "@prisma/client";
 import type { KhlPlayer, KhlPosition, Observation, KhlForecastExplanation } from "@/khl/contracts";
@@ -45,7 +46,7 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
     recentPlayedStats(db, { playerIds: ids, seasonId: contest.seasonId, now }, historyWindow),
     recentOfficialScores(db, contestId, rows.map(p => p.id), now, historyWindow),
     db.khlMatch.findMany({ where: { seasonId: contest.seasonId, startsAt: { gte: now, lt: new Date(now.getTime() + 42 * 86400000) }, ...(options.weekId ? { weeks: { some: { contestId, weekId: options.weekId } } } : {}) }, include: { home: true, away: true, weeks: { where: { contestId } } }, orderBy: { startsAt: "asc" }, take: 500 }),
-    db.khlForecastRevision.findFirst({ where: { contestId, dataRevision: contest.revision, status: "PUBLISHED", asOf: { lte: now, gte: new Date(now.getTime() - 3600000) }, horizonEnd: { gt: now } }, orderBy: { asOf: "desc" }, include: { players: { where: { playerId: { in: ids } }, take: 40000 } } }),
+    db.khlForecastRevision.findFirst({ where: { contestId, dataRevision: contest.revision, status: "PUBLISHED", asOf: dailyForecastWindow(now), horizonEnd: { gt: now } }, orderBy: { asOf: "desc" }, include: { players: { where: { playerId: { in: ids } }, take: 40000 } } }),
     db.khlPlayerMatchStat.groupBy({ by: ["playerId"], where: { playerId: { in: ids }, participationStatus: "PLAYED", availableAt: { lte: now }, match: { seasonId: contest.seasonId, status: "FINAL", startsAt: { lte: now } } },
       _sum: { toiSeconds: true, ppToiSeconds: true, pkToiSeconds: true, attackZoneSeconds: true, goals: true, assists: true, shotsOnGoal: true, blockedShots: true, pimMinutes: true, plusMinus: true, saves: true, goalsAgainst: true },
       _count: { _all: true, toiSeconds: true, ppToiSeconds: true, pkToiSeconds: true, attackZoneSeconds: true, goals: true, assists: true, shotsOnGoal: true, blockedShots: true, pimMinutes: true, plusMinus: true, saves: true, goalsAgainst: true }, _max: { observedAt: true } })
@@ -82,11 +83,8 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
     dto.fixtures = matches.flatMap(match => {
       const membership = detail.memberships.find(m => m.startsAt <= match.startsAt && (!m.endsAt || m.endsAt > match.startsAt));
       if (!membership || membership.teamId !== match.homeId && membership.teamId !== match.awayId || !["SCHEDULED", "LIVE", "FINAL", "POSTPONED", "CANCELLED"].includes(match.status)) return [];
-      let projection = playerForecasts.find(p => p.matchId === match.id);
-      const adjustment = (projection?.components as unknown as KhlForecastExplanation | undefined)?.match?.adjustment;
-      const lineAge = adjustment?.observedAt ? now.getTime() - Date.parse(adjustment.observedAt) : Infinity;
-      if (adjustment?.probability != null && (lineAge < 0 || lineAge > (match.startsAt.getTime() - now.getTime() <= 6 * 3600000 ? 5 * 60000 : 30 * 60000))) projection = undefined;
-      return [{ isHome: membership.teamId === match.homeId, forecast: projection?.components ? (projection.components as unknown as KhlForecastExplanation).match : undefined, id: match.id, weekId: match.weeks[0]?.weekId ?? "", startsAt: match.startsAt.toISOString(), opponent: membership.teamId === match.homeId ? match.away.name : match.home.name, status: match.status as KhlPlayer["fixtures"][number]["status"], expectedPoints: projection?.expectedPoints != null ? { value: projection.expectedPoints, quality: "ESTIMATE" as const, source: forecast!.modelVersion, asOf: forecast!.asOf.toISOString(), reason: forecast!.quality } : unknown<number>("Прогноз матча не готов"), startProbability: projection?.participationProbability != null ? { value: projection.participationProbability, quality: "ESTIMATE" as const, source: forecast!.modelVersion, asOf: forecast!.asOf.toISOString() } : unknown<number>("Нет подтверждённой вероятности участия") }];
+      const projection = playerForecasts.find(p => p.matchId === match.id);
+      return [{ isHome: membership.teamId === match.homeId, forecast: projection?.components ? (projection.components as unknown as KhlForecastExplanation).match : undefined, id: match.id, weekId: match.weeks[0]?.weekId ?? "", startsAt: match.startsAt.toISOString(), opponent: membership.teamId === match.homeId ? match.away.name : match.home.name, status: match.status as KhlPlayer["fixtures"][number]["status"], expectedPoints: projection?.expectedPoints != null ? { value: projection.expectedPoints, quality: "ESTIMATE" as const, source: forecast!.modelVersion, asOf: forecast!.asOf.toISOString(), reason: "Суточный прогноз на момент расчёта · " + forecast!.quality } : unknown<number>("Прогноз матча не готов"), startProbability: projection?.participationProbability != null ? { value: projection.participationProbability, quality: "ESTIMATE" as const, source: forecast!.modelVersion, asOf: forecast!.asOf.toISOString() } : unknown<number>("Нет подтверждённой вероятности участия") }];
     });
     const fixtureIds = new Set(dto.fixtures.filter(f => f.status === "SCHEDULED" && forecast && new Date(f.startsAt) < forecast.horizonEnd).map(f => f.id));
     const projections = playerForecasts.filter(p => fixtureIds.has(p.matchId));
@@ -100,9 +98,9 @@ export async function readiness(db: Prisma.TransactionClient, contestId: string)
     db.khlContest.findUniqueOrThrow({ where: { id: contestId } }), db.khlSourceContract.findMany({ take: 100 }),
     db.khlRuleset.findFirst({ where: { contestId }, orderBy: { fetchedAt: "desc" } }),
     db.khlFantasyWeek.count({ where: { contestId, verified: true } }),
-    db.khlForecastRevision.findFirst({ where: { contestId, status: "PUBLISHED", asOf: { gte: new Date(Date.now() - 3600000) } }, orderBy: { asOf: "desc" } })
+    db.khlForecastRevision.findFirst({ where: { contestId, status: "PUBLISHED", asOf: dailyForecastWindow(new Date()) }, orderBy: { asOf: "desc" } })
   ]);
   const ready = (provider: string) => contracts.some(c => c.provider === provider && c.permissionStatus === "VERIFIED" && c.health === "HEALTHY" && c.verifiedAt && c.lastSuccessAt && Date.now() - c.lastSuccessAt.getTime() < 86400000);
   const reasons = [!contest.catalogComplete && "CATALOG_INCOMPLETE", !contest.calendarComplete && "CALENDAR_INCOMPLETE", !weeks && "WEEK_BOUNDARY_UNVERIFIED", !rules?.verifiedAt && "SCORING_PROVISIONAL", !ready("KHL_XG") && "XG_UNAVAILABLE", !ready("KHL_STATS") && "STATS_FEED_UNVERIFIED", !ready("FONBET_HOCKEY") && "HOCKEY_ODDS_DICTIONARY_UNVERIFIED", !ready("SPORTS_RU_TEAM") && "PROVIDER_TEAM_IMPORT_UNAVAILABLE"].filter((v): v is string => !!v);
-  return { status: reasons.length ? "degraded" : "ready", reasons, features: { localDrafts: true, verifiedTransfers: ready("SPORTS_RU_TEAM") && !!weeks, forecasts: !!forecast && contest.calendarComplete }, coverage: Object.fromEntries(contracts.map(c => [c.provider, c.coverage])) };
+  return { status: reasons.length ? "degraded" : "ready", reasons, features: { localDrafts: true, verifiedTransfers: ready("SPORTS_RU_TEAM") && !!weeks, forecasts: !!forecast && forecast.dataRevision === contest.revision && contest.calendarComplete }, coverage: Object.fromEntries(contracts.map(c => [c.provider, c.coverage])) };
 }
