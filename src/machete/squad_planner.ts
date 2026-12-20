@@ -1378,8 +1378,9 @@ export async function loadFantasySquadPlannerData(
         valueScore: price.price > 0 ? roundFantasyValue((roundPoints[0] ?? predictedFp ?? 0) / price.price) : 0,
         roundPoints,
         roundFixtureCounts,
-        nextFixtureKickoff: nextFixture?.kickoffAt?.toISOString() ?? null,
-        nextFixtureRoundIndex: nextFixture ? teamFixturesByRound.findIndex(fixtures => fixtures.some(f => f.id === nextFixture.id)) : -1,
+        fixtureKickoffsByRound: teamFixturesByRound.map(fixtures =>
+          fixtures.flatMap(f => f.kickoffAt ? [f.kickoffAt.toISOString()] : [])
+        ),
         fixtures,
         fixtureFullNames,
         fixtureDifficulties,

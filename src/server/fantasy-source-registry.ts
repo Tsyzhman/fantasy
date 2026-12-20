@@ -34,8 +34,8 @@ export function orderUpcomingLeagues<T extends DailyLeague>(scopes: T[], fixture
     .sort((a, b) => starts.get(leagueKey(a))! - starts.get(leagueKey(b))! || leagueKey(a).localeCompare(leagueKey(b)));
 }
 
-export async function upcomingFootballLeagues(db: Pick<PrismaClient, "coreMatch" | "fantasyProviderFixture">,
-  scopes: DailyLeague[], now = new Date()) {
+export async function upcomingFootballLeagues<T extends DailyLeague>(db: Pick<PrismaClient, "coreMatch" | "fantasyProviderFixture">,
+  scopes: T[], now = new Date()) {
   if (!scopes.length) return [];
   const range = { gte: now, lte: new Date(+now + footballWindowMs) };
   const OR = scopes.map(({ leagueId, season }) => ({ leagueId, season }));

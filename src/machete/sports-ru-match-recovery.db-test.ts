@@ -143,6 +143,11 @@ test("verified Sports.ru protocols repair missing matches and unblock only a cur
     await prisma.fantasyPlayerPrice.updateMany({
       where: { contestId: contest.id, teamId: home }, data: { lastSeenAt: playedAt }
     });
+    const dailyRoster = await withSportsRuPlannerInputs(prisma, base, scope);
+    assert.equal(dailyRoster.sportsRuInputs?.rosterFresh, true, "24h-old price observations survive until the next import");
+    await prisma.fantasyPlayerPrice.updateMany({
+      where: { contestId: contest.id, teamId: home }, data: { lastSeenAt: new Date(+now - 27 * 3_600_000) }
+    });
     const outdatedRoster = await withSportsRuPlannerInputs(prisma, base, scope);
     assert.equal(outdatedRoster.sportsRuInputs?.calendarVerified, true);
     assert.equal(outdatedRoster.sportsRuInputs?.rosterFresh, false);

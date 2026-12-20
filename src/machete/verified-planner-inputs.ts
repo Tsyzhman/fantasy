@@ -132,7 +132,8 @@ async function readVerifiedPlannerInputs(db: PrismaClient, scope: Scope, provide
         )) AS "canonicalUpcomingMissing",
       (SELECT COUNT(*)::int FROM fixtures f LEFT JOIN statistics s ON s.match_id = f.match_id
         WHERE (f.status = ${closedStatus} AND (s.match_id IS NULL OR s.home_players < 11 OR s.away_players < 11))
-           OR (f.status IS DISTINCT FROM ${closedStatus} AND f.kickoff_at <= ${overdue})) AS "missingMatchStats",
+           OR (f.status IS DISTINCT FROM ${closedStatus} AND f.kickoff_at <= ${overdue}
+               AND f.kickoff_at <= c.schedule_synced_at)) AS "missingMatchStats",
       (SELECT MAX(data_at) FROM statistics) AS "latestMatchStatsAt"
     FROM contest c
   `;

@@ -5,7 +5,7 @@ import { evaluateDataQualityAuditRunHealth } from "@/machete/data_quality_monito
 import { readDataQualityAuditScheduleConfig } from "@/machete/data_quality_schedule";
 import { evaluatePlannerDefaultScope, loadPlannerReadinessByScope, plannerReadinessKey } from "@/machete/planner_readiness";
 import { loadSharedLeagueSeasonOptions } from "@/machete/shared_read_model";
-import { loadActiveFantasySourceScopes } from "@/server/fantasy-source-registry";
+import { leagueKey, loadActiveFantasySourceScopes, upcomingFootballLeagues } from "@/server/fantasy-source-registry";
 import { latestFantasyPlayerPoolSnapshot, parseFantasyPlayerPoolSnapshotMetadata } from "@/machete/fantasy-player-pool-snapshots";
 import { withSportsRuPlannerInputs } from "@/machete/verified-planner-inputs";
 
@@ -29,6 +29,23 @@ export async function GET() {
     config.scopes = await loadActiveFantasySourceScopes(prisma);
     if (!config.scopes.length) return NextResponse.json({ status: "error", reason: "SCOPES_NOT_CONFIGURED" }, { status: 503 });
     const now = Date.now();
+    const configured = config.scopes;
+    const upcoming = await upcomingFootballLeagues(prisma, configured, new Date(now));
+    const selected = new Set(upcoming.map(leagueKey));
+    const skipped = configured.map(leagueKey).filter(key => !selected.has(key));
+    if (!upcoming.length) {
+      // Preserve the alert for missing calendars. Only a dated future break
+      // is a valid reason to idle every configured scope.
+      const future = await prisma.coreMatch.findFirst({
+        where: { finished: false, cancelled: false, matchDate: { gt: new Date(now) },
+          OR: configured.map(({ leagueId, season }) => ({ leagueId, season })) },
+        select: { id: true }
+      });
+      return NextResponse.json({ status: future ? "idle" : "error", healthy: Boolean(future),
+        reason: future ? "NO_MATCHES_WITHIN_14_DAYS" : "NO_FUTURE_CALENDAR", skipped, results: [], plannerDefaults: [], sources: [] },
+        { status: future ? 200 : 503 });
+    }
+    config.scopes = upcoming;
     const results = await Promise.all(
       config.scopes.map(async (scope) => {
         const run = await prisma.dataQualityAuditRun.findFirst({
@@ -94,7 +111,7 @@ export async function GET() {
     );
     const healthy = results.every((result) => result.healthy) && plannerDefaults.length > 0 && plannerDefaults.every((result) => result.healthy);
     return NextResponse.json(
-      { status: healthy ? "ok" : "error", healthy, results, plannerDefaults,
+      { status: healthy ? "ok" : "error", healthy, results, plannerDefaults, skipped,
         sources: config.scopes.map(scope => {
           const readiness = plannerReadiness.get(plannerReadinessKey(scope));
           return {

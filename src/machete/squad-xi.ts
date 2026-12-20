@@ -26,11 +26,19 @@ export function applySquadXi(players: FantasyPlannerPlayer[], update: SquadXi, n
         view.alternativeOpponentAdjustedRoundPoints?.map((value, index) => index === old.round ? old.adjusted ?? null : value);
       delete view.xiMask;
     }
-    const round = player.nextFixtureRoundIndex ?? -1;
-    const fixture = Date.parse(player.nextFixtureKickoff ?? "");
-    if (flag === false && team.complete && round >= 0 && fixture > now &&
-        (!team.kickoff || Date.parse(team.kickoff) === fixture) &&
-        view.alternativeRoundPoints && round < view.alternativeRoundPoints.length) {
+    // A round may contain a completed game or a double. Pick the next
+    // unplayed fixture, preserving other rounds after the current XI expires.
+    if (flag !== false || !team.complete || !view.alternativeRoundPoints) return view;
+    let round = -1;
+    let fixture = Infinity;
+    player.fixtureKickoffsByRound?.forEach((dates, index) => {
+      for (const date of dates) {
+        const time = Date.parse(date);
+        if (time > now && time < fixture) { round = index; fixture = time; }
+      }
+    });
+    if (round >= 0 && (!team.kickoff || Date.parse(team.kickoff) === fixture) &&
+        round < view.alternativeRoundPoints.length) {
       const adjusted = view.alternativeOpponentAdjustedRoundPoints?.[round];
       view.xiMask = { round, points: view.alternativeRoundPoints[round], predicted: view.alternativePredictedFp, adjusted };
       if (round === 0) view.alternativePredictedFp = null;

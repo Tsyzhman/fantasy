@@ -8,7 +8,7 @@ import { evaluateFantasyDataQuality, StatCoverage } from "./data_quality";
 const kickoff = "2026-12-20T14:00:00Z";
 const now = Date.parse(kickoff) - 60_000;
 const player = {
-  playerId: "1", teamId: "47", priceSource: "SPORTS_RU", nextFixtureKickoff: kickoff, nextFixtureRoundIndex: 0,
+  playerId: "1", teamId: "47", priceSource: "SPORTS_RU", fixtureKickoffsByRound: [[kickoff], ["2026-12-27T14:00:00Z"]],
   roundPoints: [2, 4], alternativeRoundPoints: [3, 5], alternativePredictedFp: 3,
   alternativeOpponentAdjustedRoundPoints: [4, 6], foontasyPoints: 7
 } as FantasyPlannerPlayer;
@@ -37,9 +37,11 @@ test("incomplete or unrelated XI, a past kickoff and FPL never suppress the proj
   for (const update of [xi(false, false), xi(false, true, "2026-12-21T14:00:00Z"), { revision: "", teams: {} }])
     assert.equal(applySquadXi([player], update, now)[0].alternativePredictedFp, 3);
   assert.equal(applySquadXi([player], xi(false), now + 60_000)[0].alternativePredictedFp, 3);
+  const moved = applySquadXi([player], xi(false, true, "2026-12-27T14:00:00Z"), now + 60_000)[0];
+  assert.deepEqual(moved.alternativeRoundPoints, [3, null]);
   const other = { ...player, priceSource: "FPL" as const };
   assert.equal(applySquadXi([other], xi(false), now)[0], other);
-  const blank = { ...player, nextFixtureRoundIndex: 1, alternativeRoundPoints: [0, 5], alternativePredictedFp: 0 };
+  const blank = { ...player, fixtureKickoffsByRound: [[], [kickoff]], alternativeRoundPoints: [0, 5], alternativePredictedFp: 0 };
   assert.deepEqual(applySquadXi([blank], xi(false), now)[0].alternativeRoundPoints, [0, null]);
 });
 

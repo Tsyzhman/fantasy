@@ -49,7 +49,7 @@ The archive of the previous season is supplemented by the official KHL match pro
 | FP history, exact time, G/A/+−/PIM, ownership %, week calendar | Sports.ru `/fantasy/hockey/player/info/107/{playerId}.html` | HTML parser with version. Previous season reviewed `?s=1317639`; do not confuse season ID with tournament ID |
 | Matches, teams, line-ups of completed matches, goals/assists, deletions, starting six | `https://khl.api.webcaster.pro/api/khl_mobile/data.json`, `events_v2.json`, `event_v2.json` | Mobile backend does not promise a public SLA. stage_id=407 corresponds to khl_id=1436 in the check 6 September; compare seasons separately |
 | TOI/PP TOI/PK TOI, смены, броски, блоки, SV/GA | Протоколы khl.ru `/game/{season}/{match}/protocol/` | Публичный REST, используемый страницей протокола, проверен с production 20 сентября; HTTP-клиент curl_cffi, без браузера. Анонимное чтение по запросу пользователя; коммерческая лицензия не заявляется |
-| Injuries | Once at 05:00 Europe/Moscow | Not a complete register of all injuries. Disappearance from the list does not in itself prove readiness to play |
+| Injuries | Section “Injured” of club applications khl.ru | Not a complete register of all injuries. Disappearance from the list does not in itself prove readiness to play |
 | Ready xG | Separately selected supplier: KHL/Wisesport or other with verified KHL | The existence of the indicator is confirmed; automatic upload not found. Mandatory dependency XG-01 below |
 | Odds | Fonbet | Separate hockey adapter according to INFRA-003 |
 | Future start of the goalkeeper, PP1/PP2, full links | Until a reliable automatic source is confirmed | Fact, forecast and unknown are separate; played does not prove starter |
@@ -140,7 +140,7 @@ The initial settings below are limited budgets for the pilot, adjusted according
 | Calendar | Once at 05:00 Europe/Moscow | Changing the date/status immediately invalidates plans; overdue >2 h blocks new recommendations |
 | Match Statistics/FP | Once at 05:00 Europe/Moscow | Early result provisional; the original official FP and calculation are stored separately |
 | Card history | Changed/played players; full catalog once a day | Do not pump cards 694 every minute |
-| Injuries | Once at 05:00 Europe/Moscow | >2 h stale; “not on the list” not “healthy” |
+| Injuries | Once at 05:00 Europe/Moscow | A dated observation expires after 24 hours. An absent observation is unknown. |
 | xG | According to the agreed supplier schedule, re-verification of corrections | Unavailability does not turn into 0; save the last fact with prescription |
 | Read model | Set version; cache TTL up to 5 min, invalidation according to revisions | UI reads the last complete published set with status |
 

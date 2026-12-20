@@ -5,7 +5,7 @@ import { hockeyTeamLinks } from '@/providers/sports-ru-hockey/teams';
 import { recordAvailability } from './observations';
 
 export async function refreshKhlInjuries(db: PrismaClient, contestId: string) {
-  const now = new Date(), bucket = Math.floor(now.getTime() / 3600000), expiresAt = new Date((bucket + 2) * 3600000);
+  const now = new Date(), bucket = Math.floor(now.getTime() / 3600000), expiresAt = new Date(+now + 24 * 3_600_000);
   const key = { provider: 'KHL_INJURIES', scope: contestId, jobType: 'CLUBS' };
   const checkpoint = await db.khlProviderCheckpoint.findUnique({ where: { provider_scope_jobType: key } });
   if (checkpoint && Math.floor(checkpoint.completedAt.getTime() / 3600000) === bucket) return { cached: true };
@@ -24,7 +24,7 @@ export async function refreshKhlInjuries(db: PrismaClient, contestId: string) {
   const injured = new Set(maps.flatMap(m => m.playerId && pool.some(p => p.playerId === m.playerId) ? [m.playerId] : []));
   for (const playerId of new Set([...injured, ...previous.map(p => p.playerId)])) {
     const present = injured.has(playerId);
-    await recordAvailability(db, { playerId, field: 'injury', source, observedAt: now, expiresAt, value: present ? 'В списке травмированных КХЛ' : 'Нет актуального подтверждения травмы', quality: present ? 'FACT' : 'UNKNOWN', transitionKey: `${contestId}:${bucket}:${present}` });
+    await recordAvailability(db, { playerId, field: 'injury', source, observedAt: now, expiresAt, value: present ? 'В списке травмированных КХЛ на момент утреннего обновления' : 'Нет актуального подтверждения травмы', quality: present ? 'FACT' : 'UNKNOWN', transitionKey: `${contestId}:${bucket}:${present}` });
   }
   const cursor = { clubs: clubs.length, listed: ids.length, matched: injured.size, unlinked: ids.filter(id => !maps.some(m => m.externalId === id)) };
   await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, completedAt: now, cursor }, update: { completedAt: now, cursor } });
