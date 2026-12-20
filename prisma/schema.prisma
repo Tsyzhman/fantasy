@@ -1968,6 +1968,7 @@ model PlayerArchiveFetchState {
   lastError        String?   @map("last_error")
   payloadHash      String?   @map("payload_hash")
   archivedRows     Int       @default(0) @map("archived_rows")
+  verifiedHistory  Json?     @map("verified_history")
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
 

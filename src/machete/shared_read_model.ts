@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { calculateAlternativeScore, calculateFantasyScore, calculateScoringScore, getActiveScoringModelForSource, type ActiveScoringModel } from "@/lib/scoring";
 import { getUserScoringModelForSource } from "@/lib/scoring/user-preferences";
+import { historyRows } from "@/providers/fotmob/verified-player-history";
 import { leagueSeeds } from "@/lib/leagues/seed-data";
 import { compareMacheteLeagues, macheteLeagueDisplayName } from "@/lib/leagues/display";
 import { teamLogoUrlForSlug, validTeamLogoUrl } from "@/lib/teams/logo-assets";
@@ -1078,6 +1079,7 @@ async function loadStatsForMatchIds(prisma: PrismaClient, matchIds: bigint[], te
   });
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 async function loadRecentPlayerHistory(prisma: PrismaClient, playerIds: bigint[], leagueIds: bigint[]) {
   if (playerIds.length === 0) return [];
 
@@ -1102,7 +1104,20 @@ async function loadRecentPlayerHistory(prisma: PrismaClient, playerIds: bigint[]
     orderBy: [{ match: { matchDate: "asc" } }, { matchId: "asc" }]
   });
 
-  return rows.filter((row) => row.match.status !== "SEASON_AGGREGATE");
+  const detailed = rows.filter((row) => row.match.status !== "SEASON_AGGREGATE");
+  // Only the all-competitions history path may use player-level observations.
+  // Never mix a profile game into a player with a detailed match history.
+  if (leagueIds.length || !prisma.playerArchiveFetchState) return detailed;
+  const seen = new Set(rows.map(row => row.playerId));
+  const missing = playerIds.filter(playerId => !seen.has(playerId));
+  if (!missing.length) return detailed;
+  const evidence = await prisma.playerArchiveFetchState.findMany({
+    where: { playerId: { in: missing }, player: { stats: { none: {} } } },
+    select: { playerId: true, verifiedHistory: true }
+  });
+  const now = new Date();
+  for (const row of evidence) detailed.push(...historyRows(row.playerId, row.verifiedHistory, now));
+  return detailed;
 }
 
 async function loadRecentClubPlayerHistory(

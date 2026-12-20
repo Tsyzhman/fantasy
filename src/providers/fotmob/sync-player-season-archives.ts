@@ -52,7 +52,9 @@ export async function syncMissingFotMobPlayerSeasonArchives(
   const uniqueRoster = new Map(rosterRows.map((row) => [String(row.playerId), row]));
   const playerIds = [...uniqueRoster.values()].map((row) => row.playerId);
   const [fetchStates, currentStats] = await Promise.all([
-    prisma.playerArchiveFetchState.findMany({ where: { playerId: { in: playerIds } } }),
+    prisma.playerArchiveFetchState.findMany({
+      where: { playerId: { in: playerIds } }, select: { playerId: true, lastSuccessAt: true }
+    }),
     prisma.matchPlayerStat.findMany({
       where: {
         playerId: { in: playerIds },

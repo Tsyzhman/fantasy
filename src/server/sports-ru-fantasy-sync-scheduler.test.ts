@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   parseSportsRuFantasySyncScopes,
   sportsRuFantasyPriceHealthThresholds,
-  sportsRuFantasySyncIntervalMilliseconds
+  sportsRuPriceSchedule
 } from "@/machete/sports_ru_fantasy_config";
 
 test("Sports.ru fantasy sync scopes retain slash-form seasons", () => {
@@ -18,9 +18,9 @@ test("Sports.ru fantasy sync rejects ambiguous scope syntax", () => {
   assert.throws(() => parseSportsRuFantasySyncScopes("47:england"), /Expected <league-id>:<season>:<tournament-hru>/);
 });
 
+/** @spec spec://common/INFRA-006-continuous-deployment#heavy-jobs */
 test("Sports.ru fantasy sync interval and health thresholds reject unsafe configuration", () => {
-  assert.equal(sportsRuFantasySyncIntervalMilliseconds("0"), 6 * 60 * 60 * 1000);
-  assert.equal(sportsRuFantasySyncIntervalMilliseconds("24"), 24 * 60 * 60 * 1000);
+  assert.deepEqual(sportsRuPriceSchedule, { scheduleOwner: "machete-daily-sync", trigger: "post-fotmob", intervalHours: 24 });
   assert.deepEqual(
     sportsRuFantasyPriceHealthThresholds({
       SPORTS_RU_FANTASY_DAILY_MAXIMUM_AGE_HOURS: "0",

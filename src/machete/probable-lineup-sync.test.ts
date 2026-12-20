@@ -24,6 +24,7 @@ import {
   probableLineupPlayerScore,
   probableLineupTeamScore,
   resolveProbableLineupPlayer,
+  validateRemainingSerieARound,
   type ProbableLineupSourceDefinition,
   type ProbableLineupTeamPlan,
   type ProbableLineupRosterPlayer
@@ -604,3 +605,38 @@ function teamPlan(targetPlayerIds: bigint[]): ProbableLineupTeamPlan {
     problems: []
   };
 }
+
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+test("Gazzetta remaining pairs must exhaust one real round in the right orientation", () => {
+  const page = parseGazzettaProbableLineups(gazzettaMatchHtml());
+  const plans = page.lineups.map((sourceLineup, index) => ({ teamId: BigInt(index + 1), sourceLineup }));
+  const now = new Date("2026-12-20T09:00:00Z");
+  const pending = { round: "16", homeTeamId: 1n, awayTeamId: 2n, started: false, finished: false,
+    cancelled: false, status: "SCHEDULED", matchDate: new Date(+now + 3600000) };
+  const played = { ...pending, homeTeamId: 3n, awayTeamId: 4n, started: true, finished: true, status: "FINISHED", matchDate: new Date(+now - 86400000) };
+  validateRemainingSerieARound(plans, [pending, played], 4, now);
+  assert.equal(plans[1].sourceLineup.sourceKickoff, pending.matchDate.toISOString());
+  for (const bad of [[pending], [pending, { ...played, round: "15" }], [pending, { ...pending, homeTeamId: 3n, awayTeamId: 4n }],
+    [{ ...pending, homeTeamId: 2n, awayTeamId: 1n }, played], [{ ...pending, matchDate: now }, played]]) {
+    assert.throws(() => validateRemainingSerieARound(plans, bad, 4, now), ProbableLineupParseError);
+  }
+  assert.throws(() => validateRemainingSerieARound(plans.slice(1), [pending, played], 4, now));
+});
+
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+test("LigaInsider roster headings and compound Korean given names resolve without lowering thresholds", () => {
+  const lineup = parseLigaInsiderTeamLineup(ligaInsiderTeamHtml("KADER Frankfurt", 3), {
+    teamName: "Eintracht Frankfurt", sourceTeamCode: "3", sourceUrl: "https://www.ligainsider.de/eintracht-frankfurt/3/"
+  });
+  assert.equal(lineup.teamName, "Eintracht Frankfurt");
+  assert.ok(probableLineupPlayerScore(sourcePlayer("Wooyeong Jeong"), rosterPlayer(7n, "Jeong Woo-Yeong")) >= 0.88);
+  assert.ok(probableLineupPlayerScore(sourcePlayer("Jaesung Lee"), rosterPlayer(8n, "Lee Jae-Sung")) >= 0.88);
+});
+
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+test("Le Havre homonyms remain ambiguous outside the reviewed midfield slot", () => {
+  const joueurs = Array.from({ length: 11 }, (_, i) => [2, 5].includes(i) ? "Ndiaye" : "player " + i);
+  const page = parseFantasyCoachLigue1Lineups(JSON.stringify({ equipes: [{ equipe: "Le Havre", formation: "4-2-3-1", joueurs }] }), 3, FANTASY_COACH_LIGUE_1_API_URL);
+  assert.equal(page.lineups[0].players[2].fullName, null);
+  assert.equal(page.lineups[0].players[5].fullName, "Rassoul Ndiaye");
+});

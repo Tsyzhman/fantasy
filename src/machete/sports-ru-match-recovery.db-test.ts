@@ -143,6 +143,14 @@ test("verified Sports.ru protocols repair missing matches and unblock only a cur
     await prisma.fantasyPlayerPrice.updateMany({
       where: { contestId: contest.id, teamId: home }, data: { lastSeenAt: playedAt }
     });
+    await prisma.coreMatch.update({ where: { id: futureMatch }, data: { cancelled: true, status: "POSTPONED", matchDate: playedAt } });
+    assert.equal((await withSportsRuPlannerInputs(prisma, base, scope)).sportsRuInputs?.calendarVerified, false);
+    await prisma.fantasyProviderFixture.updateMany({ where: { contestId: contest.id, matchId: futureMatch },
+      data: { matchedBy: "EXISTING_PROVIDER_FIXTURE_MAP", mappingConfidence: 1 } });
+    assert.equal((await withSportsRuPlannerInputs(prisma, base, scope)).sportsRuInputs?.calendarVerified, true);
+    await prisma.coreMatch.update({ where: { id: futureMatch }, data: { status: "CANCELLED" } });
+    assert.equal((await withSportsRuPlannerInputs(prisma, base, scope)).sportsRuInputs?.calendarVerified, false);
+    await prisma.coreMatch.update({ where: { id: futureMatch }, data: { status: "SCHEDULED", cancelled: false, matchDate: futureAt } });
     const dailyRoster = await withSportsRuPlannerInputs(prisma, base, scope);
     assert.equal(dailyRoster.sportsRuInputs?.rosterFresh, true, "24h-old price observations survive until the next import");
     await prisma.fantasyPlayerPrice.updateMany({

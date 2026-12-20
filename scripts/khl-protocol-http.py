@@ -41,7 +41,9 @@ def main():
         if not 1 <= len(ids) <= 32 or len(set(ids)) != len(ids) or any(not re.fullmatch(r"\d{1,10}", id) for id in ids):
             raise ValueError("PROTOCOL_SCOPE_INVALID")
         with requests.Session(impersonate="chrome136") as session:
-            page = body(session, "GET", f"https://www.khl.ru/players/season/{season}/")
+            # The old season directory now permanently redirects here. The caller
+            # verifies season and club on every returned roster before publishing.
+            page = body(session, "GET", "https://www.khl.ru/players/")
             token = re.search(r"['\"]bitrix_sessid['\"]\s*:\s*['\"]([a-fA-F0-9]{32})['\"]", page)
             if not token:
                 raise ValueError("PROTOCOL_SESSION_UNAVAILABLE")

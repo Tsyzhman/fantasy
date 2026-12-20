@@ -3,7 +3,8 @@
  * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
  */
 import { Prisma, PrismaClient } from "@prisma/client";
-import { reviewedSportsIdentities } from "../src/machete/reviewed-sports-identities";
+import { readPublicPlayerPage } from "../src/providers/fotmob/public-player-page";
+import { reviewedSportsIdentities, type ReviewedSportsIdentity } from "../src/machete/reviewed-sports-identities";
 import { normalizeFantasyPlayerIdentityName as normalized } from "../src/machete/player-identity";
 import { enqueueCurrentXiTeamsSnapshotRefresh } from "../src/machete/fantasy-player-pool-refresh-queue";
 import { recoverSportsRuMatchStats } from "../src/machete/sports-ru-match-recovery";
@@ -12,7 +13,7 @@ import { sportsRuGraphqlRequest } from "../src/lib/providers/sports-ru-fantasy";
 const season = "2026/2027";
 const db = new PrismaClient();
 const apply = process.argv.includes("--apply");
-const mode = process.argv.find(arg => ["fpl", "sports", "europa"].includes(arg));
+const mode = process.argv.find(arg => ["fpl", "sports", "europa", "price-gaps", "history-gaps"].includes(arg));
 const txOptions = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 25_000 };
 const one = (result: { count: number }) => {
   if (result.count !== 1) throw Error("Concurrent identity change. Recheck before retry.");
@@ -83,17 +84,54 @@ async function reconcileFpl() {
   }, txOptions);
 }
 
-async function reconcileSports() {
+// Exact Sports.ru fantasy ID, verified club and FotMob profile. Confirm the
+// independent public date on every run. No inactive membership is activated.
+const reviewedPriceGaps = [
+  [69011, 8658, 1859721], [76674, 9817, 1682322], [76677, 8344, 1701638], [76678, 8411, 2385223],
+  [76770, 8655, 1699525], [76771, 8451, 1821439], [76773, 8659, 1692343], [76775, 8344, 1963809],
+  [76776, 8411, 1726958], [76777, 8657, 2481981], [76778, 9841, 2356573], [76779, 8549, 1683901],
+  [76799, 10172, 2122487], [76800, 8451, 2298210], [76801, 8655, 2135962], [76802, 8657, 2496764],
+  [75275, 49694, 2506259], [75280, 168719, 2506256], [75283, 168719, 2506261]
+] as const;
+
+async function reconcilePriceGaps() {
+  const leagueIds = [48n, 63n];
+  const rows = await db.fantasyPlayerPrice.findMany({ where: {
+    provider: "SPORTS_RU", season, leagueId: { in: leagueIds },
+    providerPlayerId: { in: reviewedPriceGaps.map(([key]) => String(key)) }
+  } });
+  const verified: ReviewedSportsIdentity[] = [];
+  const keys = new Map<string, string>();
+  for (const [source, team, target] of reviewedPriceGaps) {
+    const matches = rows.filter(r => r.providerPlayerId === String(source));
+    const row = matches[0];
+    const id = BigInt(target), club = BigInt(team);
+    if (!matches.length || (row.playerId === id && row.teamId === club)) continue;
+    if (matches.length !== 1 || !row.providerStatPlayerId || row.playerId || keys.has(row.providerStatPlayerId))
+      throw new Error("Ambiguous price " + source);
+    const profile = await readPublicPlayerPage(id);
+    const born = profile.birthDate?.utcTime?.slice(0, 10);
+    if (!born || born !== date(row.providerBirthDate)) throw Error("Profile mismatch " + source);
+    verified.push({ id, club, born, stat: row.providerStatPlayerId, name: profile.name,
+      slug: normalized(profile.name).replaceAll(" ", "-") });
+    keys.set(row.providerStatPlayerId, row.id);
+    await new Promise(resolve => setTimeout(resolve, 450));
+  }
+  return reconcileSports(verified, leagueIds, keys);
+}
+
+async function reconcileSports(records = reviewedSportsIdentities, leagues = [42n, 47n, 63n], keys?: Map<string,string>) {
   return db.$transaction(async tx => {
     const teams = new Map<bigint, Set<bigint>>();
     const prices = await tx.fantasyPlayerPrice.findMany({ where: {
-      provider: "SPORTS_RU", season, leagueId: { in: [42n, 47n, 63n] },
-      providerStatPlayerId: { in: reviewedSportsIdentities.map(r => r.stat) }
+      provider: "SPORTS_RU", season, leagueId: { in: leagues },
+      providerStatPlayerId: { in: records.map(r => r.stat) }, ...(keys ? { id: { in: [...keys.values()] } } : {})
     } });
     let linked = 0;
     const catalogAdded = new Set<bigint>(), birthdays = new Set<bigint>();
     for (const row of prices) {
-      const record = reviewedSportsIdentities.find(entry => entry.stat === row.providerStatPlayerId)!;
+      const record = records.find(entry => entry.stat === row.providerStatPlayerId)!;
+      if (keys && keys.get(record.stat) !== row.id) throw Error("Price changed during verification");
       const { id, club, born, name, slug } = record;
       if (row.playerId === id && row.teamId === club) continue;
       ensure(!row.playerId && (!row.teamId || row.teamId === club) && date(row.providerBirthDate) === born
@@ -139,7 +177,9 @@ async function reconcileSports() {
       updated.add(club);
       teams.set(row.leagueId, updated);
     }
-    if (apply) for (const [leagueId, ids] of teams) {
+    if (keys && prices.length !== keys.size) throw Error("Price snapshot changed during verification");
+    // The daily pipeline owns publication. Repairs must never start a full background calculation.
+    if (apply && !keys) for (const [leagueId, ids] of teams) {
       await enqueueCurrentXiTeamsSnapshotRefresh(tx, { leagueId, season, teamIds: [...ids] });
     }
     return { linked, catalogAdded: catalogAdded.size, birthdays: birthdays.size,
@@ -180,8 +220,21 @@ async function repairEuropa() {
 }
 
 async function main() {
-  if (!mode) throw Error("Choose fpl, sports or europa. Preview is the default.");
-  const result = await (mode === "fpl" ? reconcileFpl() : mode === "sports" ? reconcileSports() : repairEuropa());
+  if (!mode) throw Error("Choose fpl, sports, price-gaps, history-gaps or europa. Preview is the default.");
+  if (mode === "history-gaps") {
+    const { recoverMissingPlayerHistory } = await import("../src/providers/fotmob/verified-player-history");
+    const scope = { leagueId: 61n, season };
+    const summary = await recoverMissingPlayerHistory(db, [scope], apply);
+    console.log(JSON.stringify({ mode, apply, ...summary }));
+    if (apply && summary.recovered && !summary.errors) {
+      // Validate just the repaired scope. No model or player pool publication.
+      const { runFantasyDataQualityAudit } = await import("../src/machete/data_quality_audit");
+      const { quality } = await runFantasyDataQualityAudit(db, scope);
+      console.log(JSON.stringify({ players: quality.players, forecasts: quality.forecasts.available, passed: quality.betaGate.passed }));
+    }
+    return;
+  }
+  const result = await (mode === "price-gaps" ? reconcilePriceGaps() : mode === "fpl" ? reconcileFpl() : mode === "sports" ? reconcileSports() : repairEuropa());
   console.log(JSON.stringify({ mode, apply, ...result }));
 }
 main().catch(error => {

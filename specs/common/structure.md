@@ -4,6 +4,8 @@
 
 The football identity registry in `src/machete/reviewed-sports-identities.ts` and the operator repair in `scripts/reconcile-reviewed-football.ts` implement the Machete player identity contract. Preview is the default. Reviewed corrections never promote a footballer to the active roster.
 
+The daily football worker uses `src/providers/fotmob/public-player-page.ts` for bounded public profile reads and `verified-player-history.ts` for compact, player-level history. The data quality reader and all-player history share those records. The reviewed football CLI also verifies missing price identities and supports a Portugal-only history repair.
+
 ## Franchise analytics
 `ops/franchises-sync.sh` and `ops/franchises-job.py` run the bounded collector and supervised import. `scripts/import-franchise-data.ts` validates the export against the shared sources before publishing. The decoder in `src/server/franchises/snapshot.ts` supports versions 1 to 3.
 

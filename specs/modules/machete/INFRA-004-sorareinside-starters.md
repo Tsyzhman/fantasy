@@ -66,6 +66,8 @@ If the scoped calendar has no matching upcoming fixture, the nearest fixture has
 
 Store fallback provenance as `FOTMOB_LAST_PLAYED` with the completed match ID, kickoff and fingerprint. The fallback is a basis for Squad and is not an upcoming prediction for deadline reports. Repeating the same XI preserves its provenance and queues no update once that match is recorded.
 
+For Gazzetta a shorter page can describe the remaining fixtures of one round. Require every remaining pair in its correct orientation, eleven unique players per team and a complete independent round in the calendar. Reject missing matches, unknown clubs and started kickoffs. LigaInsider roster headings use the club name from the verified directory. Reviewed spellings remain scoped to the source, team or unique full name. An ambiguous surname cannot establish a starter by itself.
+
 <a name="freshness"></a>
 
 ### Last successful lineup refresh {#freshness}

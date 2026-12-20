@@ -39,6 +39,7 @@ RUN ./node_modules/.bin/esbuild scripts/sync-sorareinside.ts --bundle --platform
 RUN ./node_modules/.bin/esbuild scripts/import-franchise-data.ts --bundle --platform=node --external:@prisma/client --outfile=/app/franchises.cjs
 RUN ./node_modules/.bin/esbuild scripts/refresh-fantasy-player-pool-snapshots.ts --bundle --platform=node --external:@prisma/client --outfile=/app/player-pool-refresh.cjs
 RUN ./node_modules/.bin/esbuild scripts/franchise-report-worker.ts --bundle --platform=node --external:@prisma/client --outfile=/app/franchise-report-worker.cjs
+RUN ./node_modules/.bin/esbuild scripts/reconcile-reviewed-football.ts --bundle --platform=node --external:@prisma/client --outfile=/app/reconcile-reviewed-football.cjs
 RUN ./node_modules/.bin/esbuild scripts/reconcile-fpl-score-mappings.ts --bundle --platform=node --external:@prisma/client --outfile=/app/reconcile-fpl-score-mappings.cjs \
   && ./node_modules/.bin/esbuild scripts/repair-khl-archive-identities.ts --bundle --platform=node --external:@prisma/client --outfile=/app/repair-khl-archive-identities.cjs \
   && ./node_modules/.bin/esbuild scripts/recover-admin.ts --bundle --platform=node --external:@prisma/client --outfile=/app/recover-admin.cjs
@@ -95,6 +96,7 @@ COPY --from=builder /app/sync-sorareinside.cjs ./scripts/sync-sorareinside.cjs
 COPY --from=builder /app/franchises.cjs ./scripts/franchises.cjs
 COPY --from=builder /app/player-pool-refresh.cjs ./scripts/player-pool-refresh.cjs
 COPY --from=builder /app/franchise-report-worker.cjs ./scripts/franchise-report-worker.cjs
+COPY --from=builder /app/reconcile-reviewed-football.cjs ./scripts/reconcile-reviewed-football.cjs
 COPY --from=builder /app/reconcile-fpl-score-mappings.cjs ./scripts/reconcile-fpl-score-mappings.cjs
 COPY --from=builder /app/repair-khl-archive-identities.cjs ./scripts/repair-khl-archive-identities.cjs
 COPY --from=builder /app/recover-admin.cjs ./scripts/recover-admin.cjs

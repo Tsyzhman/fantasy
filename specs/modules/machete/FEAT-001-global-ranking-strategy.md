@@ -166,6 +166,10 @@ same match. Preserve unpaired observations and reject ambiguous matches.
 Access challenges stop retries for the affected resource. Preserve archive
 success timestamps and existing rosters on provider failure.
 
+For players without any detailed match records, the morning cycle can collect up to ten distinct dated FotMob observations per player, checking at most 48 profiles in sequence across eligible leagues. Recheck after seven days. Only documented appearances and confirmed unused bench places count. A shot reference alone supplies no player statistics. Resolve it against a separate final protocol with the same match, date, sides, player and team. Store only the compact evidence for up to two years of match history. Do not infer starts, minutes or ratings, alter shared rosters or populate synthetic fixtures. A detailed match takes precedence over this fallback. All-player history and the audit use the same path. Competition-specific views keep their selected history scope.
+
+A fresh Sports.ru calendar can confirm a rescheduled fixture while the earlier canonical date remains POSTPONED. Require the exact existing match link with full confidence, both sides, a verified provider round, the same source revision time, a past original date, a future provider kickoff and an unstarted match without a score. A cancelled game without this evidence still blocks verification.
+
 Default-season health can use verified Sports.ru inputs instead of incomplete discovery only when the current XI snapshot matches the calendar revision and verification still passes at read time. Keep reporting the ingestion reasons. The audit must pass its planner gate and freshness checks. Missing players, missing fixtures or a failed coverage check remain blocking for that default.
 
 The calendar and current roster come from the successfully synchronized
@@ -482,6 +486,8 @@ birthdays and stale observations cannot authorize this fallback. Availability
 comes from the current provider price; no shared roster is activated and no
 statistics or starter status are invented. Reviewed European club aliases are
 explicit pairs, never a fuzzy cross-club match.
+
+A bounded operator repair may add reviewed price identities after exact Sports.ru fantasy ID, active club, FotMob ID and an independent fresh profile birthday check. The current price and unique provider mapping must agree within the same serializable transaction. Skip existing links, preserve exclusions and fail on conflicting claims. The repair does not activate memberships or trigger recalculation.
 
 An explicitly reviewed `EXCLUDED` price identity remains excluded during
 automatic mapping and normal price refresh, regardless of the recorded

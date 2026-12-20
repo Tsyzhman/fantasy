@@ -17,6 +17,7 @@ const FANTASY_COACH_LIGUE_1_PLAYER_ALIASES = new Map<string, string>([
   ["nice|youssouf", "Youssouf Ndayishimiye"],
   ["paris sg|kvaratskehlia", "Khvicha Kvaratskhelia"],
   ["rennes|al tamari", "Mousa Tamari"],
+  ["rennes|belaazoug", "Kilian Belazzoug"],
   ["strasbourg|omomabidele", "Andrew Omobamidele"],
   ["strasbourg|demba", "Pape Demba Diop"],
   ["troyes|ifnaoui", "Merwan Ifnaou"]
@@ -105,11 +106,14 @@ export function parseFantasyCoachLigue1Lineups(
     if (!Array.isArray(entry.joueurs)) {
       throw new ProbableLineupParseError(`Fantasy Coach ${teamName} does not contain a joueurs array.`);
     }
+    const formation = optionalFantasyCoachText(entry.formation);
     const players = entry.joueurs.map((value, playerIndex) => {
       const name = fantasyCoachPrimaryPlayerName(value, teamName, playerIndex);
       return {
         name,
-        fullName: fantasyCoachPlayerAlias(teamName, name),
+        // The source lists GK, back four, then the two central midfielders.
+        fullName: teamName === "Le Havre" && name === "Ndiaye" && formation === "4-2-3-1" && [5, 6].includes(playerIndex)
+          ? "Rassoul Ndiaye" : fantasyCoachPlayerAlias(teamName, name),
         providerCode: null,
         shirtNumber: null
       } satisfies ProbableLineupPlayer;
@@ -123,7 +127,7 @@ export function parseFantasyCoachLigue1Lineups(
       teamName,
       opponentName: null,
       venue: null,
-      formation: optionalFantasyCoachText(entry.formation),
+      formation,
       sourceUpdatedText: `Journée ${gameweek}`,
       players
     } satisfies ProbableTeamLineup;
@@ -189,6 +193,7 @@ function fantasyFootballScoutTeamBlocks(html: string) {
   return starts.map((start, index) => html.slice(start, starts[index + 1] ?? (listEnd >= 0 ? listEnd : html.length)));
 }
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
 export function parseGazzettaProbableLineups(html: string): ParsedProbableLineupPage {
   const root = parse(html);
   const lineups: ProbableTeamLineup[] = [];
@@ -217,7 +222,7 @@ export function parseGazzettaProbableLineups(html: string): ParsedProbableLineup
         venue: "HOME",
         formation: homeFormation,
         sourceUpdatedText,
-        players: gazzettaPlayers(homeLineup)
+        players: gazzettaPlayers(homeLineup, homeTeamName)
       },
       {
         source: "GAZZETTA",
@@ -229,7 +234,7 @@ export function parseGazzettaProbableLineups(html: string): ParsedProbableLineup
         venue: "AWAY",
         formation: awayFormation,
         sourceUpdatedText,
-        players: gazzettaPlayers(awayLineup)
+        players: gazzettaPlayers(awayLineup, awayTeamName)
       }
     );
   }
@@ -287,7 +292,9 @@ export function parseLigaInsiderTeamLineup(
     sourceUrl: teamPage.sourceUrl,
     sourceTeamCode: teamPage.sourceTeamCode,
     sourceFixtureId: null,
-    teamName: parsedTeamName || teamPage.teamName,
+    // "KADER Bayern" labels the roster widget. The directory has the full
+    // club name and is already keyed by its unique LigaInsider club URL.
+    teamName: /^KADER\b/i.test(parsedTeamName) ? teamPage.teamName : parsedTeamName || teamPage.teamName,
     opponentName: opponentText.match(/^Gegen\s+(.+?)\s+fehlen$/i)?.[1]?.trim() || null,
     venue: null,
     formation: ligaInsiderFormation(rowSizes),
@@ -387,14 +394,14 @@ function fantasyCoachPlayerAlias(teamName: string, playerName: string) {
   ) ?? null;
 }
 
-function gazzettaPlayers(lineup: HTMLElement | null): ProbableLineupPlayer[] {
+function gazzettaPlayers(lineup: HTMLElement | null, club: string): ProbableLineupPlayer[] {
   return (lineup?.querySelectorAll(".lineup-team__player") ?? []).flatMap((playerNode) => {
     const name = elementText(playerNode.querySelector(".lineup-team__name"));
     if (!name) return [];
     const rawNumber = elementText(playerNode.querySelector(".lineup-team__number"));
     return [{
       name,
-      fullName: null,
+      fullName: club === "Fiorentina" && rawNumber === "28" && normalizeLineupIdentity(name) === "goncalves" ? "Pote" : null,
       providerCode: null,
       shirtNumber: /^\d{1,3}$/.test(rawNumber) ? Number(rawNumber) : null
     } satisfies ProbableLineupPlayer];
@@ -427,6 +434,7 @@ function ligaInsiderFormation(rowSizes: number[]) {
 }
 
 function ligaInsiderNameFromSlug(slug: string) {
+  if (slug === "alexander-roessing-lelesiit") return "Alexander Røssing";
   return slug
     .split("-")
     .filter(Boolean)

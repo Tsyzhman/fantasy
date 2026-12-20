@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import { isDatabaseConfigured, prisma } from "@/lib/db";
 import {
+  sportsRuPriceSchedule,
   parseSportsRuFantasySyncScopes,
   sportsRuFantasyPriceHealthThresholds,
   type SportsRuFantasySyncScope
@@ -54,7 +55,7 @@ export async function GET() {
         return { ...evaluateSportsRuFantasyPriceHealth(
           { scope, lastSyncedAt: contest?.lastSyncedAt ?? null, priceCount, mappedCount, excludedCount },
           thresholds
-        ), scheduleOwner: "fantasy-source-registry", intervalHours: Number(process.env.SPORTS_RU_FANTASY_SYNC_INTERVAL_HOURS || 6), exclusions: excluded };
+        ), ...sportsRuPriceSchedule, exclusions: excluded };
       })
     );
     const healthy = results.every((result) => result.healthy);

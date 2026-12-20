@@ -127,6 +127,14 @@ async function runDailyFootball(label: string) {
   const scopes = await loadActiveFantasySourceScopes(prisma);
   const leagues = await upcomingFootballLeagues(prisma, scopes);
   const selected = new Set(leagues.map(leagueKey));
+  if (selected.size && env.MACHETE_DAILY_SYNC_ENABLED !== "false") {
+    failed.push(...await runDailyStages([["player-history-gaps", async () => {
+      const { recoverMissingPlayerHistory } = await import("@/providers/fotmob/verified-player-history");
+      const summary = await recoverMissingPlayerHistory(prisma, leagues, true);
+      logger.info("Daily player history gaps checked.", summary);
+      return !summary.errors;
+    }]]));
+  }
   logger.info("Daily football schedule.", { selected: [...selected], skipped: scopes.map(leagueKey).filter(key => !selected.has(key)) });
   for (const league of leagues) {
     const key = leagueKey(league);

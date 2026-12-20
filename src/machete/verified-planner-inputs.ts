@@ -88,7 +88,14 @@ async function readVerifiedPlannerInputs(db: PrismaClient, scope: Scope, provide
         AND provider = ${provider}
     ), fixtures AS (
       SELECT f.status, f.kickoff_at, f.match_id, f.home_team_id, f.away_team_id,
-        COALESCE(r.id IS NOT NULL AND m.id IS NOT NULL AND NOT m.cancelled
+        COALESCE(r.id IS NOT NULL AND m.id IS NOT NULL
+          AND (NOT m.cancelled OR (
+            f.provider = 'SPORTS_RU' AND f.status = 'NOT_STARTED' AND f.kickoff_at > ${now}
+            AND f.matched_by = 'EXISTING_PROVIDER_FIXTURE_MAP' AND f.mapping_confidence = 1
+            AND f.fetched_at = c.schedule_synced_at AND m.match_date < f.fetched_at
+            AND m.status = 'POSTPONED' AND NOT m.started AND NOT m.finished
+            AND m.home_score IS NULL AND m.away_score IS NULL
+          ))
           AND f.home_team_id = m.home_team_id AND f.away_team_id = m.away_team_id
           AND f.home_team_id <> f.away_team_id AND f.mapping_status = 'MATCHED', false) AS correctly_mapped,
         m.finished AND m.home_score IS NOT NULL AND m.away_score IS NOT NULL AS finished

@@ -154,6 +154,8 @@ Idempotent repeat does not change the number of entity/price revisions; a new re
 
 ### Implemented limited history launch
 
+The KHL injury reader opens the canonical public players directory for the anonymous session. Validate the season and club against every returned team roster before publication. Report only bounded HTTP or validation error codes.
+
 The systemd timer owns the daily catalogue, statistics, history, injury and EP pass. The worker only polls bookmaker odds under the original provider TTL and backoff. Odds revisions are independent from the daily contest publication. Transfer quotes and lock checks retain their original safety windows.
 
 The initial loading is continued by the same fenced coordinator: `node scripts/khl-runner.cjs statistics CONTEST --all` in the worker image; limit 100 batches per launch. HTML is not saved in the runtime cache, normalized changes are versioned, replay preserves the number of revisions. Limited source coverage/checkpoints save the number of processed profiles and quarantine. History outside the already loaded calendar is not published until it is expanded.

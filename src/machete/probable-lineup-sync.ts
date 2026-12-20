@@ -227,10 +227,7 @@ export async function fetchProbableLineupPage(
     (html) => {
       const page = definition.parse?.(html);
       if (!page) throw new Error(`${definition.label} parser returned no page.`);
-      assertCompleteProbableLineupPage(page, {
-        expectedTeams: definition.expectedTeams,
-        expectedPlayersPerTeam: EXPECTED_PLAYERS_PER_TEAM
-      });
+      validateDirectoryPage(definition, page);
       return page;
     }
   );
@@ -421,6 +418,59 @@ function probableLineupAcceptLanguage(source: ProbableLineupSource) {
   return "en-GB,en;q=0.9";
 }
 
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+function validateDirectoryPage(definition: ProbableLineupSourceDefinition, page: ParsedProbableLineupPage) {
+  const count = page.lineups.length;
+  // Gazzetta removes both clubs once their game has started. Accept a shorter
+  // document only for staging. The plan must independently prove calendar coverage.
+  const remaining = definition.source === "GAZZETTA" && definition.leagueId === 55n
+    && count > 0 && count % 2 === 0 && count < definition.expectedTeams;
+  assertCompleteProbableLineupPage(page, {
+    expectedTeams: remaining ? count : definition.expectedTeams, expectedPlayersPerTeam: EXPECTED_PLAYERS_PER_TEAM
+  });
+  return remaining;
+}
+
+type RoundMatch = {
+  round: string | null; homeTeamId: bigint | null; awayTeamId: bigint | null; matchDate: Date | null;
+  started: boolean; finished: boolean; cancelled: boolean; status: string | null;
+};
+
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+export function validateRemainingSerieARound(
+  plans: Pick<ProbableLineupTeamPlan, "teamId" | "sourceLineup">[], matches: RoundMatch[], expected: number, now: Date
+) {
+  const invalid = () => new ProbableLineupParseError("GAZZETTA remaining fixtures do not match one complete round.");
+  const pairs = new Map<string, ProbableTeamLineup[]>();
+  if (matches.length > 500 || !plans.length || new Set(plans.map(p => p.teamId)).size !== plans.length) throw invalid();
+  for (let i = 0; i < plans.length; i += 2) {
+    const home = plans[i], away = plans[i + 1];
+    if (!home?.teamId || !away?.teamId || home.sourceLineup.venue !== "HOME" || away.sourceLineup.venue !== "AWAY"
+        || !home.sourceLineup.sourceFixtureId || home.sourceLineup.sourceFixtureId !== away.sourceLineup.sourceFixtureId
+        || home.sourceLineup.opponentName !== away.sourceLineup.teamName
+        || away.sourceLineup.opponentName !== home.sourceLineup.teamName) throw invalid();
+    pairs.set(String(home.teamId) + ":" + String(away.teamId), [home.sourceLineup, away.sourceLineup]);
+  }
+  const rounds = new Map<string, RoundMatch[]>();
+  for (const match of matches) if (match.round) {
+    const group = rounds.get(match.round) ?? [];
+    group.push(match);
+    rounds.set(match.round, group);
+  }
+  const candidates = [...rounds.values()].filter(group => {
+    if (group.length * 2 !== expected || group.some(m => !m.homeTeamId || !m.awayTeamId || !m.matchDate)) return false;
+    if (new Set(group.flatMap(m => [m.homeTeamId, m.awayTeamId])).size !== expected) return false;
+    const pending = group.filter(m => !m.started && !m.finished && !m.cancelled && m.status !== "POSTPONED");
+    return pending.length === pairs.size && pending.every(m => m.matchDate! > now
+      && pairs.has(String(m.homeTeamId) + ":" + String(m.awayTeamId)));
+  });
+  if (candidates.length !== 1) throw invalid();
+  for (const m of candidates[0]) {
+    const pair = pairs.get(String(m.homeTeamId) + ":" + String(m.awayTeamId));
+    if (pair) for (const lineup of pair) lineup.sourceKickoff = m.matchDate!.toISOString();
+  }
+}
+
 export async function buildProbableLineupSyncPlan(
   prisma: PrismaClient,
   input: {
@@ -433,10 +483,7 @@ export async function buildProbableLineupSyncPlan(
   if (input.page.source !== input.definition.source) {
     throw new Error(`Parsed source ${input.page.source} does not match ${input.definition.source}.`);
   }
-  assertCompleteProbableLineupPage(input.page, {
-    expectedTeams: input.definition.expectedTeams,
-    expectedPlayersPerTeam: EXPECTED_PLAYERS_PER_TEAM
-  });
+  const remainingRound = validateDirectoryPage(input.definition, input.page);
 
   const leagueSeason = await prisma.leagueSeason.findFirst({
     where: {
@@ -488,6 +535,14 @@ export async function buildProbableLineupSyncPlan(
     activeTeams: leagueSeason.teams,
     providerCodeMaps
   }));
+  if (remainingRound) {
+    const matches = await prisma.coreMatch.findMany({
+      where: { leagueId: leagueSeason.leagueId, season: leagueSeason.season, round: { not: null } },
+      select: { round: true, homeTeamId: true, awayTeamId: true, matchDate: true, finished: true, started: true, cancelled: true, status: true },
+      take: 501
+    });
+    validateRemainingSerieARound(rawTeamPlans, matches, input.definition.expectedTeams, fetchedAt);
+  }
   const duplicatedTeamIds = duplicateBigIntValues(rawTeamPlans.flatMap((team) => team.teamId === null ? [] : [team.teamId]));
   const teams = rawTeamPlans.map((team) => team.teamId !== null && duplicatedTeamIds.has(String(team.teamId))
     ? {
@@ -639,6 +694,8 @@ export async function applyProbableLineupTeamPlan(
       nextMatchId: lastPlayed.id,
       nextMatchDate: lastPlayed.date
     }) === "OLDER_MATCH") return unchanged("NEWER_COMPLETED_MATCH");
+    if (plan.source === "GAZZETTA" && plan.sourceLineup.sourceKickoff
+        && !(Date.parse(plan.sourceLineup.sourceKickoff) > +appliedAt)) throw new Error("Gazzetta fixture has already started");
     if (plan.source === "SORAREINSIDE" && !(Date.parse(plan.sourceLineup.sourceKickoff ?? "") > Date.now())) throw new Error("SorareInside fixture has already started");
 
     const rosterRestored = plan.source === "SORAREINSIDE" && (await reconcileRoster?.(tx)) === true;
@@ -928,6 +985,9 @@ function normalizedPlayerNameScore(sourceName: string, candidateName: string) {
   const sourceTokens = sourceName.split(" ").filter(Boolean);
   const candidateTokens = candidateName.split(" ").filter(Boolean);
   if (sameStringSet(sourceTokens, candidateTokens)) return 0.99;
+  // Korean family name first, with a hyphenated given name (Lee Jae-Sung).
+  if (sourceTokens.length === 2 && candidateTokens.length === 3 && sourceTokens[1] === candidateTokens[0]
+      && sourceTokens[0] === candidateTokens.slice(1).join("")) return 0.98;
   if (initialAndSurnameMatch(sourceTokens, candidateTokens)) return 0.96;
   if (firstNameAndSurnameInitialMatch(sourceTokens, candidateTokens)) return 0.94;
 

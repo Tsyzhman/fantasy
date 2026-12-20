@@ -25,7 +25,11 @@ export async function fetchKhlInjuries(season: string, clubs: string[]) {
   const raw = await new Promise<string>((accept, reject) => {
     execFile(process.env.KHL_HTTP_PYTHON ?? '/opt/khl-http/bin/python3', [resolve('scripts/khl-protocol-http.py'), 'clubs', season, clubs.join(',')],
       { timeout: 180000, killSignal: 'SIGKILL', maxBuffer: 5 * 1024 * 1024, encoding: 'utf8', windowsHide: true },
-      (error, stdout) => error ? reject(new Error('INJURY_TRANSPORT_FAILED')) : accept(stdout));
+      (error, stdout, stderr) => {
+        if (!error) return accept(stdout);
+        const reason = /^PROTOCOL_(HTTP_\d{3}|BODY_TOO_LARGE|SESSION_UNAVAILABLE)$/.exec(stderr.trim())?.[1];
+        reject(new Error(reason ? 'INJURY_' + reason : 'INJURY_TRANSPORT_FAILED'));
+      });
   });
   return parseKhlInjuries(raw, season, clubs);
 }

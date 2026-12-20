@@ -1,0 +1,5 @@
+{
+  "mode": "online",
+  "sqlSha256": "0687e1ee183c247c30822b80274e158137da665872e7ed78dbd17337c4745735",
+  "compatibility": "One nullable column without default or backfill. The old web and worker can keep reading and writing the existing columns. The schema lock has a two-second timeout. Rollback leaves the optional column in place."
+}

@@ -1,10 +1,6 @@
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
-import {
-  parseSportsRuFantasySyncScopes,
-  sportsRuFantasySyncIntervalMilliseconds,
-  type SportsRuFantasySyncScope
-} from "@/machete/sports_ru_fantasy_config";
+import type { SportsRuFantasySyncScope } from "@/machete/sports_ru_fantasy_config";
 import { recoverSportsRuMatchStats } from "@/machete/sports-ru-match-recovery";
 import { syncSportsRuFantasy } from "@/machete/sports_ru_fantasy_sync";
 import { loadActiveFantasySourceScopes } from "./fantasy-source-registry";
@@ -15,37 +11,15 @@ const POST_FOTMOB_BUSY_MAX_WAIT_MS = 30 * 60 * 1000;
 
 type SchedulerState = {
   running: boolean;
-  started: boolean;
-  timer?: ReturnType<typeof setTimeout>;
 };
 
 const globalForScheduler = globalThis as unknown as {
   sportsRuFantasySyncScheduler?: SchedulerState;
 };
 
-export function startSportsRuFantasySyncScheduler() {
-  if (process.env.SPORTS_RU_FANTASY_SYNC_ENABLED === "false") return;
-  // Validate operator configuration, but derive scheduled coverage from the shared registry.
-  parseSportsRuFantasySyncScopes(process.env.SPORTS_RU_FANTASY_SYNC_SCOPES ?? "");
-
-  const state = sportsRuFantasySchedulerState();
-  if (state.started) return;
-  state.started = true;
-  globalForScheduler.sportsRuFantasySyncScheduler = state;
-  scheduleNextRun(state, 5_000);
-}
-
-function scheduleNextRun(state: SchedulerState, delayMs = syncIntervalMilliseconds()) {
-  state.timer = setTimeout(async () => {
-    await runSportsRuFantasySyncNow("interval");
-    scheduleNextRun(state);
-  }, delayMs);
-  state.timer.unref?.();
-  logger.info("Scheduled Sports.ru fantasy price sync.", { delayMs });
-}
-
+/** @spec spec://common/INFRA-006-continuous-deployment#heavy-jobs */
 export async function runSportsRuFantasySyncNow(
-  trigger: "interval" | "post-fotmob" | "manual",
+  trigger: "post-fotmob" | "manual",
   requestedScopes?: readonly SportsRuFantasySyncScope[]
 ) {
   if (trigger !== "manual" && process.env.SPORTS_RU_FANTASY_SYNC_ENABLED === "false") {
@@ -124,11 +98,7 @@ export async function runSportsRuFantasySyncNow(
   return { started: true, succeeded, failed, unavailable, scopes: scopeResults };
 }
 
-function syncIntervalMilliseconds() {
-  return sportsRuFantasySyncIntervalMilliseconds(process.env.SPORTS_RU_FANTASY_SYNC_INTERVAL_HOURS);
-}
-
 function sportsRuFantasySchedulerState() {
   return globalForScheduler.sportsRuFantasySyncScheduler ??
-    (globalForScheduler.sportsRuFantasySyncScheduler = { running: false, started: false });
+    (globalForScheduler.sportsRuFantasySyncScheduler = { running: false });
 }

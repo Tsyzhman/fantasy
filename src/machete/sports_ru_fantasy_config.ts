@@ -34,11 +34,12 @@ export function sportsRuFantasyPriceHealthThresholds(
   };
 }
 
-export function sportsRuFantasySyncIntervalMilliseconds(value: string | undefined, fallbackHours = 6) {
-  const configured = Number(value ?? fallbackHours);
-  const hours = Number.isFinite(configured) && configured >= 1 && configured <= 24 ? configured : fallbackHours;
-  return hours * 60 * 60 * 1000;
-}
+/** @spec spec://common/INFRA-006-continuous-deployment#heavy-jobs */
+export const sportsRuPriceSchedule = {
+  scheduleOwner: "machete-daily-sync",
+  trigger: "post-fotmob",
+  intervalHours: 24
+} as const;
 
 function positiveNumber(value: string | undefined, fallback: number) {
   const parsed = Number(value);

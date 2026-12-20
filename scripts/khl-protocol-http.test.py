@@ -44,6 +44,20 @@ class TransportTests(unittest.TestCase):
         self.assertFalse(session.calls[0][2]["allow_redirects"])
         self.assertTrue(all(r.closed for r in responses))
 
+    def test_clubs_use_current_public_directory_without_following_external_redirects(self):
+        from unittest.mock import patch, MagicMock
+        import io
+        session = Session([Response(200, chunks=(b'{"bitrix_sessid":"0123456789abcdef0123456789abcdef"}',)),
+                           Response(200, chunks=(b'{"status":"success"}',))])
+        client = MagicMock()
+        client.Session.return_value.__enter__.return_value = session
+        output = io.StringIO()
+        with patch.object(transport, "requests", client), patch.object(sys, "argv", ["reader", "clubs", "1436", "53"]), patch.object(sys, "stdout", output):
+            transport.main()
+        self.assertEqual([call[:2] for call in session.calls], [
+            ("GET", "https://www.khl.ru/players/"), ("POST", "https://www.khl.ru/rest/clubs/team/")])
+        self.assertEqual(output.getvalue(), '{"53": {"status": "success"}}')
+
     def test_redirect_loop_has_hard_limit(self):
         responses = [Response(307, self.url) for _ in range(3)]
         session = Session(responses)

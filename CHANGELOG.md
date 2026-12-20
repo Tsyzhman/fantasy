@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.43 - 2026-12-20
+
+- Verify remaining Serie A fixtures, resolve changed lineup labels, and use the current KHL injury directory.
+- Recover missing football history and reviewed price identities. Verify postponed fixtures against the updated Sports.ru calendar.
+- Report the daily price refresh interval consistently with the football worker.
+
 ## 0.4.42 - 2026-12-20
 
 - Run KHL statistics and projections at 05:00 Moscow and the football pipeline at 07:00. Calculate one league at a time for fixtures in the next 14 days.
