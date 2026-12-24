@@ -2,16 +2,12 @@
 Description=Collect H2H decisions and recalculate franchise analytics
 After=docker.service network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=1h
-StartLimitBurst=3
 
 [Service]
 Type=oneshot
 User=deploy
 Group=deploy
-ExecStart=/usr/bin/bash /var/www/fantasy-scout-current/ops/franchises-sync.sh
-TimeoutStartSec=10300
-RestartForceExitStatus=75
-RestartSec=10min
+ExecStart=/usr/bin/bash /var/www/fantasy-scout-current/ops/franchises-sync.sh --scheduled
+TimeoutStartSec=11700
 Nice=10
 

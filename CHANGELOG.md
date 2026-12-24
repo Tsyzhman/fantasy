@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.46 - 2026-12-24
+
+- Keep scheduled franchise retries compatible with systemd 249 oneshot services. Release the host lock during the two ten-minute waits and verify the service definition on Linux.
+
 ## 0.4.45 - 2026-12-24
 
 - Update the HTML parser to 9.0.23 and its selector dependencies to remove the affected domutils 3.x dependency.

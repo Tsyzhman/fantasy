@@ -3,6 +3,9 @@ import importlib.util
 import os
 import pathlib
 import tempfile
+import shutil
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +21,32 @@ def worker():
 
 
 class JobRuntimeTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("systemd-analyze"), "Linux service manager")
+    def test_scheduled_oneshot_loads(self):
+        unit = pathlib.Path(job.__file__).with_name('fantasy-franchises.service')
+        self.assertIn('franchises-sync.sh --scheduled', unit.read_text())
+        subprocess.run(['systemd-analyze', 'verify', '--man=no', str(unit)], check=True)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux scheduled wrapper")
+    def test_scheduler_releases_lock_and_retries_only_temporary_failure(self):
+        script = pathlib.Path(job.__file__).with_name('franchises-sync.sh')
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            wrapper = root / script.name
+            wrapper.write_text(script.read_text().replace('/home/deploy/.cache', temp))
+            for name, body in [('python3', 'echo run >> trace\nexit "$CODE"'),
+                               ('sleep', 'flock -n fantasy-franchises.lock true || exit 91\necho "$1" >> trace')]:
+                path = root / name
+                path.write_text('#!/bin/sh\n' + body + '\n')
+                path.chmod(0o700)
+            for code, trace in [(75, ['run', '600', 'run', '600', 'run']), (1, ['run']), (0, ['run'])]:
+                (root / 'trace').write_text('')
+                result = subprocess.run(['/usr/bin/bash', str(wrapper), '--scheduled'], cwd=temp,
+                                        env={**os.environ, 'PATH': temp + ':' + os.environ['PATH'], 'CODE': str(code)},
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, code)
+                self.assertEqual((root / 'trace').read_text().splitlines(), trace)
+
     def test_publication_is_readonly_cannot_collect_and_keeps_host_reserve(self):
         config = job.configuration(worker(), worker())
         with tempfile.TemporaryDirectory() as root:
