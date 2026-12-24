@@ -2,6 +2,7 @@
 
 ## 0.4.45 - 2026-12-24
 
+- Update the HTML parser to 9.0.23 and its selector dependencies to remove the affected domutils 3.x dependency.
 - Refresh franchise inputs by changed match, league and forecast. Reuse verified lineups and completed round calculations, including after interrupted runs.
 - Isolate snapshot validation from import and keep 1 GiB of host headroom for the daily franchise job. Retry temporary launch conflicts twice.
 
