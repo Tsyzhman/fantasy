@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.47 - 2026-12-24
+
+- Retain personal results when H2H moves to a later stage without a team duel for that franchise. Continue rejecting incomplete boards and ambiguous gaps.
+
 ## 0.4.46 - 2026-12-24
 
 - Keep scheduled franchise retries compatible with systemd 249 oneshot services. Release the host lock during the two ten-minute waits and verify the service definition on Linux.

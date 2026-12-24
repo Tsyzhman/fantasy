@@ -55,8 +55,9 @@ def stage(name):
  if name=='acquire':
   import freezes
   from research import save_acquisition
-  franchises();metadata();players();squads()
-  freezes.main()
+  franchises();metadata();players()
+  outside=freezes.main()
+  squads(outside)
   save_acquisition()
   if os.environ.get('FRANCHISE_INPUT_STORE')=='1':
    from delta import refresh

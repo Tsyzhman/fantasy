@@ -205,7 +205,13 @@ def players():
   if settled(rd):marker.write_text('complete',encoding='utf-8')
   return (lg['slug'],rd['round'],len(rows))
  result=pool(one,[(l,r) for l in meta for r in l['rounds']]);save('players-coverage.json',result);print(result)
-def squads():
+def round_memberships(source, rn, outside):
+ # A manager can keep playing after the franchise leaves a tournament.
+ # Derive the membership separately per round without mutating earlier XIs.
+ return [dict(m,personal_only=True) if (m['franchise'],source['slug'],rn) in outside else m
+         for m in source['memberships']]
+
+def squads(outside=()):
  meta=json.loads((ROOT/'leagues.json').read_text('utf-8'));forms=json.loads((ROOT/'franchise-teams.json').read_text('utf-8'));jobs=[]
  for source in squad_sources(forms):
   lg=next(l for l in meta if l['slug']==source['slug'])
@@ -213,13 +219,13 @@ def squads():
   for rd in lg['rounds']:
    if rd.get('tour') and (source['board'] or rd['round'] in source['available_rounds']):jobs.append((source,lg,rd))
  def one(job):
-  source,lg,r=job;member=source['memberships'][0];key=f"{lg['slug']}-{source['team']}-{r['round']}";dest=ROOT/'source'/'squads'/(key+'.json');dest.parent.mkdir(exist_ok=True)
+  source,lg,r=job;members=round_memberships(source,r['round'],outside);member=members[0];key=f"{lg['slug']}-{source['team']}-{r['round']}";dest=ROOT/'source'/'squads'/(key+'.json');dest.parent.mkdir(exist_ok=True)
   url=f"/analytics/fantasy_team_tour_data/{source['team']}/{r['tour']}/{lg['cid']}/"
   if dest.exists():
    previous=json.loads(dest.read_bytes())
    offline=os.environ.get('FRANCHISE_USE_CACHE')=='1'
    if previous.get('url')==BASE+url and reusable_squad(previous,RESUME_AFTER,offline) and (settled(r) or offline or acquired_since(previous.get('fetched_at'),RESUME_AFTER)):
-    updated={**previous,**member,'memberships':source['memberships'],'lineup_missing':not any('prev' not in p['class'] for p in previous['players'])}
+    updated={**previous,**member,'memberships':members,'lineup_missing':not any('prev' not in p['class'] for p in previous['players'])}
     if updated!=previous:write_cache(dest,json.dumps(updated,ensure_ascii=False,separators=(',',':')).encode())
     return
   s=soup(get(url,{'ajax':1}));pl=[]
@@ -230,7 +236,7 @@ def squads():
    value=score.get_text(' ',strip=True) if score else None
    if value=='' and {'finished','game_duration_0'}.issubset(set(score.get('class',[]))):value='0'
    pl.append({'id':x['data-player_id'],'sports_id':x.get('data-sport_player_internal_id'),'name':name.get_text(' ',strip=True) if name else '', 'class':x.get('class',[]),'club':x.get('title'),'score':value})
-  d={**member,'memberships':source['memberships'],'slug':lg['slug'],'cid':lg['cid'],'league_id':lg['league_id'],'team':source['team'],'round':r['round'],'url':BASE+url,'players':pl,'summary':s.get_text(' ',strip=True)[:280]}
+  d={**member,'memberships':members,'slug':lg['slug'],'cid':lg['cid'],'league_id':lg['league_id'],'team':source['team'],'round':r['round'],'url':BASE+url,'players':pl,'summary':s.get_text(' ',strip=True)[:280]}
   d['lineup_missing']=not any('prev' not in p['class'] for p in pl)
   d['collected_finished']=settled(r) and not d['lineup_missing']
   d['fetched_at']=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())

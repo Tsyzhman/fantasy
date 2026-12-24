@@ -45,6 +45,51 @@ def verify_boards(root, meta, states, events, verify):
  return result
 
 
+def resolved_schedule(slug, headers, rows, resolved):
+ """A stage label describes participation. The football round comes only from the verified board."""
+ if not headers or not rows or len(headers)!=len(resolved):
+  return None
+ if any(len(row.select('td.match'))!=len(headers) for row in rows):
+  return None
+ schedule=[]
+ for cell,(scope,count) in zip(headers,resolved,strict=True):
+  title=re.fullmatch(r'Этап (\d+), тур (\d+)',cell.get('title','').strip())
+  if not title or count!=len(rows) or scope[0]!=slug:
+   return None
+  stage,game=int(title[1]),int(title[2])
+  if not schedule:
+   if (stage,game)!=(1,1):return None
+  else:
+   prev,last,_=schedule[-1]
+   if (stage,game) not in ((prev,last+1),(prev+1,1)):return None
+  schedule.append((stage,game,scope[1]))
+ return tuple(schedule)
+
+
+def personal_rounds(schedules, states):
+ """Only a complete schedule ending at a proven stage boundary can stop team participation.
+
+ @spec spec://modules/franchises/FEAT-005-franchise-analytics#contracts
+ """
+ present={(s['franchise'],s['slug'],s['round']) for s in states}
+ outside=set()
+ for (slug,_,_),participants in schedules.items():
+  complete={fid:items[0] for fid,items in participants.items() if len(items)==1 and items[0]}
+  for fid,own in complete.items():
+   # If a calendar entry can still belong to the same stage, keep the
+   # hard missing-board check. A lone or incomplete table is insufficient.
+   following=[s[len(own):] for s in complete.values() if len(s)>len(own) and s[:len(own)]==own]
+   if not following or any(t[0][0]!=own[-1][0]+1 for t in following):
+    continue
+   seen=collections.Counter()
+   for tail in following:
+    seen.update({rn for _,_,rn in tail})
+   for rn,n in seen.items():
+    key=(fid,slug,rn)
+    if n>=2 and key not in present:outside.add(key)
+ return outside
+
+
 def main():
  forms=json.loads((ROOT/'franchise-teams.json').read_text('utf-8'));meta=json.loads((ROOT/'leagues.json').read_text('utf-8'));tourmap={r['tour']:(l['slug'],r['round']) for l in meta for r in l['rounds']};states=[];events=[];audit=[];base=[]
  fixtures=calendar_fixture_scopes(meta);dates=collections.defaultdict(set)
@@ -54,9 +99,11 @@ def main():
    if rd['matches']:
     date=(min(date_ru(m['date']) for m in rd['matches'])+datetime.timedelta(hours=3)).strftime('%d.%m.%Y')
     dates[(league['slug'],date)].add(scope)
+ schedules=collections.defaultdict(lambda: collections.defaultdict(list))
  for form in forms:
   if form.get('personal'):continue
   s=soup(get(form['url']));table=s.select_one('.players_list table');header=table.select_one('tr.header');headcells=header.find_all('td',recursive=False);headers=[c for c in headcells if c.select_one('a[href*="team_match_data"]')];rows=table.select('tbody tr[data-player_id]')
+  resolved=[]
   for j,hc in enumerate(headers):
    cells=[(tr,tr.select('td.match')[j]) for tr in rows if len(tr.select('td.match'))>j]
    tours={int(a['data-tour_id']) for tr,td in cells for a in td.select('a[data-tour_id]')}
@@ -80,11 +127,15 @@ def main():
      else:score=num(link.get_text(' ',strip=True))
     e={'franchise':form['franchise'],'slug':slug,'round':rn,'manager':a.get_text(' ',strip=True),'team':a['href'].rstrip('/').split('/')[-1],'active':active,'frozen':frozen,'score':score,'opponent_score':opp,'board':int(cell.select_one('.game_number').text) if active else None,'finished':bool(link and 'finished' in link.get('class',[])),'source':hc.select_one('a')['href']}
     entries.append(e);states.append(e)
+   resolved.append((scope,len(entries)))
    active=sorted([e for e in entries if e['active']],key=lambda e:e['board']);frozen=[e for e in entries if e['frozen']];base.append({'franchise':form['franchise'],'slug':slug,'round':rn,'n_active':len(active),'n_frozen':len(frozen)})
    if frozen:
     k=len(frozen);subs=active[-k:];valid=len(active)==6 and len(subs)==k and all(e['score'] is not None for e in frozen+subs);finished=all(e['finished'] for e in active)
     event={'franchise':form['franchise'],'slug':slug,'round':rn,'frozen':frozen,'substitutes':subs,'n':k,'valid':valid,'finished':finished,'source':hc.select_one('a')['href'],'gain':sum(e['score'] for e in subs)-sum(e['score'] for e in frozen) if valid else None,'sub_wins':sum(e['score']>e['opponent_score'] for e in subs if e['score'] is not None and e['opponent_score'] is not None),'sub_ties':sum(e['score']==e['opponent_score'] for e in subs if e['score'] is not None and e['opponent_score'] is not None),'active_scores':[e['score'] for e in active]}
     events.append(event)
+  competition=(form['slug'],form.get('cid'),form.get('name'))
+  schedules[competition][form['franchise']].append(resolved_schedule(form['slug'],headers,rows,resolved))
+ outside=personal_rounds(schedules,states)
  # Verify each replacement interpretation against the actual board order.
  def verify(event,ss):
   s=soup(get(event['source'],{'ajax':1}));wanted={e['team'] for e in event['substitutes']};matched=None
@@ -121,6 +172,9 @@ def main():
   ev=[e for e in events if e['franchise']==fid];valid=[e for e in ev if e['finished'] and e['valid'] and e['board_verified']];bb=[e for e in base if e['franchise']==fid and e['n_active']>=5]
   people=collections.Counter(e['manager'] for v in ev for e in v['frozen'])
   summary.append({'franchise':fid,'team_rounds':len(bb),'episodes':len(ev),'frozen_slots':sum(e['n'] for e in ev),'frequency':len(ev)/len(bb)*100 if bb else None,'completed':len(valid),'pending':len(ev)-len(valid),'gain':sum(e['gain'] for e in valid),'mean_gain':sum(e['gain'] for e in valid)/len(valid) if valid else None,'success_rate':sum(e['gain']>0 for e in valid)/len(valid)*100 if valid else None,'positive':sum(e['gain']>0 for e in valid),'negative':sum(e['gain']<0 for e in valid),'neutral':sum(e['gain']==0 for e in valid),'sub_wins':sum(e['sub_wins'] for e in valid),'sub_duels':sum(e['n'] for e in valid),'most_frozen':dict(people.most_common()),'by_league':[{'slug':l['slug'],'episodes':sum(e['slug']==l['slug'] for e in ev),'gain':sum(e['gain'] for e in valid if e['slug']==l['slug'])} for l in meta]})
- save('freezes.json',clean({'states':states,'events':events,'summary':summary,'audit':audit,'basis':base}))
+ save('freezes.json',clean({'states':states,'events':events,'summary':summary,'audit':audit,'basis':base,'outside_stage':sorted(outside)}))
  print('FREEZES',len(states),len(events),sum(e['n'] for e in events),'verified',sum(e['board_verified'] for e in events),'audit',audit)
+ print('FRANCHISE_OUTSIDE_STAGE',len(outside),flush=True)
+ return outside
+
 if __name__=='__main__':main()

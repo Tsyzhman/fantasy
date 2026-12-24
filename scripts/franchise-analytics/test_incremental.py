@@ -125,6 +125,17 @@ class IncrementalTest(unittest.TestCase):
         path.write_text(json.dumps(row), encoding='utf8')
         self.assertEqual(self.update(0), original)
 
+    def test_absent_player_on_existing_board_still_blocks_publication(self):
+        self.update(8)
+        prior = (self.root / 'snapshot.json.gz').read_bytes()
+        path = self.root / 'freezes.json'
+        freeze = json.loads(path.read_bytes())
+        freeze['states'].pop(0)
+        path.write_text(json.dumps(freeze), encoding='utf8')
+        with self.assertRaisesRegex(ValueError, 'Missing board state'):
+            self.update(1)
+        self.assertEqual((self.root / 'snapshot.json.gz').read_bytes(), prior)
+
     def test_bad_lineup_aborts_before_publication(self):
         self.update(8)
         old = (self.root / 'snapshot.json.gz').read_bytes()
@@ -135,6 +146,36 @@ class IncrementalTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid or repeated lineup'):
             self.update(1)
         self.assertEqual((self.root / 'snapshot.json.gz').read_bytes(), old)
+
+
+class StageTest(unittest.TestCase):
+    def test_only_complete_previous_stage_can_end_franchise_participation(self):
+        # The second stage restarts its local numbering. Its football round
+        # has already been resolved independently from the H2H fixture.
+        html = research.soup('<table><tr><td title="Этап 1, тур 1"></td>'
+                             '<td title="Этап 2, тур 1"></td></tr><tr>'
+                             '<td class="match"></td><td class="match"></td></tr></table>')
+        headers, rows = html.select('td[title]'), html.select('tr')[1:]
+        resolved = [(('league', 5), 1), (('league', 6), 1)]
+        longer = freezes.resolved_schedule('league', headers, rows, resolved)
+        self.assertEqual(longer, ((1, 1, 5), (2, 1, 6)))
+        self.assertIsNone(freezes.resolved_schedule('league', headers, rows, resolved[:1]))
+        self.assertIsNone(freezes.resolved_schedule('league', headers, rows, [resolved[0], (('league', 6), 0)]))
+        competition = ('league', 11, 'cup')
+        schedules = {competition: {1: [longer[:1]], 2: [longer], 3: [longer], 4: [None]}}
+        absent = freezes.personal_rounds(schedules, [])
+        self.assertEqual(absent, {(1, 'league', 6)})
+        source = {'slug': 'league', 'memberships': [{'franchise': f, 'personal_only': False} for f in (1, 2)]}
+        self.assertEqual([x['personal_only'] for x in research.round_memberships(source, 6, absent)], [True, False])
+        self.assertEqual([x['personal_only'] for x in research.round_memberships(source, 5, absent)], [False, False])
+        # A partial roster, a lone source or an unmatched regular round must
+        # still fail validation, even if a different league has stage 2.
+        self.assertFalse(freezes.personal_rounds(schedules, [{'franchise': 1, 'slug': 'league', 'round': 6}]))
+        del schedules[competition][3]
+        self.assertFalse(freezes.personal_rounds(schedules, []))
+        regular = ((1, 1, 5), (1, 2, 6))
+        schedules[competition].update({2: [regular], 3: [regular]})
+        self.assertFalse(freezes.personal_rounds(schedules, []))
 
 
 class BoardCacheTest(unittest.TestCase):
