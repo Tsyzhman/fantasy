@@ -15,7 +15,18 @@ REGISTRY=registry()
 IDS=REGISTRY['franchises']
 LEAGUES={'rfpl_2026':63,'portugal_2026':61,'eredivisie_2026':57,'championship_2026':48,'turkey_2026':71,'la_liga_2026':87,'epl_2026':47,'seria_a_2026':55,'france_2026':53,'bundesliga_2026':54,'ucl_2026':42,'liga_europa_2026':73,'fnl_2026':None,'khl_2026':None,'nhl_2026':None}
 def save(name,data):
- (ROOT/name).write_text(json.dumps(data,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
+ write_cache(ROOT/name,json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
+_requests = {}
+def remember(key, when, size, body):
+ _requests[key]=(when,size)
+ return body
+
+def save_acquisition():
+ if not _requests:raise ValueError("No current H2H evidence")
+ times=[v[0] for v in _requests.values()]
+ save('source/acquisition.json',{'from':min(times),'to':max(times),'cached_requests':len(times),
+      'unique_urls':len(_requests),'http_bytes':sum(v[1] for v in _requests.values())})
+
 def get(url,params=None):
  if not url.startswith('http'):url=BASE+url
  if params:url+=('?' if '?' not in url else '&')+urllib.parse.urlencode(params)
@@ -25,7 +36,7 @@ def get(url,params=None):
  if p.exists() and (os.environ.get('FRANCHISE_USE_CACHE')=='1' or time.time()-p.stat().st_mtime<1800 or RESUME_AFTER is not None):
   try:
    cached=json.loads(gzip.decompress(p.read_bytes()))
-   if os.environ.get('FRANCHISE_USE_CACHE')=='1' or time.time()-p.stat().st_mtime<1800 or acquired_since(cached.get('fetchedAt'),RESUME_AFTER):return cached['body']
+   if os.environ.get('FRANCHISE_USE_CACHE')=='1' or time.time()-p.stat().st_mtime<1800 or acquired_since(cached.get('fetchedAt'),RESUME_AFTER):return remember(key,cached['fetchedAt'],p.stat().st_size,cached['body'])
   except (OSError,ValueError,EOFError):p.unlink(missing_ok=True)
  for i in range(5):
   try:
@@ -40,7 +51,10 @@ def get(url,params=None):
     with urllib.request.urlopen(req,timeout=40) as r:body=r.read(8*1024*1024+1)
     if len(body)>8*1024*1024:raise ValueError('H2H response exceeds 8 MB')
     b=body.decode('utf-8')
-   write_cache(p,gzip.compress(json.dumps({'url':url,'fetchedAt':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'body':b},ensure_ascii=False).encode(),compresslevel=6));return b
+   when=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
+   data=gzip.compress(json.dumps({'url':url,'fetchedAt':when,'body':b},ensure_ascii=False).encode(),compresslevel=6)
+   write_cache(p,data)
+   return remember(key,when,len(data),b)
   except Exception:
    if i==4:raise
    time.sleep(1+i*2)
@@ -52,11 +66,10 @@ def soup(body):
 def pool(fn,jobs,workers=4):
  out=[]
  with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as e:
-  fs={e.submit(fn,j):j for j in jobs}
-  for n,f in enumerate(concurrent.futures.as_completed(fs),1):
-   try:out.append(f.result())
-   except Exception as ex:print('ERROR',str(fs[f])[:500],str(ex)[:500],flush=True);raise
-   if n%40==0:print('progress',n,'/',len(jobs),flush=True)
+  # Keep a bounded number of futures and deterministic input order across retries.
+  for start in range(0,len(jobs),256):
+   out.extend(e.map(fn,jobs[start:start+256]))
+   if len(jobs)>256:print('progress',len(out),'/',len(jobs),flush=True)
  return out
 def db(name,query):
  path=ROOT/'source'/(name+'.jsonl.gz')
@@ -161,10 +174,10 @@ def metadata():
   return {'slug':slug,'league_id':LEAGUES[slug],'cid':cid,'rounds':rounds}
  m=pool(one,slugs)
  previous=ROOT/'leagues.json'
- old={(l['slug'],r['round']):r['index'] for l in json.loads(previous.read_text('utf-8')) for r in l['rounds']} if previous.exists() else {}
+ old={(l['slug'],r['round']):(r['index'],r.get('tour'),settled(r)) for l in json.loads(previous.read_text('utf-8')) for r in l['rounds']} if previous.exists() else {}
  for league in m:
   for rd in league['rounds']:
-   if (league['slug'],rd['round']) in old and old[(league['slug'],rd['round'])]!=rd['index']:
+   if (league['slug'],rd['round']) in old and old[(league['slug'],rd['round'])]!=(rd['index'],rd.get('tour'),settled(rd)):
     (ROOT/'source'/f"players-{league['slug']}-{rd['round']}.complete").unlink(missing_ok=True)
     print('Calendar index corrected; refresh player pool',league['slug'],rd['round'],old[(league['slug'],rd['round'])],rd['index'],flush=True)
  save('leagues.json',m);print([(x['slug'],len(x['rounds'])) for x in m])
@@ -201,11 +214,14 @@ def squads():
    if rd.get('tour') and (source['board'] or rd['round'] in source['available_rounds']):jobs.append((source,lg,rd))
  def one(job):
   source,lg,r=job;member=source['memberships'][0];key=f"{lg['slug']}-{source['team']}-{r['round']}";dest=ROOT/'source'/'squads'/(key+'.json');dest.parent.mkdir(exist_ok=True)
-  if dest.exists():
-   previous=json.loads(dest.read_text('utf-8'))
-   if reusable_squad(previous,RESUME_AFTER,os.environ.get('FRANCHISE_USE_CACHE')=='1'):
-    previous.update(member);previous['memberships']=source['memberships'];previous['lineup_missing']=not any('prev' not in p['class'] for p in previous['players']);dest.write_text(json.dumps(previous,ensure_ascii=False,separators=(',',':')),encoding='utf-8');return
   url=f"/analytics/fantasy_team_tour_data/{source['team']}/{r['tour']}/{lg['cid']}/"
+  if dest.exists():
+   previous=json.loads(dest.read_bytes())
+   offline=os.environ.get('FRANCHISE_USE_CACHE')=='1'
+   if previous.get('url')==BASE+url and reusable_squad(previous,RESUME_AFTER,offline) and (settled(r) or offline or acquired_since(previous.get('fetched_at'),RESUME_AFTER)):
+    updated={**previous,**member,'memberships':source['memberships'],'lineup_missing':not any('prev' not in p['class'] for p in previous['players'])}
+    if updated!=previous:write_cache(dest,json.dumps(updated,ensure_ascii=False,separators=(',',':')).encode())
+    return
   s=soup(get(url,{'ajax':1}));pl=[]
   try:require_lineup(s,r['tour'])
   except ValueError as ex:raise ValueError(f'{ex}: {url}') from ex
@@ -218,7 +234,7 @@ def squads():
   d['lineup_missing']=not any('prev' not in p['class'] for p in pl)
   d['collected_finished']=settled(r) and not d['lineup_missing']
   d['fetched_at']=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
-  dest.write_text(json.dumps(d,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
+  write_cache(dest,json.dumps(d,ensure_ascii=False,separators=(',',':')).encode())
  pool(one,jobs)
  save('squad-index.json',[f"{lg['slug']}-{source['team']}-{r['round']}.json" for source,lg,r in jobs])
  print('squads',len(jobs))

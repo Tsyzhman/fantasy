@@ -3,6 +3,48 @@ from research import *
 from analyze import num,clean,date_ru
 from sources import fixture_round,calendar_fixture_scopes
 import collections
+
+
+def board_identity(row):
+ return row['franchise'],row['slug'],row['round'],row['source']
+
+
+def verify_boards(root, meta, states, events, verify):
+ """Reuse verified results only while every reported row in this duel is unchanged."""
+ path=root/'source/verified-boards.json.gz'
+ path.parent.mkdir(parents=True,exist_ok=True)
+ try:
+  previous=json.loads(gzip.decompress(path.read_bytes()))
+  if not isinstance(previous,dict):previous={}
+ except (OSError,ValueError,EOFError):
+  previous={}
+ groups=collections.defaultdict(list)
+ for row in states:groups[board_identity(row)].append(row)
+ closed={(l['slug'],r['round']):[r.get('tour'),r.get('index'),r['matches']]
+         for l in meta for r in l['rounds'] if settled(r)}
+ revision=hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()
+ fresh={}
+ def one(event):
+  rows=groups[board_identity(event)]
+  calendar=closed.get((event['slug'],event['round']))
+  if not calendar or not event['finished']:
+   return verify(event,rows)
+  key=hashlib.sha256(json.dumps([revision,calendar,rows,event],sort_keys=True).encode()).hexdigest()
+  cached=previous.get(key)
+  if cached:
+   for row,result in zip(rows,cached['rows'],strict=True):row.update(result)
+   fresh[key]=cached
+   return cached['event']
+  result=verify(event,rows)
+  if result['board_verified'] and result['valid']:
+   fresh[key]={'rows':rows,'event':result}
+  return result
+ result=pool(one,events)
+ write_cache(path,gzip.compress(json.dumps(fresh,ensure_ascii=False,separators=(',',':')).encode(),compresslevel=2))
+ print('FRANCHISE_BOARDS',len(events),'reused',len(fresh.keys() & previous.keys()),flush=True)
+ return result
+
+
 def main():
  forms=json.loads((ROOT/'franchise-teams.json').read_text('utf-8'));meta=json.loads((ROOT/'leagues.json').read_text('utf-8'));tourmap={r['tour']:(l['slug'],r['round']) for l in meta for r in l['rounds']};states=[];events=[];audit=[];base=[]
  fixtures=calendar_fixture_scopes(meta);dates=collections.defaultdict(set)
@@ -44,7 +86,7 @@ def main():
     event={'franchise':form['franchise'],'slug':slug,'round':rn,'frozen':frozen,'substitutes':subs,'n':k,'valid':valid,'finished':finished,'source':hc.select_one('a')['href'],'gain':sum(e['score'] for e in subs)-sum(e['score'] for e in frozen) if valid else None,'sub_wins':sum(e['score']>e['opponent_score'] for e in subs if e['score'] is not None and e['opponent_score'] is not None),'sub_ties':sum(e['score']==e['opponent_score'] for e in subs if e['score'] is not None and e['opponent_score'] is not None),'active_scores':[e['score'] for e in active]}
     events.append(event)
  # Verify each replacement interpretation against the actual board order.
- def verify(event):
+ def verify(event,ss):
   s=soup(get(event['source'],{'ajax':1}));wanted={e['team'] for e in event['substitutes']};matched=None
   for col in s.select('.one_tour_roster td.column'):
    teams=[]
@@ -58,7 +100,6 @@ def main():
    other=next(col for col in s.select('.one_tour_roster td.column') if col is not owncol)
    opponents=[num(li.select_one('.score').text) for li in other.select('.roster li') if 'reserve' not in li.get('class',[])]
    # Several H2H duels can share a football round; only this board owns these states.
-   ss=[e for e in states if (e['franchise'],e['slug'],e['round'],e['source'])==(event['franchise'],event['slug'],event['round'],event['source'])]
    byid={e['team']:e for e in ss}
    for li in owncol.select('.roster li'):
     a=li.select_one('a.uname[href]');tid=a['href'].rstrip('/').split('/')[-1] if a else None
@@ -74,7 +115,7 @@ def main():
    event['board_verified']=True
   else:event['board_verified']=False
   return event
- events=pool(verify,events)
+ events=verify_boards(ROOT,meta,states,events,verify)
  summary=[]
  for fid in IDS:
   ev=[e for e in events if e['franchise']==fid];valid=[e for e in ev if e['finished'] and e['valid'] and e['board_verified']];bb=[e for e in base if e['franchise']==fid and e['n_active']>=5]
@@ -82,5 +123,4 @@ def main():
   summary.append({'franchise':fid,'team_rounds':len(bb),'episodes':len(ev),'frozen_slots':sum(e['n'] for e in ev),'frequency':len(ev)/len(bb)*100 if bb else None,'completed':len(valid),'pending':len(ev)-len(valid),'gain':sum(e['gain'] for e in valid),'mean_gain':sum(e['gain'] for e in valid)/len(valid) if valid else None,'success_rate':sum(e['gain']>0 for e in valid)/len(valid)*100 if valid else None,'positive':sum(e['gain']>0 for e in valid),'negative':sum(e['gain']<0 for e in valid),'neutral':sum(e['gain']==0 for e in valid),'sub_wins':sum(e['sub_wins'] for e in valid),'sub_duels':sum(e['n'] for e in valid),'most_frozen':dict(people.most_common()),'by_league':[{'slug':l['slug'],'episodes':sum(e['slug']==l['slug'] for e in ev),'gain':sum(e['gain'] for e in valid if e['slug']==l['slug'])} for l in meta]})
  save('freezes.json',clean({'states':states,'events':events,'summary':summary,'audit':audit,'basis':base}))
  print('FREEZES',len(states),len(events),sum(e['n'] for e in events),'verified',sum(e['board_verified'] for e in events),'audit',audit)
- print('EXAMPLE',[e for e in events if e['franchise']==5 and e['slug']=='eredivisie_2026' and e['round']==7]);print('SUMMARY',summary)
 if __name__=='__main__':main()

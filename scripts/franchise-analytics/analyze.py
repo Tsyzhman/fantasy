@@ -10,6 +10,7 @@ import json,gzip,collections,datetime as dt,bisect,math,sys,statistics,hashlib,o
 import numpy as np
 import pandas as pd
 from scipy.stats import rankdata,spearmanr
+LEAGUE_NAMES={'rfpl_2026':'Россия','epl_2026':'Англия','championship_2026':'Чемпионшип','la_liga_2026':'Испания','bundesliga_2026':'Германия','france_2026':'Франция','seria_a_2026':'Италия','portugal_2026':'Португалия','eredivisie_2026':'Нидерланды','turkey_2026':'Турция','ucl_2026':'Лига чемпионов','liga_europa_2026':'Лига Европы'}
 MONTHS={'Янв':1,'Фев':2,'Мар':3,'Апр':4,'Мая':5,'Май':5,'Июн':6,'Июл':7,'Авг':8,'Сен':9,'Окт':10,'Ноя':11,'Дек':12}
 def date_ru(s):
  a=s.replace(',','').split();h,m=map(int,a[3].split(':'));return dt.datetime(int(a[2]),MONTHS[a[1]],int(a[0]),h,m)-dt.timedelta(hours=3)
@@ -23,6 +24,10 @@ def weighted(vals,weights):
  a=[(v,w) for v,w in zip(vals,weights) if v is not None and math.isfinite(v) and w>0]
  return sum(v*w for v,w in a)/sum(w for _,w in a) if a else None
 def stream(name):
+ if os.environ.get('FRANCHISE_INPUT_STORE')=='1':
+  from delta import rows
+  yield from rows(ROOT,name)
+  return
  with gzip.open(ROOT/'source'/(name+'.jsonl.gz'),'rt',encoding='utf-8') as f:
   for line in f:
    if line.strip():yield json.loads(line)
@@ -35,7 +40,7 @@ def percentiles(pool,field):
    ranks=rankdata([v for _,v in vals],method='average')/len(vals)*100
    out.update({pid:float(v) for (pid,_),v in zip(vals,ranks)})
  return out
-def features():
+def features(cache=None):
  leagues=json.loads((ROOT/'leagues.json').read_text('utf-8'));mapping={(r['league_id'],str(r['provider_player_id'])):r for r in stream('price-mapping') if r['player_id']}
  pts={(r['match_id'],r['player_id']):r['points'] for r in stream('points') if r['ruleset_id']==1}
  relevant={r['player_id'] for r in mapping.values()};hist=collections.defaultdict(list);duplicates=0;seen=set();total=0;used=0;seasons=collections.Counter()
@@ -59,20 +64,21 @@ def features():
    if k in ffo:ffodup+=1
    ffo[k]={'value':r['foontasy_points'],'at':r['captured_at'],'source_round':r['source_round_number']}
    ffopools[k[:2]][k[2]]={'position':r['position'],'ffo':r['foontasy_points'],'at':r['captured_at']}
- currmeta=read_db('current');snapleague={r['id']:r['league_id'] for r in currmeta};current=collections.defaultdict(dict)
- for r in stream('current-players'):
+ currmeta=list(stream('current'));snapleague={r['id']:r['league_id'] for r in currmeta};current=collections.defaultdict(dict)
+ for r in (stream('current-players') if cache is None else []):
   p=r['payload'];current[snapleague[r['snapshot_id']]][str(p['playerId'])]={k:p.get(k) for k in fields}
  sports={};names={};badlinks=[]
- for f in (ROOT/'source/squads').glob('*.json'):
-  d=json.loads(f.read_text('utf-8'))
+ for d in (cache.inventory() if cache is not None else read_squads(ROOT,expand=False)):
   for p in d['players']:
    k=(d['slug'],p['id']);val=p.get('sports_id')
    if k in sports and sports[k]!=val:badlinks.append([k,sports[k],val])
    sports[k]=val;names[k]=p['name']
  rows=[];round_meta=[]
+ if cache is not None:cache.begin(leagues,sports,mapping,hist,dates,snaps,ffopools)
  for lg in leagues:
   for rd in lg['rounds']:
    cutoff=min(date_ru(m['date']) for m in rd['matches']);key=(lg['league_id'],rd['round']);snap=snaps.get((lg['league_id'],cutoff),{})
+   if cache is not None and cache.reuse(lg,rd,cutoff):continue
    pct={c:percentiles(snap,f) for c,f in [('fo','predictedFp'),('alt','alternativePredictedFp'),('ffo','foontasyPoints')]}
    fpool={pid:v for pid,v in ffopools.get(key,{}).items() if date_iso(v['at'])<cutoff}
    fpct=percentiles(fpool,'ffo')
@@ -96,13 +102,26 @@ def features():
      for c in ['fo','alt','ffo']:row[c+'_pct']=pct[c].get(str(pid)) if c!='ffo' or str(pid) in pct[c] else fpct.get(str(sid))
      cp=current[lg['league_id']].get(str(pid),{});row.update({'current_fo':cp.get('predictedFp'),'current_alt':cp.get('alternativePredictedFp'),'current_ffo':cp.get('foontasyPoints')})
     rows.append(row)
+   if cache is not None:
+    cache.store(lg,rd,rank_features(rows))
+    rows=[]
    round_meta.append({'slug':lg['slug'],'round':rd['round'],'cutoff':cutoff.isoformat(),'players':len(site),'all_matches_finished':all(m['finished'] for m in rd['matches']),'snapshot':bool(snap),'field_own_sum':sum(num(x['popularity_h2h']) or 0 for x in site),'field_cap_sum':sum(num(x['popularity_captain']) or 0 for x in site)})
- df=pd.DataFrame(rows)
- for col in ['form5','trend','xgi90','minutes5']:
-  df[col+'_pct']=df.groupby(['slug','round','pos'])[col].rank(pct=True)*100
+ if cache is not None:
+  cache.finish()
+  return
+ df=rank_features(rows)
  df.to_pickle(ROOT/'source/features.pkl')
  save('source-audit.json',{'stats_total':total,'stats_relevant':used,'stats_duplicates':duplicates,'stats_seasons':dict(seasons),'mapping_conflicts':badlinks,'invalid_forecasts':invalid,'ffo_duplicate_mappings':ffodup,'server_snapshots':snapmeta,'current_snapshots':[{k:r[k] for k in ['league_id','calculated_at','revision','players_count']} for r in currmeta],'rounds':round_meta,'features':len(df),'mapped_features':int(df.mapped.sum())})
  print('FEATURES',df.shape,'mapped',df.mapped.sum(),'form',df.form5.notna().sum(),'FO',df.fo.notna().sum(),'ALT',df.alt.notna().sum(),'FFO',df.ffo.notna().sum(),flush=True)
+def rank_features(rows):
+ df=pd.DataFrame(rows)
+ for col in ['form5','trend','xgi90','minutes5']:
+  if col not in df:df[col]=np.nan
+  df[col+'_pct']=df.groupby(['slug','round','pos'])[col].rank(pct=True)*100
+ for col in ['form3','fo','alt','ffo']:
+  if col not in df:df[col]=np.nan
+ return df
+
 def clean(obj):
  if obj is pd.NA:return None
  if isinstance(obj,dict):return {k:clean(v) for k,v in obj.items()}
@@ -193,9 +212,9 @@ def filter_squad_frame(frame,keys):
  mask=[(fid,slug,rn,str(team)) in keys for fid,slug,rn,team in frame[columns].itertuples(index=False,name=None)]
  return frame.loc[mask]
 
-def aggregate():
- f=pd.read_pickle(ROOT/'source/features.pkl');lookup={(r['slug'],r['round'],r['h2h_id']):r for r in f.to_dict('records')};audit=json.loads((ROOT/'source-audit.json').read_text('utf-8'));franchises=json.loads((ROOT/'franchises.json').read_text('utf-8'))
- freeze=json.loads((ROOT/'freezes.json').read_text('utf-8'));state=validated_board_states(freeze['states'])
+def round_metrics(f,state,records):
+ # @spec spec://modules/franchises/FEAT-005-franchise-analytics#style
+ lookup={(r['slug'],r['round'],r['h2h_id']):r for r in f.to_dict('records')}
  fields={};rounds={}
  for (slug,rn),g in f.groupby(['slug','round']):
   weights=g.buy_weight.to_numpy();d={'own_bench':weighted(g.own,g.own),'cap_bench':weighted(g.cap,g.cap),'modal_cap':g.cap.max(),'buy_delta_bench':weighted(g.delta,weights),'buy_weight_total':sum(weights),'pos_own':{},'pos_form':{}}
@@ -205,7 +224,7 @@ def aggregate():
    d['pos_own'][pos]=weighted(pg.own,pg.own);d['pos_form'][pos]=weighted(pg.form5,pg.buy_weight)
   fields[(slug,rn)]=d
  selected=ColumnarRows();squads=ColumnarRows();keys=set();errors=[];transfer_checks=[]
- for d in read_squads(ROOT):
+ for d in records:
   key=(d['franchise'],d['slug'],d['team'],d['round'])
   if key in keys:raise ValueError(('duplicate squad',key))
   keys.add(key);current=[p for p in d['players'] if 'prev' not in p['class']];xi=[p for p in current if 'reserve' not in p['class']];cap=[p for p in current if 'is_captain' in p['class']]
@@ -238,6 +257,12 @@ def aggregate():
   squads.append(r)
  del lookup,f
  s=squads.to_frame();z=selected.to_frame()
+ # A single round can contain only empty XIs or lack an entire model.
+ for name in ['own','cap_gap','buy_delta_gap','fo_n','alt_n','ffo_n']:
+  if name not in s:s[name]=np.nan
+ for name in DECISION_COLUMNS+['fo_pct','alt_pct','ffo_pct','price_pre','minutes5','xgi90','delta','form5_gap','outcome_next3','fdr_pre','trend','history_matches']:
+  if name not in z:z[name]=np.nan
+ z['is_buy']=z.is_buy.astype(bool)
  del squads,selected
  # Direct XI benchmark for the observed franchise comparison cohort.
  cohort=s.drop_duplicates(['slug','round','team']).groupby(['slug','round']).own.mean()
@@ -249,6 +274,13 @@ def aggregate():
  buy['triple_model_low']=np.where(buy[['fo_pct_peer_gap','alt_pct_peer_gap','ffo_pct_peer_gap']].notna().all(axis=1),(buy[['fo_pct_peer_gap','alt_pct_peer_gap','ffo_pct_peer_gap']]<=-10).all(axis=1).astype(float),np.nan)
  buy['cold_with_followup']=(buy.form5_gap<-1)&buy.outcome_next3.notna()
  buy['early_success']=(buy.outcome_next3-buy.form5>=2)&buy.cold_with_followup
+ return s,z,buy,errors
+
+def aggregate():
+ f=pd.read_pickle(ROOT/'source/features.pkl');audit=json.loads((ROOT/'source-audit.json').read_text('utf-8'));franchises=json.loads((ROOT/'franchises.json').read_text('utf-8'))
+ freeze=json.loads((ROOT/'freezes.json').read_text('utf-8'));state=validated_board_states(freeze['states'])
+ s,z,buy,errors=round_metrics(f,state,read_squads(ROOT))
+ del f
  eligible=eligible_frame_keys(s,franchises);ranked_s=filter_squad_frame(s,eligible);ranked_buy=filter_squad_frame(buy,eligible)
  # Equal league weights; manager/round observations retain their within-league weight.
  metrics=['own','own_global','own_field','own_gap','own_cohort_gap','cap','cap_own','cap_field','cap_gap','diff_share','high_share','rare_cap','modal_match','buy_delta','buy_delta_field','buy_delta_gap','buy_form','buy_form_field','buy_form_gap','buy_form_pos_gap','buy_trend','buy_peak','buy_cold','buy_xgi_gap','buy_minutes_gap','fo_xi_pct','alt_xi_pct','ffo_xi_pct','fo_buy_pct','alt_buy_pct','ffo_buy_pct','fo_cap_loss','alt_cap_loss','ffo_cap_loss','triple_cap_disagree']
@@ -289,7 +321,7 @@ def aggregate():
  detailcols=['franchise','manager','slug','round','name','club','pos','is_xi','is_cap','is_buy','own','own_global','cap','delta','form5','form_n','trend','xgi90','minutes5','fo','alt','ffo','price_pre','cutoff','last_history_date','source']
  z[DECISION_COLUMNS].to_pickle(ROOT/'source/decisions.pkl');buy.to_pickle(ROOT/'source/purchases.pkl');s.to_pickle(ROOT/'source/squad-metrics.pkl')
  save_frame_records('decisions.json',z[detailcols])
- save('report-data.json',clean({'generated':dt.datetime.now(dt.timezone.utc).isoformat(),'franchises':out,'league_names':{'rfpl_2026':'Россия','epl_2026':'Англия','championship_2026':'Чемпионшип','la_liga_2026':'Испания','bundesliga_2026':'Германия','france_2026':'Франция','seria_a_2026':'Италия','portugal_2026':'Португалия','eredivisie_2026':'Нидерланды','turkey_2026':'Турция','ucl_2026':'Лига чемпионов','liga_europa_2026':'Лига Европы'},'audit':audit,'squads':s.to_dict('records'),'errors':errors,'n_squads':len(s),'n_decisions':len(z),'n_buys':len(buy),'n_player_rounds':z.drop_duplicates(['slug','round','h2h_id']).shape[0]}))
+ save('report-data.json',clean({'generated':dt.datetime.now(dt.timezone.utc).isoformat(),'franchises':out,'league_names':LEAGUE_NAMES,'audit':audit,'squads':s.to_dict('records'),'errors':errors,'n_squads':len(s),'n_decisions':len(z),'n_buys':len(buy),'n_player_rounds':z.drop_duplicates(['slug','round','h2h_id']).shape[0]}))
  print(overall[['franchise','rank','style_score','own','cap','buy_delta','buy_form_gap']].round(2).to_string(index=False));print('TOTAL',len(s),len(z),len(buy),'errors',len(errors))
 if __name__=='__main__':
  if len(sys.argv)>1 and sys.argv[1]=='aggregate':aggregate()

@@ -38,14 +38,14 @@ def collection_lock(root):
 def main():
     ROOT.mkdir(parents=True, exist_ok=True)
     with collection_lock(ROOT) as descriptors:
-        for name in ['acquire', 'features', 'aggregate', 'enrich', 'hypotheses', 'export']:
-            result = subprocess.run([sys.executable, __file__, '--stage', name], pass_fds=descriptors)
+        # The production path never reloads the full-season pandas pickles.
+        env = os.environ.copy()
+        if env.get('FRANCHISE_USE_CACHE') != '1':
+            env['FRANCHISE_INPUT_STORE'] = '1'
+        for name in ['acquire', 'features', 'rounds']:
+            result = subprocess.run([sys.executable, __file__, '--stage', name], pass_fds=descriptors, env=env)
             if result.returncode:
                 raise SystemExit(result.returncode)
-        # Preserve sources and discard reproducible intermediates after success.
-        for name in ['features.pkl', 'squad-metrics.pkl', 'decisions.pkl', 'purchases.pkl']:
-            (ROOT / 'source' / name).unlink(missing_ok=True)
-        (ROOT / 'decisions.json').unlink(missing_ok=True)
         for path in CACHE.glob('*.json.gz'):
             if time.time() - path.stat().st_mtime > 30 * 86400:
                 path.unlink()
@@ -53,24 +53,19 @@ def main():
 
 def stage(name):
  if name=='acquire':
-  franchises();metadata();players();squads();server()
   import freezes
+  from research import save_acquisition
+  franchises();metadata();players();squads()
   freezes.main()
- elif name=='features':
-  import analyze
-  analyze.features()
- elif name=='aggregate':
-  import analyze
-  analyze.aggregate()
- elif name=='enrich':
-  import enrich
-  enrich.main()
- elif name=='hypotheses':
-  import research_hypotheses
-  research_hypotheses.main()
- elif name=='export':
-  import export_snapshot
-  export_snapshot.main()
+  save_acquisition()
+  if os.environ.get('FRANCHISE_INPUT_STORE')=='1':
+   from delta import refresh
+   refresh(ROOT)
+  else:server()
+ elif name in ('features','rounds'):
+  import incremental
+  if name=='features':incremental.prepare(ROOT)
+  else:incremental.build(ROOT)
  else:raise ValueError('Unknown stage')
 
 def measured_stage(name):

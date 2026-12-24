@@ -7,13 +7,8 @@ from research import ROOT,save
 from analyze import stream,clean,eligible_frame_keys,filter_squad_frame
 import json
 import pandas as pd,numpy as np
-def main():
- b=pd.read_pickle(ROOT/'source/purchases.pkl')
- unique=b.drop_duplicates(['slug','round','h2h_id']).copy();needed={(mid,int(r.player_id)) for r in unique.itertuples() if pd.notna(r.player_id) and isinstance(r.history_matches,list) for mid in r.history_matches}
- hist={}
- for r in stream('stats'):
-  key=(r['match_id'],r['player_id'])
-  if key in needed:hist[key]=r
+def annotate(b,unique,hist):
+ if not len(b):return b.assign(minutes_change=np.nan,attack_change=np.nan,underreturn=np.nan)
  computed=[]
  for r in unique.itertuples():
   x={'slug':r.slug,'round':r.round,'h2h_id':r.h2h_id,'minutes_change':None,'attack_change':None,'underreturn':None}
@@ -29,6 +24,16 @@ def main():
   if len(last5)==5 and all(a['xg'] is not None and a['xa'] is not None and a['goals'] is not None and a['assists'] is not None for a in last5):x['underreturn']=sum(a['xg']+a['xa']-a['goals']-a['assists'] for a in last5)
   computed.append(x)
  b=b.drop(columns=['minutes_change','attack_change','underreturn'],errors='ignore').merge(pd.DataFrame(computed),on=['slug','round','h2h_id'],how='left',validate='many_to_one')
+ return b
+
+def main():
+ b=pd.read_pickle(ROOT/'source/purchases.pkl')
+ unique=b.drop_duplicates(['slug','round','h2h_id']).copy();needed={(mid,int(r.player_id)) for r in unique.itertuples() if pd.notna(r.player_id) and isinstance(r.history_matches,list) for mid in r.history_matches}
+ hist={}
+ for r in stream('stats'):
+  key=(r['match_id'],r['player_id'])
+  if key in needed:hist[key]=r
+ b=annotate(b,unique,hist)
  flags={'rare':('own',lambda v:v<10),'minutes_rise':('minutes_change',lambda v:v>=15),'attack_rise':('attack_change',lambda v:v>=.15),'underreturn':('underreturn',lambda v:v>=1),'form_rise':('trend',lambda v:v>=2),'hard_fixture':('fdr_pre',lambda v:v>=4)}
  for flag,(col,fn) in flags.items():b['flag_'+flag]=np.where(b[col].notna(),fn(b[col]).astype(float),np.nan)
  b.to_pickle(ROOT/'source/purchases.pkl')

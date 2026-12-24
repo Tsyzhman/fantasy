@@ -231,13 +231,17 @@ def memberships(squad):
     return squad.get('memberships') or [{key: squad[key] for key in ['franchise', 'manager']}]
 
 
-def read_squads(root, expand=True):
+def read_squads(root, expand=True, names=None, on_read=None):
     index = root / 'squad-index.json'
-    names = json.loads(index.read_text('utf-8')) if index.exists() else [p.name for p in (root / 'source/squads').glob('*.json')]
+    if names is None:
+        names = json.loads(index.read_text('utf-8')) if index.exists() else [p.name for p in (root / 'source/squads').glob('*.json')]
     for name in names:
         if pathlib.Path(name).name != name or not name.endswith('.json'):
             raise ValueError('Invalid squad source path')
-        squad = json.loads((root / 'source/squads' / name).read_text('utf-8'))
+        raw = (root / 'source/squads' / name).read_bytes()
+        if on_read is not None:
+            on_read(name, raw)
+        squad = json.loads(raw)
         squad['manager'] = profile_name(squad['manager'])
         for member in squad.get('memberships', []):
             member['manager'] = profile_name(member['manager'])

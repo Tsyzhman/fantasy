@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.45 - 2026-12-24
+
+- Refresh franchise inputs by changed match, league and forecast. Reuse verified lineups and completed round calculations, including after interrupted runs.
+- Isolate snapshot validation from import and keep 1 GiB of host headroom for the daily franchise job. Retry temporary launch conflicts twice.
+
 ## 0.4.44 - 2026-12-20
 
 - Check the next fixture before publishing predicted starters. Protect confirmed future forecasts from partial and past lineups.

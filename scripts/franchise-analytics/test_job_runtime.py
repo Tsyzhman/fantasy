@@ -35,7 +35,7 @@ class JobRuntimeTests(unittest.TestCase):
             job.require_memory(2816 * 1024**2 - 1, publish=True)
         job.require_memory(2816 * 1024**2, publish=True)
         with self.assertRaises(RuntimeError):
-            job.require_memory(2816 * 1024**2)
+            job.require_memory(2816 * 1024**2, command=['python3'])
 
     def test_one_off_uses_the_same_immutable_image_volume_and_calculation_lock(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -44,10 +44,12 @@ class JobRuntimeTests(unittest.TestCase):
         self.assertIn('sha256:immutable', command)
         self.assertIn('type=volume,src=sources,dst=/app/storage/franchises', command)
         self.assertIn('/app/storage/franchises/.heavy-job.lock', command)
-        self.assertEqual(command[command.index('--memory') + 1], '3584m')
-        self.assertEqual(command[command.index('--memory-swap') + 1], '3584m')
+        self.assertEqual(command[command.index('--memory') + 1], '1536m')
+        self.assertEqual(command[command.index('--memory-swap') + 1], '1536m')
         self.assertEqual(command[command.index('--cpus') + 1], '2')
         self.assertEqual(command[command.index('--pids-limit') + 1], '128')
+        maintenance = job.job_command(config, '/private/env', ['python3'])
+        self.assertEqual(maintenance[maintenance.index('--memory') + 1], '3584m')
         self.assertIn('--rm', command)
         self.assertNotIn('--publish', command)
         self.assertEqual(command[-3:], ['node', 'scripts/franchises.cjs', '--sync'])
@@ -65,8 +67,8 @@ class JobRuntimeTests(unittest.TestCase):
         job.require_memory(5 * 1024**3)
 
     def test_insufficient_memory_fails_before_inspection_or_container_start(self):
-        with patch.object(job.pathlib.Path, 'read_text', return_value='MemAvailable: 4194304 kB\n'), patch.object(job.subprocess, 'check_output') as inspect, patch.object(job.subprocess, 'run') as run:
-            with self.assertRaisesRegex(RuntimeError, 'available 4096 MiB'):
+        with patch.object(job.pathlib.Path, 'read_text', return_value='MemAvailable: 2620416 kB\n'), patch.object(job.subprocess, 'check_output') as inspect, patch.object(job.subprocess, 'run') as run:
+            with self.assertRaisesRegex(job.HostBusy, 'available 2559 MiB'):
                 job.run_job()
         inspect.assert_not_called()
         run.assert_not_called()
