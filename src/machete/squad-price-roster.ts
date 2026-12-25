@@ -398,3 +398,72 @@ export async function loadFantasySquadPlayerPoolBaseBatch(
 function uniqueStrings(values: readonly string[]) {
   return [...new Set(values.filter(Boolean))];
 }
+
+export type SportsRuPositionMapRow = {
+  providerEntityId: string;
+  internalEntityId: string | null;
+};
+
+export async function loadSportsRuFantasyPositionsByPlayerId(
+  prisma: Pick<PrismaClient, "fantasyPlayerPrice" | "providerEntityMap">,
+  input: {
+    leagueId: bigint;
+    season: string;
+    contestId?: string | null;
+  }
+) {
+  const priceRows = await prisma.fantasyPlayerPrice.findMany({
+    where: {
+      provider: "SPORTS_RU",
+      ...(input.contestId ? { contestId: input.contestId } : {}),
+      leagueId: input.leagueId,
+      season: { in: sportsRuSeasonAliases(input.season) }
+    },
+    select: {
+      id: true,
+      playerId: true,
+      position: true,
+      positionLabel: true,
+      sourceKind: true,
+      sourceRowIndex: true
+    },
+    orderBy: { lastSeenAt: "desc" }
+  });
+  if (priceRows.length === 0) return new Map<string, string>();
+
+  const maps = await prisma.providerEntityMap.findMany({
+    where: {
+      provider: "SPORTS_RU",
+      ...(input.contestId ? { contestId: input.contestId } : {}),
+      providerSeason: { in: sportsRuSeasonAliases(input.season) },
+      providerEntityType: "FANTASY_PLAYER_PRICE",
+      providerEntityId: { in: priceRows.map((row) => row.id) },
+      internalEntityType: "PLAYER",
+      internalEntityId: { not: null }
+    },
+    select: {
+      providerEntityId: true,
+      internalEntityId: true
+    }
+  });
+  return sportsRuFantasyPositionsByPlayerId(priceRows, maps);
+}
+
+export function sportsRuFantasyPositionsByPlayerId(priceRows: SportsRuPositionPriceRow[], priceMaps: SportsRuPositionMapRow[]) {
+  const mappedPlayerIdsByPriceId = new Map(
+    priceMaps
+      .filter((row) => row.internalEntityId)
+      .map((row) => [row.providerEntityId, row.internalEntityId as string])
+  );
+  const positionsByPlayerId = new Map<string, string>();
+
+  for (const row of priceRows) {
+    const position = sportsRuPricePosition(row);
+    if (!position) continue;
+    const playerId = mappedPlayerIdsByPriceId.get(row.id) ?? (row.playerId ? String(row.playerId) : null);
+    if (!playerId || positionsByPlayerId.has(playerId)) continue;
+    positionsByPlayerId.set(playerId, position);
+  }
+
+  return positionsByPlayerId;
+}

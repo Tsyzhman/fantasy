@@ -19,7 +19,9 @@ Under `spec://modules/franchises/FEAT-005-franchise-analytics#data`, `scripts/fr
 
 ## Sports trends и Telegram deadline
 
-Sports.ru price membership, base cards and bounded load-order cache: `src/machete/squad-price-roster.ts` under `spec://modules/machete/FEAT-001-global-ranking-strategy#contracts`.
+Squad saves, contest validation, saved round plans and transfer baselines live in `src/machete/squad-persistence.ts` under `spec://modules/agents/FEAT-017-squad-workflows#squads`. The planner re-exports its previous public API.
+
+Sports.ru price membership, player positions, base cards and bounded load-order cache: `src/machete/squad-price-roster.ts` under `spec://modules/machete/FEAT-001-global-ranking-strategy#contracts`.
 
 Sports.ru club limits and cached Squad rule reads: `src/machete/sports_ru_team_limits.ts`, `src/machete/squad_planner.ts`; ownership `spec://modules/machete/FEAT-001-global-ranking-strategy#club-limits`. Import defaults and current-season contest migrations share the explicit league-ID matrix.
 
