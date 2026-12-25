@@ -296,6 +296,26 @@ test("full-squad optimizer returns a legal squad within budget and respects lock
   assert.equal(optimized.filter((selection) => selection.isViceCaptain).length, 1);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
+test("budget index and sparse search agree on ties, forced bench, ordering and repeat picks", () => {
+  const pool = (["GK", "DEF", "MID", "FWD"] as const).flatMap((pos, p) =>
+    Array.from({ length: 10 }, (_, n) =>
+      player(`${p}-${n}`, `${pos} ${n}`, String(n), pos, 4 + (n % 3) * 0.1, [1 + n % 2, 1, 0.1])
+    ));
+  const selections = [{ ...selectionForPlayer(pool[0], 0, false), isLocked: true }];
+  const solve = (budgetLimit: number) => optimizeFantasySquad({
+    pool: pool.concat(pool[0]), selections, excludedPlayerIds: [pool[3].playerId],
+    rules: { ...defaultFantasySquadRules, budgetLimit, maxPlayersPerTeam: 3 }, horizon: 3
+  });
+  const result = solve(80);
+  assert.ok(result);
+  assert.equal(result.find(row => row.playerId === pool[0].playerId)?.isStarter, false);
+  assert.ok(!result.some(row => row.playerId === pool[3].playerId));
+  assert.deepEqual(solve(10000), result);
+  assert.equal(solve(59), null);
+  assert.deepEqual(solve(80), result);
+});
+
 test("alternative forecasts steer the optimizer through bounded consensus weights", () => {
   const rules = { ...defaultFantasySquadRules, budgetLimit: 82, maxPlayersPerTeam: 3 };
   const positions = ["GK", "DEF", "MID", "FWD"] as const;

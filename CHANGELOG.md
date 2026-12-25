@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.53 - 2026-12-25
+
+- Compare upcoming Sports.ru and FPL fixtures with the verified calendar. Flag date changes, unlinked fixtures and stale reports separately in both languages.
+- Group football squad searches by position counts. Retain player lists only for surviving budgets and preserve first-choice tie order.
+- Add an isolated, resource-limited backup rehearsal covering application startup, authorized squad reads and the worker queue.
+
 ## 0.4.52 - 2026-12-25
 
 - Exclude missing team reports from player absence counts while retaining official calendar slots and recorded minutes.

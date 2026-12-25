@@ -1362,6 +1362,7 @@ export function optimizeFantasySquad(input: FantasySquadOptimizationInput): Fant
   return optimizeFantasySquadWithScores({ ...input, pool: eligiblePool.filter(({ playerId }) => selectedIds.has(playerId)) }, undefined, projectedStarterIds);
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking */
 export function optimizeFantasySquadWithScores(input: FantasySquadOptimizationInput, scoreOverride?: (player: FantasyPlannerPlayer) => number, projectedStarterIds?: ReadonlySet<string>) {
   const {
     pool,
@@ -1419,18 +1420,17 @@ export function optimizeFantasySquadWithScores(input: FantasySquadOptimizationIn
   if (teamOptions.some((options) => options.length === 0)) return null;
   const remainingPositionCapacity = buildRemainingPositionCapacity(teamOptions);
 
-  const budgetWidth = budgetUnits + 1;
   const playerRanks = new Map(
     candidates.map((candidate) => [candidate.player.playerId, { positionIndex: candidate.positionIndex, score: candidate.score }])
   );
-  let states = new Map<number, SquadOptimizationState>();
-  states.set(0, {
-    counts: [0, 0, 0, 0], budgetUnits: 0, score: 0, previous: null, addedPlayerIds: [],
+  // Common rules fit a small direct index. Keep a sparse fallback for custom budgets.
+  const cells = (encodePositionCounts(targets, targets) + 1) * (budgetUnits + 1);
+  const index = Number.isSafeInteger(cells) && cells > 0 && cells <= 1_000_000 ? new Int32Array(cells) : null;
+  let groups: SquadOptimizationState[][] = [[{
+    counts: [0, 0, 0, 0], budgetUnits: 0, score: 0, path: null,
     keeper: -Infinity, field: []
-  });
+  }]];
 
-  // One scratch array per optimization. Only save scores for a winning transition.
-  const scratch = new Float64Array(10);
   for (let teamIndex = 0; teamIndex < teamOptions.length; teamIndex += 1) {
     const options = teamOptions[teamIndex].map(option => {
       let keeper = -Infinity;
@@ -1444,52 +1444,13 @@ export function optimizeFantasySquadWithScores(input: FantasySquadOptimizationIn
       field.sort((a, b) => b - a);
       return { ...option, keeper, field, positionCode: encodePositionCounts(option.counts, targets) };
     });
-    const remaining = remainingPositionCapacity[teamIndex + 1];
-    const nextStates = new Map<number, SquadOptimizationState>();
-    for (const state of states.values()) {
-      const currentCode = encodePositionCounts(state.counts, targets);
-      optionLoop: for (const option of options) {
-        const nextBudget = state.budgetUnits + option.budgetUnits;
-        if (nextBudget > budgetUnits) continue;
-        for (let i = 0; i < 4; i++) {
-          const count = state.counts[i] + option.counts[i];
-          if (count > targets[i] || count + remaining[i] < targets[i]) continue optionLoop;
-        }
-
-        // The old ranking took the best keeper and ten highest outfield scores.
-        // Equal-score IDs never contributed to this sum. Keep the same addition
-        // order and leave all lineup constraints in the final selection step.
-        const keeper = Math.max(state.keeper, option.keeper);
-        let score = keeper === -Infinity ? 0 : keeper;
-        const size = Math.min(10, state.field.length + option.field.length);
-        for (let i = 0, left = 0, right = 0; i < size; i++) {
-          const value = right >= option.field.length || (left < state.field.length && state.field[left] >= option.field[right])
-            ? state.field[left++] : option.field[right++];
-          scratch[i] = value;
-          score += value;
-        }
-        const key = (currentCode + option.positionCode) * budgetWidth + nextBudget;
-        const existing = nextStates.get(key);
-        if (!existing || score > existing.score) {
-          const field = new Array<number>(size);
-          for (let i = 0; i < size; i++) field[i] = scratch[i];
-          nextStates.set(key, {
-            counts: addPositionCounts(state.counts, option.counts), budgetUnits: nextBudget,
-            score, previous: state, addedPlayerIds: option.playerIds, keeper, field
-          });
-        }
-      }
-    }
-    states = pruneOptimizationStates(nextStates, targets, budgetWidth);
-    if (states.size === 0) return null;
+    groups = advanceSquadSearch(groups, options, remainingPositionCapacity[teamIndex + 1], targets, budgetUnits, index);
+    if (!groups.length) return null;
   }
 
-  const targetCode = encodePositionCounts(targets, targets);
-  let best: SquadOptimizationState | null = null;
-  for (const state of states.values()) {
-    if (encodePositionCounts(state.counts, targets) !== targetCode) continue;
-    if (!best || state.score > best.score || (state.score === best.score && state.budgetUnits < best.budgetUnits)) best = state;
-  }
+  // With no teams remaining, the feasibility check admits only the target counts.
+  const final = groups[0];
+  const best = final[final.length - 1];
   if (!best) return null;
   const bestPlayerIds = optimizationStatePlayerIds(best);
   if (bestPlayerIds.length !== rules.squadSize) return null;
@@ -1551,12 +1512,13 @@ type TeamOptimizationOption = {
   playerIds: string[];
 };
 
+type SquadPath = { previous: SquadPath | null; additions: string[] };
+
 type SquadOptimizationState = {
   counts: PositionCounts;
   budgetUnits: number;
   score: number;
-  previous: SquadOptimizationState | null;
-  addedPlayerIds: string[];
+  path: SquadPath | null;
   keeper: number;
   field: number[];
 };
@@ -1595,9 +1557,10 @@ function buildTeamOptimizationOptions(
   if (lockedOption.budgetUnits > budgetLimit || lockedOption.counts.some((count, index) => count > targets[index])) return [];
 
   const optional = candidates.filter((candidate) => !lockedIds.has(candidate.player.playerId));
-  const options = new Map<string, TeamOptimizationOption>();
+  const options = new Map<number, TeamOptimizationOption>();
+  const width = budgetLimit + 1;
   const visit = (startIndex: number, option: TeamOptimizationOption) => {
-    const key = `${option.counts.join(":")}:${option.budgetUnits}`;
+    const key = encodePositionCounts(option.counts, targets) * width + option.budgetUnits;
     const existing = options.get(key);
     if (!existing || option.score > existing.score) {
       options.set(key, {
@@ -1613,14 +1576,17 @@ function buildTeamOptimizationOptions(
       const candidate = optional[index];
       if (option.counts[candidate.positionIndex] >= targets[candidate.positionIndex]) continue;
       if (option.budgetUnits + candidate.budgetUnits > budgetLimit) continue;
-      const counts = [...option.counts] as PositionCounts;
-      counts[candidate.positionIndex] += 1;
-      visit(index + 1, {
-        counts,
-        budgetUnits: option.budgetUnits + candidate.budgetUnits,
-        score: option.score + candidate.score,
-        playerIds: [...option.playerIds, candidate.player.playerId]
-      });
+      const score = option.score;
+      const cost = option.budgetUnits;
+      option.counts[candidate.positionIndex]++;
+      option.budgetUnits += candidate.budgetUnits;
+      option.playerIds.push(candidate.player.playerId);
+      option.score += candidate.score;
+      visit(index + 1, option);
+      option.score = score;
+      option.playerIds.pop();
+      option.budgetUnits = cost;
+      option.counts[candidate.positionIndex]--;
     }
   };
   visit(0, lockedOption);
@@ -1663,31 +1629,101 @@ function buildRemainingPositionCapacity(teamOptions: TeamOptimizationOption[][])
   return remaining;
 }
 
-function pruneOptimizationStates(states: Map<number, SquadOptimizationState>, targets: PositionCounts, budgetWidth: number) {
-  const grouped = new Map<number, SquadOptimizationState[]>();
-  for (const state of states.values()) {
-    const positionCode = encodePositionCounts(state.counts, targets);
-    const group = grouped.get(positionCode) ?? [];
-    group.push(state);
-    grouped.set(positionCode, group);
+type RankedTeamOption = TeamOptimizationOption & { keeper: number; field: number[]; positionCode: number };
+type BudgetWinner = {
+  budgetUnits: number;
+  score: number;
+  previous: SquadOptimizationState;
+  option: RankedTeamOption;
+};
+
+// @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-ranking
+// A group is one set of position counts in ascending budget order. Check
+// feasibility once for the group. Keep the original iteration order for ties.
+function advanceSquadSearch(
+  groups: SquadOptimizationState[][], options: RankedTeamOption[], remaining: PositionCounts,
+  targets: PositionCounts, budget: number, index: Int32Array | null
+): SquadOptimizationState[][] {
+  const destinations = new Map<number, BudgetWinner[]>();
+  const sparse = new Map<number, number>();
+  for (const group of groups) {
+    const { counts, budgetUnits: cheapest } = group[0];
+    const currentCode = encodePositionCounts(counts, targets);
+    const feasible = [];
+    optionLoop: for (const option of options) {
+      if (cheapest + option.budgetUnits > budget) continue;
+      for (let i = 0; i < 4; i++) {
+        const count = counts[i] + option.counts[i];
+        if (count > targets[i] || count + remaining[i] < targets[i]) continue optionLoop;
+      }
+      const code = currentCode + option.positionCode;
+      let winners = destinations.get(code);
+      if (!winners) destinations.set(code, winners = []);
+      feasible.push({ option, winners, base: code * (budget + 1) });
+    }
+    for (const state of group) {
+      for (const { option, winners, base } of feasible) {
+        const cost = state.budgetUnits + option.budgetUnits;
+        if (cost > budget) continue;
+        const score = rankTransition(state, option);
+        const key = base + cost;
+        const slot = index ? index[key] : sparse.get(key);
+        if (!slot) {
+          const position = winners.push({ budgetUnits: cost, score, previous: state, option });
+          if (index) index[key] = position;
+          else sparse.set(key, position);
+        } else {
+          const best = winners[slot - 1];
+          if (score > best.score) {
+            best.score = score;
+            best.previous = state;
+            best.option = option;
+          }
+        }
+      }
+    }
   }
 
-  const result = new Map<number, SquadOptimizationState>();
-  for (const [positionCode, group] of grouped) {
-    let bestScore = Number.NEGATIVE_INFINITY;
-    const frontier: SquadOptimizationState[] = [];
-    for (const state of group.sort((left, right) => left.budgetUnits - right.budgetUnits || right.score - left.score)) {
-      if (state.score <= bestScore) continue;
-      bestScore = state.score;
-      frontier.push(state);
+  index?.fill(0);
+  const next: SquadOptimizationState[][] = [];
+  for (const winners of destinations.values()) {
+    let bestScore = -Infinity;
+    const frontier: BudgetWinner[] = [];
+    for (const win of winners.sort((a, b) => a.budgetUnits - b.budgetUnits)) {
+      if (win.score <= bestScore) continue;
+      bestScore = win.score;
+      frontier.push(win);
     }
-
+    // Allocate the ten field scores and the back pointer only for the
+    // retained budgets. A losing transition never holds a copy of the XI.
+    if (!frontier.length) continue;
     const retained = evenlySampleOptimizationFrontier(frontier, fantasyOptimizerBudgetFrontierLimit);
-    for (const state of retained) {
-      result.set(positionCode * budgetWidth + state.budgetUnits, state);
-    }
+    const counts = addPositionCounts(retained[0].previous.counts, retained[0].option.counts);
+    next.push(retained.map(({ budgetUnits, score, previous, option }) => {
+      const field: number[] = [];
+      rankTransition(previous, option, field);
+      const path = option.playerIds.length ? { previous: previous.path, additions: option.playerIds } : previous.path;
+      return { counts, budgetUnits, score, path,
+        keeper: Math.max(previous.keeper, option.keeper), field };
+    }));
   }
-  return result;
+  return next;
+}
+
+// Preserve the exact order of floating point additions, keeper first.
+function rankTransition(state: SquadOptimizationState, option: RankedTeamOption, output?: number[]) {
+  const keeper = Math.max(state.keeper, option.keeper);
+  const a = state.field;
+  const b = option.field;
+  if (!output && keeper === state.keeper && (!b.length || (a.length === 10 && a[9] >= b[0]))) return state.score;
+  let score = keeper === -Infinity ? 0 : keeper;
+  const size = Math.min(10, a.length + b.length);
+  for (let i = 0, left = 0, right = 0; i < size; i++) {
+    const value = right >= b.length || (left < a.length && a[left] >= b[right]) ? a[left++] : b[right++];
+    if (output) output.push(value);
+    score += value;
+  }
+  return score;
 }
 
 function evenlySampleOptimizationFrontier<T>(frontier: T[], limit: number) {
@@ -1711,11 +1747,7 @@ function addPositionCounts(left: PositionCounts, right: PositionCounts): Positio
 
 function optimizationStatePlayerIds(state: SquadOptimizationState) {
   const chunks: string[][] = [];
-  let current: SquadOptimizationState | null = state;
-  while (current) {
-    if (current.addedPlayerIds.length > 0) chunks.push(current.addedPlayerIds);
-    current = current.previous;
-  }
+  for (let path = state.path; path; path = path.previous) chunks.push(path.additions);
   return chunks.reverse().flat();
 }
 
