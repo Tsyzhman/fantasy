@@ -23,7 +23,10 @@ docker() {
     *pg_dump*) echo payload ;;
     inspect*) echo image ;;
     run*) printf '%064d\n' 0 ;;
-    *'df -Pk'*) df ;;
+    *'df -Pk'*)
+      # Simulate two independent filesystems. Otherwise a mid-loop change
+      # between the host and the container probe makes the assertion racy.
+      if [[ $mode == verifier && -f restoring ]]; then mode=before df; else mode=ok df; fi ;;
     *pg_isready*) return 0 ;;
     *pg_restore*) cat >/dev/null; touch restoring; command sleep 0.2; [[ $mode != restore ]] ;;
     *pg_tables*) echo 147 ;;
@@ -59,6 +62,11 @@ class VerifiedBackupTests(unittest.TestCase):
     def test_abort_during_restore(self):
         calls, errors = self.exercise("during")
         self.assertIn(b"during_backup", errors)
+        self.assertIn("rm -fv " + "0" * 64, calls)
+
+    def test_abort_if_only_verifier_volume_fills(self):
+        calls, errors = self.exercise("verifier")
+        self.assertIn(b"stopped at verifier.", errors)
         self.assertIn("rm -fv " + "0" * 64, calls)
 
     def test_failed_restore_or_integrity_check_never_promotes(self):
