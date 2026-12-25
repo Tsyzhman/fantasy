@@ -1,7 +1,7 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { archiveCalendarManifest, archivePending, archiveMatchCursor, archiveMatchRows, isArchiveLeagueGame } from './archive-protocol-sync';
+import { archiveSchedule, cachedSchedule, archiveSweep, archiveCalendarManifest, archivePending, archiveMatchCursor, archiveMatchRows, isArchiveLeagueGame } from './archive-protocol-sync';
 import type { MobileMatch } from '@/providers/khl-mobile/calendar';
 
 test('archived calendar excludes all four All-Star games but keeps league clubs', () => {
@@ -40,4 +40,27 @@ test("a reordered archive calendar survives restart but a replacement ID cannot 
   assert.throws(() => archiveCalendarManifest(["2", "1"], 3), /INCOMPLETE/);
   assert.throws(() => archiveCalendarManifest(["1", "2"], 0, { ...manifest, ids: ["1"] }), /MANIFEST_INVALID/);
   assert.deepEqual(archiveCalendarManifest(["4", "1", "2", "3"], 3, manifest).ids, ["1", "2", "3", "4"]);
+});
+
+test("roster changes and retry checkpoints never extend the protocol verification deadline", () => {
+  const d = 86400000, checked = new Date("2026-02-01Z");
+  const prior = { parser: "khl-protocol-v2", hash: "old", verifiedAt: checked.toISOString() };
+  const republished = new Date(+checked + d * 6);
+  assert.equal(archiveSweep(prior, republished, +republished).start, 0);
+  assert.equal(archiveSweep(prior, republished, +checked + d * 7).start, +checked);
+  assert.equal(archiveSweep({ previousSuccessAt: prior.verifiedAt, parser: prior.parser }, republished, +republished).start, 0);
+  assert.equal(archiveSweep({ ...prior, parser: "old" }, checked, +republished).reusable, false);
+  assert.equal(archiveSweep(null, undefined, +checked).reusable, false);
+  assert.throws(() => archiveSweep({ verifiedAt: "invalid" }, undefined, +checked), /TIMESTAMP/);
+});
+
+test("archive schedule is scoped to the season and stage, expires and rejects corrupted dates", () => {
+  const now = new Date(), games = [{ officialMatchId: "123", startsAt: now.toISOString() }];
+  const cursor = archiveSchedule(games, "370", "1369");
+  assert.deepEqual(cachedSchedule(cursor, now, "370", "1369", +now), games);
+  assert.equal(cachedSchedule(cursor, now, "370", "1369", +now + 7 * 86400000), undefined);
+  assert.equal(cachedSchedule(cursor, now, "370", "99", +now), undefined);
+  assert.equal(cachedSchedule(cursor, now, "371", "1369", +now), undefined);
+  cursor.games[0].startsAt = "2024-01-01";
+  assert.equal(cachedSchedule(cursor, now, "370", "1369", +now), undefined);
 });

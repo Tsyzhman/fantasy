@@ -4,6 +4,7 @@ import type { KhlHistoricalStats, KhlProtocolArchiveStats, KhlPosition } from '@
 import { validateProtocolArchive } from '@/khl/protocol-archive';
 import { previousHockeySeason } from '@/providers/sports-ru-hockey/history';
 import { importHistoricalSeason } from './historical-season';
+import { groupHistory } from './player-history';
 import { bindExternalEntity } from './data-layer';
 
 export function protocolOnlyHistory(entry: KhlProtocolArchiveStats, seasonKey: string): KhlHistoricalStats {
@@ -35,14 +36,22 @@ export async function importProtocolArchive(db: PrismaClient, contestId: string,
   const histories=await db.khlHistoricalSeason.findMany({where:{seasonKey,player:{fantasyPlayers:{some:{contestId,active:true}}}},include:{player:{include:{fantasyPlayers:{where:{contestId,active:true},take:2}}}},take:1000});
   let imported=0,changed=0,newLinks=0;
   const linkedPlayers=new Set(mappings.flatMap(m=>m.playerId?[m.playerId]:[]));
-  for(const entry of bundle.entries){let map=mappings.find(m=>m.externalId===entry.officialPlayerId);
+  // Index names once, retaining every collision. Recheck the live linked set
+  // after each accepted mapping so no two official IDs can claim one player.
+  const byExternalId = new Map(mappings.map(m => [m.externalId, m]));
+  const byPlayer = new Map(histories.map(h => [h.playerId, h]));
+  const byName = groupHistory(histories.filter(h => h.player.fantasyPlayers.length === 1), h => nameKey(h.player.name));
+  const names = groupHistory(bundle.entries.filter(e => e.name), e => nameKey(e.name!));
+  for (const entry of bundle.entries) {
+    let map = byExternalId.get(entry.officialPlayerId);
     if(!map && entry.name){
-      const candidates=histories.filter(h=>!linkedPlayers.has(h.playerId) && h.player.fantasyPlayers.length===1 && matchingArchiveIdentity(entry,{name:h.player.name,position:h.player.fantasyPlayers[0].position,stats:h.aggregates as unknown as KhlHistoricalStats}));
-      const ambiguous=bundle.entries.filter(e=>e.name && nameKey(e.name)===nameKey(entry.name!)).length!==1;
+      const key = nameKey(entry.name);
+      const candidates = (byName.get(key) ?? []).filter(h=>!linkedPlayers.has(h.playerId) && matchingArchiveIdentity(entry,{name:h.player.name,position:h.player.fantasyPlayers[0].position,stats:h.aggregates as unknown as KhlHistoricalStats}));
+      const ambiguous = names.get(key)?.length !== 1;
       if(candidates.length===1 && !ambiguous){map=await db.$transaction(tx=>bindExternalEntity(tx,{provider:'KHL',entityType:'player',providerScope:'global',externalId:entry.officialPlayerId,canonicalId:candidates[0].playerId,evidence:`${entry.source}; ${seasonKey}; exact full name, position, GP/G/A/PM/PIM match Sports history`,verifiedAt:new Date(bundle.observedAt)}));linkedPlayers.add(candidates[0].playerId);newLinks++;}
     }
     if(!map?.playerId)continue;
-    const history=histories.find(h=>h.playerId===map.playerId);
+    const history = byPlayer.get(map.playerId);
     if(!history && !entry.games)continue;
     const old=history?.aggregates as unknown as KhlHistoricalStats | undefined;
     const aggregates=old && old.sourceKind !== 'KHL_PROTOCOL' ? {...old,protocolStats:entry} : protocolOnlyHistory(entry,seasonKey);

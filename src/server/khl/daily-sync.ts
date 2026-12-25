@@ -3,7 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import { refreshKhlCatalogs } from './catalog-scheduler';
 import { refreshKhlHistory } from './history-scheduler';
 import { refreshHistoricalSeason } from './historical-season';
-import { refreshKhlProtocols } from './protocol-scheduler';
+import { refreshDailyProtocols } from './protocol-scheduler';
 import { refreshOfficialArchive } from './archive-protocol-sync';
 import { refreshKhlOdds } from './odds-sync';
 import { publishRollingForecast } from './rolling-forecast';
@@ -73,22 +73,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
     return { ...last, remaining: last.remaining ?? 1, deferred: 'DAILY_BUDGET' };
   });
   await step('Sports: календарь', () => refreshKhlFantasyCalendar(db, contestId));
-  await step('КХЛ: текущие протоколы', async () => {
-    let last: { accessError?: string; remaining?: number; deferredMatches?: number } | null = null;
-    for (let batch = 0; batch < 40 && Date.now() < protocolDeadline; batch++) {
-      const r = await refreshKhlProtocols(db, contestId);
-      if (r && r.status !== 'DONE') throw new Error('error' in r ? String(r.error) : r.status);
-      const source = await db.khlSourceContract.findUnique({ where: { provider: 'KHL_PROTOCOL' } });
-      const coverage = source?.coverage as { accessError?: string; remaining?: number; deferredMatches?: number } | null;
-      last = coverage;
-      if (coverage?.accessError) throw new Error(coverage.accessError);
-      if (!r || !coverage?.remaining) {
-        if (coverage?.deferredMatches) throw new Error(`PROTOCOL_MATCHES_DEFERRED:${coverage.deferredMatches}`);
-        return coverage;
-      }
-    }
-    return { ...last, remaining: last?.remaining ?? 1, deferred: 'DAILY_BUDGET' };
-  });
+  await step('КХЛ: текущие протоколы', () => refreshDailyProtocols(db, contestId, protocolDeadline));
   await step('Sports: прошлый сезон', async () => {
     const r = await refreshHistoricalSeason(db, contestId);
     const errors = [...r.errors, ...r.deferredErrors];

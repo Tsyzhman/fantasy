@@ -1,7 +1,7 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#runtime */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isProtocolValidationError, protocolRefreshDue, protocolRefreshPriority } from './protocol-scheduler';
+import { drainProtocolQueue, protocolQueueOrder, isProtocolValidationError, protocolRefreshDue, protocolRefreshPriority } from './protocol-scheduler';
 
 test('protocol corrections are incremental and same-hour retries do not redownload settled facts', () => {
   const now = new Date('2026-09-20T12:22:00Z');
@@ -31,4 +31,43 @@ test('new and previously incomplete protocols are retried ahead of stale correct
   assert.ok(protocolRefreshPriority(old, undefined, now) < protocolRefreshPriority(old, completed, now, true));
   assert.ok(protocolRefreshPriority(old, completed, now, true) < protocolRefreshPriority(recent, completed, now));
   assert.ok(protocolRefreshPriority(recent, completed, now) < protocolRefreshPriority(old, completed, now));
+});
+
+test("weekly simulation includes recent corrections and surfaces the backlog when the limit is reached", async () => {
+  for (const daily of [5, 8]) {
+    const prior = new Date("2026-10-01");
+    const season = Array.from({ length: 415 }, (_, i) => ({ externalId: String(i), match: { startsAt: prior } }));
+    const checked = new Map(season.map(m => ["c:" + m.externalId, prior]));
+    let remaining = 0;
+    for (let day = 0; day < 7; day++) {
+      const now = new Date(Date.UTC(2026, 11, 1 + day));
+      const newGames = Array.from({ length: daily }, (_, i) => ({ externalId: String(500 + daily * day + i), match: { startsAt: now } }));
+      season.push(...newGames);
+      const due = protocolQueueOrder(season, "c", now, checked, new Map());
+      assert.deepEqual(due.slice(0, daily), newGames);
+      const current = new Set<string>();
+      const result = await drainProtocolQueue({ due, errors: new Map() }, Infinity, async () => {
+        for (const { externalId } of due.slice(0, 2)) {
+          assert.equal(current.has(externalId), false);
+          checked.set("c:" + externalId, now);
+          current.add(externalId);
+        }
+        return { status: "DONE" };
+      });
+      assert.ok(current.size <= 80);
+      remaining = result.remaining;
+    }
+    assert.equal(remaining, daily === 5 ? 0 : 79);
+    assert.equal([...checked.values()].filter(date => date === prior).length, remaining);
+  }
+});
+
+test("busy, failed and expired leases do not consume pending matches", async () => {
+  const queue = { due: [1, 2, 3], errors: new Map<string, string>() };
+  assert.equal((await drainProtocolQueue(queue, 0, async () => assert.fail())).remaining, 3);
+  assert.equal((await drainProtocolQueue(queue, Infinity, async () => null)).deferred, "LEASE_BUSY");
+  await assert.rejects(drainProtocolQueue(queue, Infinity, async () => ({ status: "FAILED", error: "HTTP_403" })), /HTTP_403/);
+  assert.deepEqual(queue.due, [1, 2, 3]);
+  queue.errors.set("1", "PROTOCOL_INVALID");
+  await assert.rejects(drainProtocolQueue(queue, Infinity, async () => ({ status: "DONE" })), /DEFERRED:1/);
 });
