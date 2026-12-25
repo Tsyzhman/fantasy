@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.50 - 2026-12-25
+
+- Protect the generated browser session in GitHub Actions, retain screenshots only and log out of the QA account after every run. No application changes.
+
 ## 0.4.49 - 2026-12-25
 
 - Respect photo source denials with a bounded per-player cooldown while keeping local photos and fallback initials available.

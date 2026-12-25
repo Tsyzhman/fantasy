@@ -39,6 +39,9 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
+      - name: Test the session guard
+        run: node --test scripts/qa-session.test.mjs
+
       - name: Authenticate without an artifact reporter
         env:
           BETA_QA_EMAIL: ${{ secrets.BETA_QA_EMAIL }}
@@ -46,6 +49,9 @@ jobs:
           PLAYWRIGHT_BASE_URL: https://fantasy.tsyzhman.ru
           PLAYWRIGHT_USER_AGENT: fantasy-production-browser-smoke/${{ github.run_id }}
         run: npx playwright test --project=auth-setup --reporter=line --output=output/playwright-auth-results
+
+      - name: Mask generated QA credentials before browser diagnostics
+        run: node scripts/qa-session.mjs mask
 
       - name: Run authenticated desktop, tablet, and mobile checks
         if: inputs.scope != 'agent-api'
@@ -57,7 +63,7 @@ jobs:
         run: |
           args=()
           if [[ "$SMOKE_SCOPE" == "khl-statistics" ]]; then args+=(--grep "KHL visible statistics"); fi
-          npx playwright test --no-deps --project=desktop-chromium --project=tablet-chromium --project=mobile-chromium "${args[@]}"
+          npx playwright test --reporter=line --no-deps --project=desktop-chromium --project=tablet-chromium --project=mobile-chromium "${args[@]}"
 
       # @spec spec://modules/agents/FEAT-016-personal-agent-api#acceptance
       - name: Verify the agent connection from the QA profile
@@ -67,13 +73,16 @@ jobs:
           PLAYWRIGHT_USER_AGENT: fantasy-production-browser-smoke/${{ github.run_id }}
         run: node scripts/check-agent-connection.mjs
 
-      - name: Upload browser evidence
+      - name: Close the dedicated QA session even after a failed check
+        if: always()
+        run: node scripts/qa-session.mjs logout
+
+      # A browser failure report can contain unmasked HTTP headers.
+      - name: Upload browser screenshots
         if: always() && inputs.scope != 'agent-api'
         uses: actions/upload-artifact@v7
         with:
           name: production-browser-smoke-${{ github.run_id }}
-          path: |
-            output/playwright-test-results
-            playwright-report
+          path: output/playwright-test-results/**/*.png
           if-no-files-found: ignore
           retention-days: 7
