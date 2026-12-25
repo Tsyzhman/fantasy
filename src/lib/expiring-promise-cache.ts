@@ -78,6 +78,13 @@ export class ExpiringPromiseCache<Key, Value> {
     if (options.name) namedCaches.set(options.name, new WeakRef(this));
   }
 
+  /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+  hasFreshValue(key: Key, now = Date.now()) {
+    // A speculative check must not mark an entry as read or wait for a failed build.
+    const entry = this.entries.get(key);
+    return !!entry && entry.expiresAt > now;
+  }
+
   getOrCreate(key: Key, ttlMs: number, loader: () => Promise<Value>, clock?: number) {
     const now = clock ?? Date.now();
     if (!Number.isFinite(ttlMs) || ttlMs < 0) {

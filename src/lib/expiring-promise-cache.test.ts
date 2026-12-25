@@ -17,6 +17,17 @@ test("calibration misses share work but do not evict newer results or persist fo
   assert.equal(await cache.getOrCreate("missing", 10, async () => 4, 13), 4);
 });
 
+// @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
+test("checking for a ready superset ignores pending and expired values without counting a hit", async () => {
+  const cache = new ExpiringPromiseCache<string, number>();
+  const pending = cache.getOrCreate("all", 10, async () => 1, 100);
+  assert.equal(cache.hasFreshValue("all", 100), false);
+  await pending;
+  assert.equal(cache.hasFreshValue("all", 109), true);
+  assert.equal(cache.hasFreshValue("all", 110), false);
+  assert.equal(cache.getMetrics().hits, 0);
+});
+
 test("expiring promise cache coalesces concurrent loaders", async () => {
   const cache = new ExpiringPromiseCache<string, number>();
   let calls = 0;

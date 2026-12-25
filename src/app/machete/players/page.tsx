@@ -22,7 +22,7 @@ import { NULL_GLYPH, formatNumber } from "@/lib/format";
 import { matchWindowLabel, matchWindowLabelRu, matchWindowModeValue, parseMacheteMatchWindow, type MacheteMatchWindow } from "@/scoring/machete/match-window";
 import { normalizeFantasyPosition, type FantasyPositionGroup } from "@/machete/squad_logic";
 import { loadCachedFantasySquadPlayerPool, loadSportsRuFantasyPriceRefsByScopedPlayer, sportsRuFantasyPriceScopeKey, type SportsRuFantasyPriceRef } from "@/machete/squad_planner";
-import { applyFantasyPlayerIdentityRows, filterFantasyPlayerIdentityRows } from "@/machete/player_identity";
+import { applyFantasyPlayerIdentityRows, fantasyPlayerSearch, filterFantasyPlayerIdentityRows } from "@/machete/player_identity";
 import { loadSorareStartChances } from "@/machete/sorareinside-start-chances";
 import {
   loadSharedLeagueSeasonOptions,
@@ -442,6 +442,7 @@ function MacheteScopeStat({
   );
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 async function buildMatchWindowRows({
   selectedLeagueIds,
   selectedTeamId,
@@ -483,37 +484,60 @@ async function buildMatchWindowRows({
     selectedLeagueScopes
   );
   const combineTeamCompetitions = competitionKeys.length > 1;
-  const [rawRows, windowSummary, sportsPriceRefs, forecastPools, startChances] = await Promise.all([
-    loadSharedMachetePlayerRows(prisma, {
+  const readPools = async (keys?: readonly string[]) => {
+    if (!userId) return [];
+    return mapLeaguesInOrder(selectedLeagueScopes, async (scope) => {
+      const prefix = `${scope.leagueId}:${scope.season}:`;
+      const relevant = keys?.filter(key => key.startsWith(prefix));
+      if (relevant && !relevant.length) return { scope, players: [] };
+      const clubs = relevant && [...new Set(relevant.map(key => key.slice(prefix.length).split(":")[0]))];
+      const searchTeams = clubs && clubs.length <= 3 && clubs.every(id => /^[1-9]\d*$/.test(id))
+        ? clubs.map(BigInt) : null;
+      try {
+        return { scope, players: await loadCachedFantasySquadPlayerPool(
+          prisma, userId, scope, undefined, "SPORTS_RU", null, searchTeams ? { searchTeams } : undefined
+        ) };
+      } catch (error) {
+        console.error("Failed to load player forecast pool", { leagueId: String(scope.leagueId), season: scope.season, error });
+        return { scope, players: [] };
+      }
+    });
+  };
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+  const match = fantasyPlayerSearch(query);
+  const prices = loadSportsRuFantasyPriceRefsByScopedPlayer(prisma, { scopes });
+  function readRows(refs?: Awaited<typeof prices>) {
+    return loadSharedMachetePlayerRows(prisma, {
       scopes,
       position: position ?? undefined,
       minMinutes,
       matchWindow,
       combineTeamCompetitions,
+      includeIdentity: match && refs ? row => {
+        const ref = sportsRuPriceRefForMacheteRow(row.id, refs);
+        return match(ref ? { ...row, name: ref.playerName } : row);
+      } : undefined,
       userId
-    }),
+    });
+  }
+  const [rawRows, windowSummary, sportsPriceRefs, fullPools, startChances] = await Promise.all([
+    match && !combineTeamCompetitions ? prices.then(readRows) : readRows(),
     loadSharedMatchWindowSummary(prisma, scopes, matchWindow),
-    loadSportsRuFantasyPriceRefsByScopedPlayer(prisma, { scopes }),
-    userId
-      ? mapLeaguesInOrder(selectedLeagueScopes, async (scope) => {
-          try {
-            return { scope, players: await loadCachedFantasySquadPlayerPool(prisma, userId, scope) };
-          } catch (error) {
-            console.error("Failed to load player forecast pool", { leagueId: String(scope.leagueId), season: scope.season, error });
-            return { scope, players: [] };
-          }
-        })
-      : Promise.resolve([]),
+    prices,
+    match ? null : readPools(),
     loadSorareStartChances(prisma, scopes)
   ]);
-  const forecastByScopedPlayer = new Map<string, (typeof forecastPools)[number]["players"][number]>(forecastPools.flatMap(({ scope, players }) =>
-    players.map((player) => [`${scope.leagueId}:${scope.season}:${player.teamId}:${player.playerId}`, player] as const)
-  ));
-  const identityRows = applyFantasyPlayerIdentityRows(
+  const identities = applyFantasyPlayerIdentityRows(
     rawRows,
     (rowId) => sportsRuPriceRefForMacheteRow(rowId, sportsPriceRefs),
     position
-  ).map((row) => {
+  );
+  const filtered = filterFantasyPlayerIdentityRows(filterByStarter(identities, starterFilter), query);
+  const forecastPools = fullPools ?? await readPools(filtered.flatMap(row => forecastScopeKeysForMacheteRowId(row.id)));
+  const forecastByScopedPlayer = new Map<string, (typeof forecastPools)[number]["players"][number]>(forecastPools.flatMap(({ scope, players }) =>
+    players.map((player) => [`${scope.leagueId}:${scope.season}:${player.teamId}:${player.playerId}`, player] as const)
+  ));
+  const identityRows = filtered.map((row) => {
     // @spec spec://modules/machete/INFRA-004-sorareinside-starters#starting-chances
     const scopeKeys = forecastScopeKeysForMacheteRowId(row.id);
     const forecast = scopeKeys
@@ -550,7 +574,7 @@ async function buildMatchWindowRows({
       fixtureDifficulties: forecast?.fixtureDifficulties ?? []
     };
   });
-  const rows = sortSharedMacheteRows(filterFantasyPlayerIdentityRows(filterByStarter(identityRows, starterFilter), query), sort);
+  const rows = sortSharedMacheteRows(identityRows, sort);
   const sportsRuMappedCount = rows.filter((row) => row.fantasyIdentitySource === "sports-ru").length;
   const fotMobFallbackCount = rows.length - sportsRuMappedCount;
 

@@ -382,6 +382,14 @@ test("shared player features ignore personal formula revisions while scoring ove
 
   assert.equal(fantasyPlayerFeaturePoolCacheKey(first), fantasyPlayerFeaturePoolCacheKey(second));
   assert.notEqual(fantasyPlayerPoolCacheKey(first), fantasyPlayerPoolCacheKey(second));
+
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+  for (const key of [fantasyPlayerFeaturePoolCacheKey, fantasyPlayerPoolCacheKey]) {
+    const club = { ...first, searchTeams: [128n] };
+    assert.notEqual(key(club), key(first));
+    assert.notEqual(key(club), key({ ...first, searchTeams: [12n, 8n] }));
+    assert.equal(key(first), key({ ...first, searchTeams: [] }));
+  }
 });
 
 test("component xFP is the default primary engine and legacy remains a one-flag rollback", () => {

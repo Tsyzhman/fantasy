@@ -8,7 +8,8 @@ import { type SharedLeagueSeasonOption } from "./shared_read_model";
 import { type FantasyPlannerPlayer } from "./squad_logic";
 import { loadFantasySquadPlannerData } from "./squad-planner-data";
 import { fantasyContestCacheMetadata } from "./squad-fixtures";
-import { type ScopeContest } from "./squad-roster";
+import { loadSportsRuAuthoritativeRosterContext, type ScopeContest } from "./squad-roster";
+import { fantasyPlayerPoolTeamRefreshPlayerIds } from "./fantasy-player-pool-team-roster";
 import { loadLatestFplOfficialScoreRevision } from "./squad-fpl-forecast";
 
 type FantasyPlayerScoringOverlay = Pick<
@@ -43,9 +44,11 @@ export async function loadCachedFantasySquadPlayerPool(
   historySettings: FantasyHistorySettings = defaultFantasyHistorySettings,
   provider = "SPORTS_RU",
   contestId?: string | null,
-  scope?: { contest: ScopeContest; rosterRevision?: string }
+  scope?: { contest: ScopeContest; rosterRevision?: string } | { searchTeams: readonly bigint[] }
 ) {
-  const contestMetadata = await fantasyContestCacheMetadata(prisma, league, provider, contestId, scope?.contest);
+  const search = scope && "searchTeams" in scope && provider === "SPORTS_RU" ? scope.searchTeams : undefined;
+  const resolved = scope && "contest" in scope ? scope : undefined;
+  const contestMetadata = await fantasyContestCacheMetadata(prisma, league, provider, contestId, resolved?.contest);
   const resolvedContestId = contestMetadata.contestId;
   const [preference, latestStartingXiChange, foontasyRevision] = await Promise.all([
     prisma.userScoringPreference.findUnique({
@@ -70,9 +73,10 @@ export async function loadCachedFantasySquadPlayerPool(
     preferenceKey,
     startingXiRevision,
     foontasyRevision,
-    scope?.rosterRevision ? `${contestMetadata.revision}:roster:${scope.rosterRevision}` : contestMetadata.revision,
+    resolved?.rosterRevision ? `${contestMetadata.revision}:roster:${resolved.rosterRevision}` : contestMetadata.revision,
     provider,
-    resolvedContestId
+    resolvedContestId,
+    search
   );
 }
 
@@ -192,8 +196,11 @@ function loadCachedFantasySquadPlayerPoolWithMetadata(
   foontasyRevision: string,
   contestRevision: string,
   provider: string,
-  contestId?: string | null
+  contestId?: string | null,
+  searchTeams?: readonly bigint[]
 ) {
+  const search = contestId && searchTeams?.length && searchTeams.length <= 3
+    ? [...new Set(searchTeams)].sort((a, b) => a < b ? -1 : a > b ? 1 : 0) : undefined;
   const cacheKeyInput = {
     provider,
     contestId,
@@ -206,16 +213,35 @@ function loadCachedFantasySquadPlayerPoolWithMetadata(
     preferenceKey,
     historySettingsKey: fantasyHistorySettingsKey(historySettings)
   };
-  const featureKey = fantasyPlayerFeaturePoolCacheKey(cacheKeyInput);
-  const overlayKey = fantasyPlayerPoolCacheKey(cacheKeyInput);
+  const teams = search
+    && !(fantasyPlayerFeaturePoolCache.hasFreshValue(fantasyPlayerFeaturePoolCacheKey(cacheKeyInput))
+      && fantasyPlayerScoringOverlayCache.hasFreshValue(fantasyPlayerPoolCacheKey(cacheKeyInput)))
+    ? search : undefined;
+  const scoped = { ...cacheKeyInput, searchTeams: teams };
+  const featureKey = fantasyPlayerFeaturePoolCacheKey(scoped);
+  const overlayKey = fantasyPlayerPoolCacheKey(scoped);
   let fullPoolPromise: Promise<FantasyPlannerPlayer[]> | null = null;
   const loadFullPool = () => {
-    fullPoolPromise ??= loadFantasySquadPlannerData(prisma, userId, league, null, {
-      historySettings,
-      skipSavedSquads: true,
-      provider,
-      contestId
-    }).then((data) => data.players);
+    fullPoolPromise ??= (async () => {
+      // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+      // An individual name still needs the entire effective club for team allocation.
+      let playerIds: bigint[] | undefined;
+      if (teams && contestId) {
+        const [memberships, roster] = await Promise.all([
+          prisma.teamPlayerSeason.findMany({
+            where: { leagueId: league.leagueId, season: league.season, teamId: { in: teams }, active: true },
+            select: { playerId: true, teamId: true }
+          }),
+          loadSportsRuAuthoritativeRosterContext(prisma, league, undefined, contestId)
+        ]);
+        const ids = fantasyPlayerPoolTeamRefreshPlayerIds(teams, memberships, roster.rosterOverrides);
+        if (ids.length) playerIds = ids;
+      }
+      const data = await loadFantasySquadPlannerData(prisma, userId, league, null, {
+        historySettings, skipSavedSquads: true, provider, contestId, playerIds
+      });
+      return data.players;
+    })();
     return fullPoolPromise;
   };
   return Promise.all([
@@ -257,8 +283,10 @@ export function fantasyPlayerPoolCacheKey(input: {
   contestRevision: string;
   preferenceKey: string;
   historySettingsKey: string;
+  searchTeams?: readonly bigint[];
 }) {
-  return `${input.provider}:${input.contestId ?? "no-contest"}:${input.leagueId}:${input.season}:${input.leagueUpdatedAt.toISOString()}:${input.startingXiRevision}:${input.foontasyRevision}:${input.contestRevision}:${input.preferenceKey}:${input.historySettingsKey}`;
+  const scope = input.searchTeams?.length ? `:search-teams:${input.searchTeams.join(",")}` : "";
+  return `${input.provider}:${input.contestId ?? "no-contest"}:${input.leagueId}:${input.season}:${input.leagueUpdatedAt.toISOString()}:${input.startingXiRevision}:${input.foontasyRevision}:${input.contestRevision}:${input.preferenceKey}:${input.historySettingsKey}${scope}`;
 }
 
 export function fantasyPlayerFeaturePoolCacheKey(

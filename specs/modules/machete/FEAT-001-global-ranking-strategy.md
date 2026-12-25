@@ -138,6 +138,8 @@ round contract.
 
 ### Verified inputs for football Squad {#forecast-input-readiness}
 
+Players search matches the displayed Sports.ru identity or its FotMob fallback and the club labels. Uncombined rows can be filtered before reading match history. Keep calendar coverage league-wide. When a search matches up to three clubs, reuse a fresh complete pool if available or calculate the entire effective membership of those clubs for team allocations. Scope both feature and personal formula cache entries by club IDs. A search result must never replace a complete league pool.
+
 Football odds refresh applies the matched provider events as one atomic statement.
 Use the match and provider key in stable lock order. Preserve existing primary keys,
 source timestamps and explicit missing prices. Never overwrite a newer observation

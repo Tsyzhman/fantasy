@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.54 - 2026-12-25
+
+- Filter player history by the displayed name and club. Reuse a complete football forecast or calculate only the matching clubs, preserving whole-team allocations.
+- Reserve a share of the KHL history queue for overdue profiles. Index recent matches by team once per pass.
+- Record PostgreSQL index counters, I/O, WAL, queue age and data coverage with the storage samples.
+
 ## 0.4.53 - 2026-12-25
 
 - Compare upcoming Sports.ru and FPL fixtures with the verified calendar. Flag date changes, unlinked fixtures and stale reports separately in both languages.

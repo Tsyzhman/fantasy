@@ -51,15 +51,21 @@ export function applyFantasyPlayerIdentityRows<T extends PlayerIdentityRow>(
   return resolvedRows;
 }
 
-export function filterFantasyPlayerIdentityRows<T extends PlayerIdentityRow>(rows: T[], rawQuery: string | null | undefined): T[] {
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export function fantasyPlayerSearch(rawQuery: string | null | undefined) {
   const query = normalizePlayerSearchValue(rawQuery ?? "");
-  if (!query) return rows;
+  if (!query) return null;
 
   const terms = query.split(" ").filter(Boolean);
-  return rows.filter((row) => {
+  return (row: Pick<PlayerIdentityRow, "name" | "teamName" | "teamShortName">) => {
     const haystack = normalizePlayerSearchValue(`${row.name} ${row.teamName ?? ""} ${row.teamShortName ?? ""}`);
     return terms.every((term) => haystack.includes(term));
-  });
+  };
+}
+
+export function filterFantasyPlayerIdentityRows<T extends PlayerIdentityRow>(rows: T[], rawQuery: string | null | undefined): T[] {
+  const match = fantasyPlayerSearch(rawQuery);
+  return match ? rows.filter(match) : rows;
 }
 
 function normalizePlayerSearchValue(value: string) {

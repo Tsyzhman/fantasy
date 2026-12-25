@@ -1107,6 +1107,40 @@ test("production club fallback loads only the selected previous club and ten bou
   assert.equal(rows[0].minuteHistoryProvenance?.previousClubName, "Previous FC");
 });
 
+// @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+test("search skips history for non-matches without shrinking another read of the same roster", async () => {
+  const scope = { leagueId: 47n, season: "2025/2026", teamId: 10n };
+  const queries: bigint[][] = [];
+  const prisma = {
+    teamPlayerSeason: { async findMany() {
+      return [
+        rosterRow({ ...scope, playerId: 90n, position: "GK", playerName: "Keeper" }),
+        rosterRow({ ...scope, playerId: 91n, position: "MID", playerName: "Midfielder" })
+      ];
+    } },
+    coreMatch: { async findMany() {
+      return [{ id: 501n, matchDate: new Date("2026-05-02T16:00:00Z"),
+        season: scope.season, leagueId: scope.leagueId, homeTeamId: scope.teamId, awayTeamId: 20n }];
+    } },
+    matchPlayerStat: { async findMany(input: { where: { playerId: { in: bigint[] } } }) {
+      queries.push(input.where.playerId.in);
+      return [];
+    } }
+  } as unknown as PrismaClient;
+  const input = {
+    scopes: [scope], scoringModel,
+    matchWindow: { kind: "all" as const }, readContext: createSharedMacheteReadContext()
+  };
+  assert.deepEqual(await loadSharedMachetePlayerRows(prisma, { ...input, includeIdentity: () => false }), []);
+  const selected = await loadSharedMachetePlayerRows(prisma, {
+    ...input, includeIdentity: row => row.id === "47:2025/2026:10:91" && row.name === "Midfielder"
+  });
+  const all = await loadSharedMachetePlayerRows(prisma, input);
+  assert.equal(all.length, 2);
+  assert.deepEqual(selected, [all[1]]);
+  assert.deepEqual(queries, [[91n], [90n, 91n]]);
+});
+
 test("request read context coalesces concurrent roster reads", async () => {
   let rosterQueries = 0;
   const prisma = {

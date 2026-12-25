@@ -523,6 +523,16 @@ async function loadFromReadContext<Key, Value>(
   }
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+function rosterIdentity(row: SharedRosterRow) {
+  return {
+    id: `${row.leagueId}:${row.season}:${row.teamId}:${row.playerId}`,
+    name: row.player.name,
+    teamName: row.team.name,
+    teamShortName: providerTeamShortName({ metadata: row.seasonTeam.metadata })
+  };
+}
+
 export async function loadSharedMachetePlayerRows(
   prisma: PrismaClient,
   input: {
@@ -532,6 +542,7 @@ export async function loadSharedMachetePlayerRows(
     minMinutes?: string;
     matchWindow: MacheteMatchWindow;
     combineTeamCompetitions?: boolean;
+    includeIdentity?: (row: ReturnType<typeof rosterIdentity>) => boolean;
     fallbackToRecentLeagueHistory?: boolean;
     fallbackToRecentPlayerHistory?: boolean;
     fallbackToRecentClubHistory?: boolean;
@@ -570,9 +581,12 @@ export async function loadSharedMachetePlayerRows(
   const effectiveRosterRows = input.ignoreStarterFlags
     ? applySharedRosterOverrides(rosterRowsFromDb, rosterOverrides).map((row) => ({ ...row, isStarter: false }))
     : applySharedRosterOverrides(rosterRowsFromDb, rosterOverrides);
-  const rosterRows = positionFilter
+  const positioned = positionFilter
     ? effectiveRosterRows.filter((row) => normalizeFantasyPosition(row.position) === positionFilter)
     : effectiveRosterRows;
+  // Combined rows derive their identity from multiple competitions after aggregation.
+  const include = !input.combineTeamCompetitions && input.includeIdentity;
+  const rosterRows = include ? positioned.filter(row => include(rosterIdentity(row))) : positioned;
 
   if (rosterRows.length === 0) return [];
 
@@ -771,11 +785,8 @@ export async function loadSharedMachetePlayerRows(
       const leagueName = leagueNameForRosterRow(row);
 
       return {
-        id: `${row.leagueId}:${row.season}:${row.teamId}:${row.playerId}`,
+        ...rosterIdentity(row),
         playerId: String(row.playerId),
-        name: row.player.name,
-        teamName: row.team.name,
-        teamShortName: providerTeamShortName({ metadata: row.seasonTeam.metadata }),
         leagueName,
         position,
         age: row.age,
