@@ -85,6 +85,12 @@ WITH latest AS (
     AND m."providerEntityType"='FANTASY_PLAYER_PRICE' AND m."internalEntityType"='PLAYER'
     AND m."providerEntityId"=p.id AND m.status='MATCHED'
   WHERE p.player_id IS NOT NULL AND p.team_id IS NOT NULL AND p.season IN (l.season, left(l.season,5)||right(l.season,2))
+    AND NOT EXISTS (
+      SELECT 1 FROM "ProviderEntityMap" x
+      WHERE x.contest_id=p.contest_id AND x.provider=p.provider AND x."providerEntityId"=p.id
+        AND x.provider_season IN (l.season, left(l.season,5)||right(l.season,2))
+        AND x."providerEntityType"='FANTASY_PLAYER_PRICE' AND x."internalEntityType"='PLAYER' AND x.status='EXCLUDED'
+    )
     AND (m."internalEntityId"=p.player_id::text OR EXISTS (
       SELECT 1 FROM team_player_seasons t WHERE t.league_id=l.league_id AND t.season=l.season AND t.active
         AND t.player_id::text=coalesce(m."internalEntityId", p.player_id::text)

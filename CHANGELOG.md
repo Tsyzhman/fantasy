@@ -2,6 +2,10 @@
 
 ## 0.4.48 - 2026-12-25
 
+- Read a single KHL planner revision per refresh, share response-local facts and reuse verified archive data after roster changes.
+- Scope football fallbacks to confirmed prices, retain saved players without forecasts and pack repeated fixture and statistic fields.
+- Write transfer trend sections together, avoid repeated compression of identical protocols and guard backup disk capacity and restored data integrity.
+
 - Index football odds by competition and kickoff. Merge ranked scores in the squad optimizer and keep the public strategy functions.
 - Check order and roster consistency on progressive reads. Add optional compact player rows and share concurrent photo requests.
 - Resume KHL protocol archives by verified match ID and defer the player roster when opening the calendar.

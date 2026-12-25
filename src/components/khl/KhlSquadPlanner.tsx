@@ -1,7 +1,7 @@
 "use client";
 /** @spec spec://modules/khl/FEAT-012-khl-squad#layout */
 import { localizedText, useLanguage } from "@/components/localized-option";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { compareNullable, formatToi, formatKhlNumber, historicalTableStats, playerStatFields, unknown, type KhlPlayer, type KhlPosition, type KhlWeek, type KhlSquad, type Observation } from "@/khl/contracts";
 import { unpackKhlPool, type KhlPool } from "@/khl/player-pool-wire";
@@ -88,6 +88,10 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
   }), [sourcePlayers, horizon, horizonWeeks, rolling, statPeriod]);
   const [detailId, setDetailId] = useState<string | null>(null);
   const optimizer = useKhlOptimizer();
+  const lastReadAt = useRef(0);
+  useEffect(() => {
+    lastReadAt.current = tab === "calendar" ? 0 : Date.now();
+  }, [initialPlayers, tab]);
   const needsPlayers = activeTab !== "calendar";
   const fresh = loadedPlayers?.source === initialPlayers && loadedPlayers.historyWindow === historyWindow && loadedPlayers.refreshRevision === refreshRevision;
   useEffect(() => {
@@ -95,6 +99,11 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
     const abort = new AbortController();
     async function refresh() {
       setPendingStats({ source: initialPlayers, historyWindow, refreshRevision });
+      function apply(players: KhlPlayer[]) {
+        lastReadAt.current = Date.now();
+        setLoadedPlayers({ source: initialPlayers, historyWindow, refreshRevision, players });
+        setStatsMessage("Статистика обновлена.");
+      }
       const pool: KhlPlayer[] = []; let cursor: string | null = null, revision: number | null = null;
       // An older server may still return the ordinary 50-row first page during a rollout.
       for (let page = 0; page < 11; page++) {
@@ -106,19 +115,21 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
         const r = await fetch(`/api/machete/khl/players?${params}`, { signal: abort.signal, cache: "no-store" });
         const result = await r.json(); if (abort.signal.aborted) return; if (!r.ok) throw new Error(result.error?.message ?? "Ошибка загрузки игроков");
         if (result.data.packed) {
-          const players = unpackKhlPool(result.data.packed, contestId);
-          setLoadedPlayers({ source: initialPlayers, historyWindow, refreshRevision, players });
-          setStatsMessage("Статистика обновлена.");
-          return;
+          return apply(unpackKhlPool(result.data.packed, contestId));
         }
         if (revision !== null && revision !== result.data.poolRevision) throw new Error("Каталог изменился во время загрузки. Повторите выбор окна.");
         revision = result.data.poolRevision; pool.push(...result.data.players); cursor = result.data.nextCursor;
         if (pool.length > 1000 || new Set(pool.map(player => player.id)).size !== pool.length) throw new Error("Список игроков изменился. Обновите статистику.");
-        if (!cursor) { setLoadedPlayers({ source: initialPlayers, historyWindow, refreshRevision, players: pool }); setStatsMessage("Статистика обновлена."); return; }
+        if (!cursor) return apply(pool);
       }
       throw new Error("Каталог превышает 1000 игроков");
     }
-    void refresh().catch(e => { if (!abort.signal.aborted) setStatsMessage(e.message); }).finally(() => { if (!abort.signal.aborted) setPendingStats(null); });
+    void refresh().catch(e => {
+      if (!abort.signal.aborted) {
+        lastReadAt.current = 0;
+        setStatsMessage(e.message);
+      }
+    }).finally(() => { if (!abort.signal.aborted) setPendingStats(null); });
     return () => abort.abort();
   }, [needsPlayers, fresh, tab, contestId, historyWindow, initialPlayers, refreshRevision]);
   async function exportPlayers() {
@@ -226,7 +237,17 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
   return <section className={`${styles.planner} min-w-0 space-y-4 py-5`}>
     <p className="text-sm font-semibold">{(["G", "D", "F"] as const).map(pos => `${pos} ${selected.filter(p => p.position === pos).length}/${KHL_RULES.positions[pos]}`).join(" · ")}</p>
     <div className="flex flex-wrap items-center gap-3"><h1 className="text-2xl font-bold">{localizedText(language, "Fantasy KHL ·", "Fantasy КХЛ ·")} {season}</h1><span className={styles.notice}>{localizedText(language, "Partial source coverage", "Источники подключены частично")}</span><button className={control} disabled={statsBusy} onClick={() => { optimizer.cancel(); setRefreshRevision(n => n + 1); }}>{localizedText(language, "Refresh stats", "Обновить статистику")}</button><span role="status">{statsBusy ? "Загружаются свежие показатели…" : statsMessage}</span></div>
-    <nav aria-label="Разделы КХЛ" className={styles.tabs}>{([["squad", "Состав"], ["players", "Игроки"], ["calendar", "Календарь"]] as const).map(([key, label]) => <Link className={control} aria-current={activeTab === key ? "page" : undefined} key={key} href={`/machete/khl/${key}?contestId=${encodeURIComponent(contestId)}${saved ? `&squadId=${saved.id}` : ""}`} onClick={event => { event.preventDefault(); optimizer.cancel(); setActiveTab(key); setRefreshRevision(n => n + 1); const url = new URL(window.location.href); url.pathname = `/machete/khl/${key}`; window.history.replaceState(null, "", url); }}>{label}</Link>)}</nav>
+    <nav aria-label="Разделы КХЛ" className={styles.tabs}>{([["squad", "Состав"], ["players", "Игроки"], ["calendar", "Календарь"]] as const).map(([key, label]) => <Link prefetch={false} className={control} aria-current={activeTab === key ? "page" : undefined} key={key} href={`/machete/khl/${key}?contestId=${encodeURIComponent(contestId)}${saved ? `&squadId=${saved.id}` : ""}`} onClick={event => {
+      event.preventDefault();
+      optimizer.cancel();
+      setActiveTab(key);
+      if (key !== "calendar" && !statsBusy && Date.now() - lastReadAt.current >= 30_000) {
+        setRefreshRevision(n => n + 1);
+      }
+      const url = new URL(window.location.href);
+      url.pathname = `/machete/khl/${key}`;
+      window.history.replaceState(null, "", url);
+    }}>{label}</Link>)}</nav>
     {syncStatus && <KhlSyncStatusPanel contestId={contestId} initialStatus={syncStatus}/>}
     {/* @spec spec://modules/machete/FEAT-008-platform-transfer-trends#ui */}
     {activeTab === "squad" && <PlatformTransferTrendsPanel contestId={contestId} module="khl" />}

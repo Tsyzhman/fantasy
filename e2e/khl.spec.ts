@@ -178,6 +178,7 @@ test("direct KHL calendar reads players only when opening the player tab", async
   page.on("request", r => {
     if (new URL(r.url()).pathname === "/api/machete/khl/players") calls.push(r.url());
   });
+  await page.clock.install();
   const html = await page.goto("/machete/khl/calendar?contestId=khl-e2e");
   await expect(page.getByRole("heading", { name: /Fantasy КХЛ/ })).toBeVisible();
   expect(await html!.text()).not.toContain("khl-e2e-canonical-1");
@@ -185,4 +186,21 @@ test("direct KHL calendar reads players only when opening the player tab", async
   await page.getByRole("navigation", { name: "Разделы КХЛ" }).getByRole("link", { name: "Игроки" }).click();
   await expect(page.getByText(/Тестовый игрок/).first()).toBeVisible();
   expect(calls).toHaveLength(1);
+  const tabs = page.getByRole("navigation", { name: "Разделы КХЛ" });
+  const switchTab = (name: string) => tabs.getByRole("link", { name, exact: true }).click();
+  const refresh = page.getByRole("button", { name: "Обновить статистику", exact: true });
+  await expect(refresh).toBeEnabled();
+  expect(new URL(calls[0]).searchParams.get("layout")).toBe("pool-v1");
+  await switchTab("Состав");
+  await switchTab("Игроки");
+  await expect(page.getByText(/Тестовый игрок/).first()).toBeVisible();
+  expect(calls).toHaveLength(1);
+  await refresh.click();
+  await expect.poll(() => calls.length).toBe(2);
+  await expect(refresh).toBeEnabled();
+  await expect(page.getByText("Статистика обновлена.", { exact: true }).first()).toBeVisible();
+  await page.clock.fastForward(31_000);
+  await switchTab("Состав");
+  await expect.poll(() => calls.length).toBe(3);
+  await expect(refresh).toBeEnabled();
 });
