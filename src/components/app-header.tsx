@@ -5,6 +5,7 @@ import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
+import { IntentLink } from "@/components/intent-link";
 import { I18nText } from "@/components/i18n-text";
 import { LanguageToggle } from "@/components/language-toggle";
 import { localizedText, useLanguage } from "@/components/localized-option";
@@ -55,7 +56,7 @@ export function AppHeader({ user }: AppHeaderProps) {
   return (
     <header className="app-header sticky top-0 z-20">
       <div className="relative mx-auto flex min-h-[60px] min-w-0 max-w-[1440px] items-center justify-end px-4 sm:px-6 lg:px-8">
-        <Link href="/" className="mr-auto inline-flex min-h-11 items-center pr-3 text-sm font-bold tracking-tight">Fantasy Scout</Link>
+        <IntentLink href="/" className="mr-auto inline-flex min-h-11 items-center pr-3 text-sm font-bold tracking-tight">Fantasy Scout</IntentLink>
         <button
           type="button"
           ref={menuButtonRef}

@@ -22,6 +22,18 @@ test("navigation prefetches only the link the user intends to open", () => {
   }
 });
 
+/** @spec spec://common/PROP-002-editorial-sport-design#workspace-navigation */
+test("showing the header and breadcrumbs does not start home or league fetches", () => {
+  const crumbs = readFileSync(new URL("../components/section-crumb.tsx", import.meta.url), "utf8");
+  const link = readFileSync(new URL("../components/intent-link.tsx", import.meta.url), "utf8");
+  assert.match(headerSource, /<IntentLink href="\/"/);
+  assert.match(crumbs, /<IntentLink href=\{item.href\}/);
+  assert.match(link, /prefetch=\{target === href \? null : false\}/);
+  assert.match(link, /onPointerEnter=\{activate\}/);
+  assert.match(link, /onTouchStart=\{activate\}/);
+  assert.match(link, /onFocus=\{activate\}/);
+});
+
 test("shared fixture and full player-pool work is coalesced for five minutes", () => {
   assert.match(plannerSource, /fantasyPlayerPoolCacheTtlMs = 5 \* 60_000/);
   assert.match(plannerSource, /_max: \{ startingXiChangedAt: true \}/);

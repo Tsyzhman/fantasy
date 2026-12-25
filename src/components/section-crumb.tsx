@@ -1,6 +1,6 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { IntentLink } from "@/components/intent-link";
 import { I18nText } from "@/components/i18n-text";
 
 export type SectionCrumbItem = {
@@ -42,7 +42,7 @@ export function SectionCrumb({
           return (
             <span key={`${index}:${item.href ?? "current"}`} className="inline-flex items-center gap-1.5">
               {slash}
-              {item.href && !last ? <Link href={item.href} className="hover:text-ink">{item.label}</Link> : <span className={last ? "font-bold text-ink" : undefined}>{item.label}</span>}
+              {item.href && !last ? <IntentLink href={item.href} className="hover:text-ink">{item.label}</IntentLink> : <span className={last ? "font-bold text-ink" : undefined}>{item.label}</span>}
             </span>
           );
         })}

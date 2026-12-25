@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.58 - 2026-12-25
+
+- Defer home and breadcrumb prefetches until the corresponding link receives pointer, keyboard or touch input.
+
 ## 0.4.57 - 2026-12-25
 
 - Speed up KHL squad search with minimum price and transfer counts for each position. Keep the full eligible pool, tie order, cancellation and five-second limit. Check small rosters against exhaustive enumeration.
