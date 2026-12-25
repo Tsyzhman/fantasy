@@ -2,7 +2,9 @@
 import os
 os.environ['OMP_NUM_THREADS']='1'
 os.environ['OPENBLAS_NUM_THREADS']='1'
+import atexit
 import threading
+from public_reader import PublicReader
 import sys,pathlib,json,gzip,hashlib,time,urllib.request,urllib.parse,subprocess,re,concurrent.futures,shlex,datetime
 from bs4 import BeautifulSoup
 from database import postgres_environment
@@ -17,6 +19,8 @@ IDS=REGISTRY['franchises']
 LEAGUES={'rfpl_2026':63,'portugal_2026':61,'eredivisie_2026':57,'championship_2026':48,'turkey_2026':71,'la_liga_2026':87,'epl_2026':47,'seria_a_2026':55,'france_2026':53,'bundesliga_2026':54,'ucl_2026':42,'liga_europa_2026':73,'fnl_2026':None,'khl_2026':None,'nhl_2026':None}
 def save(name,data):
  write_cache(ROOT/name,json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
+_http = PublicReader()
+atexit.register(_http.close)
 _requests = {}
 _counters = {}
 _counters_lock = threading.Lock()
@@ -34,7 +38,8 @@ def remember(key, when, size, body):
 
 def save_acquisition():
  if not _requests:raise ValueError("No current H2H evidence")
- print(json.dumps({'scope':'franchise-acquisition','groups':_counters}),flush=True)
+ _http.close()
+ print(json.dumps({'scope':'franchise-acquisition','groups':_counters,'http':_http.counters}),flush=True)
  times=[v[0] for v in _requests.values()]
  save('source/acquisition.json',{'from':min(times),'to':max(times),'cached_requests':len(times),
       'unique_urls':len(_requests),'http_bytes':sum(v[1] for v in _requests.values())})
@@ -72,6 +77,8 @@ def _read_source(url,params,key,group,started):
  if p.exists() and (os.environ.get('FRANCHISE_USE_CACHE')=='1' or time.time()-p.stat().st_mtime<1800 or RESUME_AFTER is not None):
   try:
    cached=json.loads(gzip.decompress(p.read_bytes()))
+   if not isinstance(cached,dict) or cached.get('url')!=url or not isinstance(cached.get('body'),str) or not cached.get('fetchedAt'):
+    raise ValueError('Invalid H2H cache entry')
    if os.environ.get('FRANCHISE_USE_CACHE')=='1' or time.time()-p.stat().st_mtime<1800 or acquired_since(cached.get('fetchedAt'),RESUME_AFTER):
     record_fetch(group, 'cache', started)
     return remember(key,cached['fetchedAt'],p.stat().st_size,cached['body'])
@@ -86,9 +93,7 @@ def _read_source(url,params,key,group,started):
     result=subprocess.run(['ssh','-o','BatchMode=yes',os.environ['FRANCHISE_HTTP_SSH'], 'curl -fsSL --max-time 40 '+shlex.quote(url)],capture_output=True,check=True)
     b=result.stdout.decode('utf-8')
    else:
-    with urllib.request.urlopen(req,timeout=40) as r:body=r.read(8*1024*1024+1)
-    if len(body)>8*1024*1024:raise ValueError('H2H response exceeds 8 MB')
-    b=body.decode('utf-8')
+    b=_http.read(req).decode('utf-8')
    when=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
    data=gzip.compress(json.dumps({'url':url,'fetchedAt':when,'body':b},ensure_ascii=False).encode(),compresslevel=6)
    write_cache(p,data)

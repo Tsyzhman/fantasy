@@ -19,7 +19,7 @@ The daily football worker uses `src/providers/fotmob/public-player-page.ts` for 
 ## Franchise analytics
 `ops/franchises-sync.sh` and `ops/franchises-job.py` run the bounded collector and supervised import. `scripts/import-franchise-data.ts` validates the export against the shared sources before publishing. The decoder in `src/server/franchises/snapshot.ts` supports versions 1 to 3.
 
-Under `spec://modules/franchises/FEAT-005-franchise-analytics#data`, `scripts/franchise-analytics/delta.py` reconciles projected PostgreSQL inputs, `round_cache.py` owns dependency checks and reusable results, and `incremental.py` assembles league rounds into v3. `src/server/franchises/incremental-import.ts` verifies source manifests and successful import receipts.
+Under `spec://modules/franchises/FEAT-005-franchise-analytics#data`, `scripts/franchise-analytics/public_reader.py` owns bounded public H2H reads and connection reuse. `scripts/franchise-analytics/delta.py` reconciles projected PostgreSQL inputs, `round_cache.py` owns dependency checks and reusable results, and `incremental.py` assembles league rounds into v3. `src/server/franchises/incremental-import.ts` verifies source manifests and successful import receipts.
 
 `src/franchises/`, `src/server/franchises/`, `src/app/franchises/`, `src/app/api/franchises/`, `scripts/franchise-analytics/` — подготовка снимка, алгоритмическая агрегация по дистанции, общий UI и xФО. Namespace: `spec://modules/franchises/FEAT-005-franchise-analytics#root`. Независим от ограничений франшизы Machete; использует общий session auth и статистику core_data.
 

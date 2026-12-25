@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.55 - 2026-12-25
+
+- Group KHL match statistics by identical source maps. Send the selected averages in columns with explicit coverage. Preserve unknown blocked shots across all three windows.
+- Reuse HTTPS connections and read compressed franchise pages within the existing request and response limits. Report connection reuse and transfer volume.
+
 ## 0.4.54 - 2026-12-25
 
 - Filter player history by the displayed name and club. Reuse a complete football forecast or calculate only the matching clubs, preserving whole-team allocations.
