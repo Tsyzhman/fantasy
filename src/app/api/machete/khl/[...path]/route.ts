@@ -4,7 +4,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { apiError, requiredStringParam, withApiHandler } from "@/lib/api-handler";
 import { readKhlBody, requireKhlUser } from "@/server/khl/access";
-import { envelope, KHL_READINESS, playerDto, hydratePlayers, readiness } from "@/server/khl/read-model";
+import { envelope, KHL_READINESS, playerDto, hydratePlayers, playerScope, readiness } from "@/server/khl/read-model";
+import { packKhlPool } from "@/khl/player-pool-wire";
 import { validateRoster } from "@/khl/rules";
 import { createTransferPreview, saveTransferPlan } from "@/server/khl/transfer-plans";
 import { prepareOptimization } from "@/server/khl/optimizer-service";
@@ -16,6 +17,36 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 type Context = { params: Promise<{ path: string[] }> };
 const response = (value: unknown) => NextResponse.json(value, { headers: { "Cache-Control": "private, no-store" } });
+/** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api */
+async function readPlayers(params: URLSearchParams, contestId: string) {
+  const historyWindow = Number(params.get("historyWindow") ?? 10);
+  if (historyWindow !== 5 && historyWindow !== 10 && historyWindow !== 20) {
+    throw apiError("INVALID_INPUT", "Окно истории: 5, 10 или 20 матчей", 400);
+  }
+  const pool = params.get("layout") === "pool-v1";
+  const position = params.get("position"), cursor = params.get("cursor");
+  const limit = pool ? 1000 : Number(params.get("limit") ?? 50);
+  if (pool && (params.has("cursor") || params.has("limit") || params.has("position")) ||
+      !Number.isInteger(limit) || limit < 1 || limit > (pool ? 1000 : 100) ||
+      position && !["G", "D", "F"].includes(position)) {
+    throw apiError("INVALID_INPUT", "Неверный limit/position/cursor", 400);
+  }
+  const where = { contestId, ...(position ? { position } : {}), ...(cursor ? { id: { gt: cursor } } : {}) };
+  const { contest, players, nextCursor } = await prisma.$transaction(async tx => {
+    const contest = await tx.khlContest.findUnique({ where: { id: contestId }, select: playerScope });
+    if (!contest) throw apiError("NOT_FOUND", "Турнир не найден", 404);
+    const rows = await tx.khlFantasyPlayer.findMany({ where, orderBy: { id: "asc" }, take: limit + 1 });
+    if (pool && rows.length > limit) throw apiError("INVALID_INPUT", "Каталог превышает 1000 игроков", 422);
+    const players = await hydratePlayers(tx, rows.slice(0, limit), {
+      contest, weekId: params.get("weekId") ?? undefined, historyWindow
+    });
+    return { contest, players, nextCursor: rows.length > limit ? rows[limit - 1].id : null };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: pool ? 15000 : 5000 });
+  // Release the database connection before encoding the pool.
+  const data = pool ? { packed: packKhlPool(players) } : { players };
+  return response(envelope(contest, { ...data, nextCursor, poolRevision: contest.revision }));
+}
+
 export const GET = withApiHandler(async (request: Request, context: Context) => {
   const auth = await requireKhlUser(request);
   if (auth.response) return auth.response;
@@ -23,6 +54,7 @@ export const GET = withApiHandler(async (request: Request, context: Context) => 
   const params = new URL(request.url).searchParams;
   if (path.length === 1 && path[0] === "contests") return response({ apiVersion: 1, data: await prisma.khlContest.findMany({ include: { season: true }, take: 100 }), readiness: KHL_READINESS });
   const contestId = requiredStringParam(params.get("contestId"), "contestId");
+  if (path[0] === "players" && !path[1]) return readPlayers(params, contestId);
   const contest = await prisma.khlContest.findUnique({ where: { id: contestId } });
   if (!contest) throw apiError("NOT_FOUND", "Турнир не найден", 404);
   if (path.length === 1 && path[0] === "sync-status") return response(envelope(contest, await readKhlSyncStatus(prisma, contestId, contest.publishedAt)));
@@ -52,33 +84,20 @@ export const GET = withApiHandler(async (request: Request, context: Context) => 
       "X-Pool-Revision": String(snapshot.revision),
     } });
   }
-  if (path[0] === "players") {
+  if (path[0] === "players" && path[1]) {
     const historyWindow = Number(params.get("historyWindow") ?? 10);
     if (![5, 10, 20].includes(historyWindow)) throw apiError("INVALID_INPUT", "Окно истории: 5, 10 или 20 матчей", 400);
-    if (path[1]) {
-      const player = await prisma.khlFantasyPlayer.findFirst({ where: { id: path[1], contestId } });
-      if (!player) throw apiError("NOT_FOUND", "Игрок не найден", 404);
-      if (path[2] === "history") {
-        const [stats, scores, prices] = await Promise.all([
-          player.playerId ? prisma.khlPlayerMatchStat.findMany({ where: { playerId: player.playerId, match: { seasonId: contest.seasonId } }, include: { match: { include: { home: true, away: true } } }, orderBy: { match: { startsAt: "desc" } }, take: 20 }) : [],
-          prisma.khlOfficialFantasyScore.findMany({ where: { fantasyPlayerId: player.id, contestId }, orderBy: { match: { startsAt: "desc" } }, take: 20 }),
-          prisma.khlObservationRevision.findMany({ where: { streamId: `SPORTS_RU:catalog:${contestId}:${player.providerPlayerId}` }, orderBy: { sequence: "desc" }, take: 20 })
-        ]);
-        return response(envelope(contest, { stats, scores, prices }));
-      }
-      return response(envelope(contest, (await hydratePlayers(prisma, [player], { weekId: params.get("weekId") ?? undefined, historyWindow: historyWindow as 5 | 10 | 20 }))[0]));
+    const player = await prisma.khlFantasyPlayer.findFirst({ where: { id: path[1], contestId } });
+    if (!player) throw apiError("NOT_FOUND", "Игрок не найден", 404);
+    if (path[2] === "history") {
+      const [stats, scores, prices] = await Promise.all([
+        player.playerId ? prisma.khlPlayerMatchStat.findMany({ where: { playerId: player.playerId, match: { seasonId: contest.seasonId } }, include: { match: { include: { home: true, away: true } } }, orderBy: { match: { startsAt: "desc" } }, take: 20 }) : [],
+        prisma.khlOfficialFantasyScore.findMany({ where: { fantasyPlayerId: player.id, contestId }, orderBy: { match: { startsAt: "desc" } }, take: 20 }),
+        prisma.khlObservationRevision.findMany({ where: { streamId: `SPORTS_RU:catalog:${contestId}:${player.providerPlayerId}` }, orderBy: { sequence: "desc" }, take: 20 })
+      ]);
+      return response(envelope(contest, { stats, scores, prices }));
     }
-    const limit = Number(params.get("limit") ?? 50);
-    const position = params.get("position");
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || position && !["G", "D", "F"].includes(position)) throw apiError("INVALID_INPUT", "Неверный limit/position", 400);
-    const cursor = params.get("cursor");
-    const where = { contestId, ...(position ? { position } : {}), ...(cursor ? { id: { gt: cursor } } : {}) };
-    const snapshot = await prisma.$transaction(async tx => {
-      const snapshotContest = await tx.khlContest.findUniqueOrThrow({ where: { id: contestId } });
-      const players = await tx.khlFantasyPlayer.findMany({ where, orderBy: { id: "asc" }, take: limit + 1 });
-      return envelope(snapshotContest, { players: await hydratePlayers(tx, players.slice(0, limit), { weekId: params.get("weekId") ?? undefined, historyWindow: historyWindow as 5 | 10 | 20 }), nextCursor: players.length > limit ? players[limit - 1].id : null, poolRevision: snapshotContest.revision });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-    return response(snapshot);
+    return response(envelope(contest, (await hydratePlayers(prisma, [player], { weekId: params.get("weekId") ?? undefined, historyWindow: historyWindow as 5 | 10 | 20 }))[0]));
   }
   if (path[0] === "squads") {
     const squads = await prisma.khlUserSquad.findMany({ where: { userId: auth.user.id, contestId, ...(path[1] ? { id: path[1] } : {}) }, include: { entries: { orderBy: { slotIndex: "asc" } } }, take: 100 });

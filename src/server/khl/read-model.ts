@@ -24,29 +24,58 @@ export function envelope(contest: { id: string; seasonId: string; revision: numb
   return { apiVersion: 1, scope: { sport: "ICE_HOCKEY", contestId: contest.id, seasonId: contest.seasonId }, asOf: contest.catalogCheckedAt?.toISOString() ?? contest.publishedAt?.toISOString() ?? null, dataRevision: contest.revision, readiness: KHL_READINESS, sources: ["SPORTS_RU"], data };
 }
 
+export const playerScope = {
+  id: true, seasonId: true, revision: true, publishedAt: true, catalogCheckedAt: true,
+  season: { select: { seasonKey: true, label: true } }
+} satisfies Prisma.KhlContestSelect;
+type Scope = Prisma.KhlContestGetPayload<{ select: typeof playerScope }>;
+
+/** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#protocol-aggregates */
+export function readKhlMatches(db: Prisma.TransactionClient, { id: contestId, seasonId }: Scope, now: Date, weekId?: string) {
+  return db.khlMatch.findMany({ where: { seasonId: seasonId, startsAt: { gte: now, lt: new Date(now.getTime() + 42 * 86400000) }, ...(weekId ? { weeks: { some: { contestId, weekId: weekId } } } : {}) }, select: {
+    id: true, homeId: true, awayId: true, startsAt: true, status: true,
+    home: { select: { name: true } }, away: { select: { name: true } },
+    weeks: { where: { contestId }, select: { weekId: true } }
+  }, orderBy: { startsAt: "asc" }, take: 500 });
+}
+
+type HydrationOptions = {
+  now?: Date;
+  weekId?: string;
+  historyWindow?: 5 | 10 | 20;
+  contest?: Scope;
+  matches?: Awaited<ReturnType<typeof readKhlMatches>>;
+};
+
 /** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#protocol-aggregates
  * Bounded queries, no process-wide cache. All callers may share a repeatable-read transaction. */
-export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFantasyPlayer[], options: { now?: Date; weekId?: string; historyWindow?: 5 | 10 | 20 } = {}): Promise<KhlPlayer[]> {
+export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFantasyPlayer[], options: HydrationOptions = {}): Promise<KhlPlayer[]> {
   if (!rows.length) return [];
   if (rows.length > 1000 || new Set(rows.map(p => p.contestId)).size !== 1) throw new Error("READ_SCOPE_INVALID");
   const now = options.now ?? new Date();
   const historyWindow = options.historyWindow ?? 10;
   const contestId = rows[0].contestId;
-  const contest = await db.khlContest.findUniqueOrThrow({ where: { id: contestId }, include: { season: true } });
+  const contest = options.contest ?? await db.khlContest.findUniqueOrThrow({ where: { id: contestId }, select: playerScope });
+  if (contest.id !== contestId) throw new Error("READ_SCOPE_INVALID");
   const priorSeason = previousSeasonKey(contest.season.seasonKey);
-  const ids = rows.flatMap(p => p.playerId ? [p.playerId] : []);
+  const ids = [...new Set(rows.flatMap(p => p.playerId ? [p.playerId] : []))];
   const [details, playedByPlayer, scoreMap, matches, forecast, seasonTotals] = await Promise.all([
     db.khlPlayer.findMany({ where: { id: { in: ids } }, select: {
       id: true,
       historicalSeasons: { where: { seasonKey: priorSeason, availableAt: { lte: now } }, select: { aggregates: true, observedAt: true } },
-      availability: { where: { observedAt: { lte: now }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, orderBy: { observedAt: "desc" }, take: 10 },
-      xgObservations: { where: { availableAt: { lte: now }, metric: "ixG", strength: "ALL", match: { seasonId: contest.seasonId, status: "FINAL" } }, orderBy: [{ match: { startsAt: "desc" } }, { revision: "desc" }], take: 100 },
-      memberships: { where: { seasonId: contest.seasonId }, orderBy: { startsAt: "desc" }, take: 10 }
+      availability: { where: { observedAt: { lte: now }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, orderBy: { observedAt: "desc" }, take: 10, select: { field: true, value: true, quality: true, source: true, observedAt: true } },
+      xgObservations: { where: { availableAt: { lte: now }, metric: "ixG", strength: "ALL", match: { seasonId: contest.seasonId, status: "FINAL" } }, orderBy: [{ match: { startsAt: "desc" } }, { revision: "desc" }], take: 100, select: { matchId: true, source: true, definitionVersion: true, observedAt: true, value: true } },
+      memberships: { where: { seasonId: contest.seasonId }, orderBy: { startsAt: "desc" }, take: 10, select: { teamId: true, startsAt: true, endsAt: true } }
     } }),
     recentPlayedStats(db, { playerIds: ids, seasonId: contest.seasonId, now }, historyWindow),
     recentOfficialScores(db, contestId, rows.map(p => p.id), now, historyWindow),
-    db.khlMatch.findMany({ where: { seasonId: contest.seasonId, startsAt: { gte: now, lt: new Date(now.getTime() + 42 * 86400000) }, ...(options.weekId ? { weeks: { some: { contestId, weekId: options.weekId } } } : {}) }, include: { home: true, away: true, weeks: { where: { contestId } } }, orderBy: { startsAt: "asc" }, take: 500 }),
-    db.khlForecastRevision.findFirst({ where: { contestId, dataRevision: contest.revision, status: "PUBLISHED", asOf: dailyForecastWindow(now), horizonEnd: { gt: now } }, orderBy: { asOf: "desc" }, include: { players: { where: { playerId: { in: ids } }, take: 40000 } } }),
+    options.matches ?? readKhlMatches(db, contest, now, options.weekId),
+    db.khlForecastRevision.findFirst({ where: { contestId, dataRevision: contest.revision, status: "PUBLISHED", asOf: dailyForecastWindow(now), horizonEnd: { gt: now } }, orderBy: { asOf: "desc" }, select: {
+      modelVersion: true, asOf: true, horizonEnd: true, quality: true,
+      players: { where: { playerId: { in: ids } }, take: 40000, select: {
+        playerId: true, matchId: true, components: true, expectedPoints: true, participationProbability: true
+      } }
+    } }),
     db.khlPlayerMatchStat.groupBy({ by: ["playerId"], where: { playerId: { in: ids }, participationStatus: "PLAYED", availableAt: { lte: now }, match: { seasonId: contest.seasonId, status: "FINAL", startsAt: { lte: now } } },
       _sum: { toiSeconds: true, ppToiSeconds: true, pkToiSeconds: true, attackZoneSeconds: true, goals: true, assists: true, shotsOnGoal: true, blockedShots: true, pimMinutes: true, plusMinus: true, saves: true, goalsAgainst: true },
       _count: { _all: true, toiSeconds: true, ppToiSeconds: true, pkToiSeconds: true, attackZoneSeconds: true, goals: true, assists: true, shotsOnGoal: true, blockedShots: true, pimMinutes: true, plusMinus: true, saves: true, goalsAgainst: true }, _max: { observedAt: true } })

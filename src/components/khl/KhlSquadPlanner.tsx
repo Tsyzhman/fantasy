@@ -4,6 +4,7 @@ import { localizedText, useLanguage } from "@/components/localized-option";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { compareNullable, formatToi, formatKhlNumber, historicalTableStats, playerStatFields, unknown, type KhlPlayer, type KhlPosition, type KhlWeek, type KhlSquad, type Observation } from "@/khl/contracts";
+import { unpackKhlPool, type KhlPool } from "@/khl/player-pool-wire";
 import { KHL_RULES, validateRoster } from "@/khl/rules";
 import { previewTransfers } from "@/khl/transfers";
 import { khlViolationText } from "@/khl/messages";
@@ -13,7 +14,7 @@ import { KhlSyncStatusPanel } from "./KhlSyncStatusPanel";
 import type { KhlSyncStatus } from "@/khl/sync-status";
 import { useKhlOptimizer } from "./useKhlOptimizer";
 export type KhlViewPreferences = { position?: KhlPosition | "ALL"; query?: string; club?: string; maximum?: string; compare?: string[]; direction?: 1 | -1; sortField?: "price" | "ep" | "officialFp" | "toiSeconds" | "ppToiSeconds" | "pkToiSeconds" | "attackZoneSeconds" | "ixg" | "saves" | "goalsAgainst" | "goals" | "assists" | "shotsOnGoal" | "pimMinutes" | "plusMinus"; minimumToi?: string };
-type Props = { protocolNotice?: string; syncStatus?: KhlSyncStatus; contestId: string; season: string; players: KhlPlayer[]; weeks: KhlWeek[]; initialSquad: KhlSquad | null; initialPreferences?: KhlViewPreferences; tab: "squad" | "players" | "calendar" };
+type Props = { protocolNotice?: string; syncStatus?: KhlSyncStatus; contestId: string; season: string; players: KhlPool; weeks: KhlWeek[]; initialSquad: KhlSquad | null; initialPreferences?: KhlViewPreferences; tab: "squad" | "players" | "calendar" };
 import styles from "./KhlSquadPlanner.module.css";
 import { KhlSquadCard } from "./KhlSquadCard";
 import { PlatformTransferTrendsPanel } from "@/components/machete/PlatformTransferTrendsPanel";
@@ -22,9 +23,10 @@ const control = styles.control;
 function KhlTimeStat({ value, games, language }: { language: "en" | "ru"; value: Observation<number> | undefined; games: number }) {
   return <><span>{formatToi(value?.value ?? null)}</span><small className={styles.coverage} title={localizedText(language, "Games with known values / games played", "Матчи с известным значением / сыгранные матчи")}>{value?.knownGames ?? 0}/{value?.totalGames ?? games} матчей</small></>;
 }
-export function KhlSquadPlanner({ contestId, season, players: initialPlayers, weeks, initialSquad, protocolNotice, syncStatus, initialPreferences: preferences = {}, tab }: Props) {
+export function KhlSquadPlanner({ contestId, season, players: input, weeks, initialSquad, protocolNotice, syncStatus, initialPreferences: preferences = {}, tab }: Props) {
   const language = useLanguage();
-  const [loadedPlayers, setLoadedPlayers] = useState<{ source: KhlPlayer[]; historyWindow: number; players: KhlPlayer[] } | null>(null);
+  const initialPlayers = useMemo(() => unpackKhlPool(input, contestId), [input, contestId]);
+  const [loadedPlayers, setLoadedPlayers] = useState<{ source: KhlPlayer[]; historyWindow: number; refreshRevision: number; players: KhlPlayer[] } | null>(null);
   const [statPeriod, setStatPeriod] = useState<"season" | "recent" | "previous">("season");
   const [rolling, setRolling] = useState(true);
   const [historyWindow, setHistoryWindow] = useState<5 | 10 | 20>(10);
@@ -86,27 +88,39 @@ export function KhlSquadPlanner({ contestId, season, players: initialPlayers, we
   }), [sourcePlayers, horizon, horizonWeeks, rolling, statPeriod]);
   const [detailId, setDetailId] = useState<string | null>(null);
   const optimizer = useKhlOptimizer();
+  const needsPlayers = activeTab !== "calendar";
+  const fresh = loadedPlayers?.source === initialPlayers && loadedPlayers.historyWindow === historyWindow && loadedPlayers.refreshRevision === refreshRevision;
   useEffect(() => {
-    if (activeTab === "calendar" || (historyWindow === 10 && refreshRevision === 0 && tab !== "calendar")) return;
+    if (!needsPlayers || fresh || (historyWindow === 10 && refreshRevision === 0 && tab !== "calendar")) return;
     const abort = new AbortController();
     async function refresh() {
       setPendingStats({ source: initialPlayers, historyWindow, refreshRevision });
       const pool: KhlPlayer[] = []; let cursor: string | null = null, revision: number | null = null;
-      for (let page = 0; page < 10; page++) {
-        const params = new URLSearchParams({ contestId, limit: "100", historyWindow: String(historyWindow) });
-        if (cursor) params.set("cursor", cursor);
+      // An older server may still return the ordinary 50-row first page during a rollout.
+      for (let page = 0; page < 11; page++) {
+        const params = new URLSearchParams({ contestId, historyWindow: String(historyWindow) });
+        if (cursor) {
+          params.set("cursor", cursor);
+          params.set("limit", "100");
+        } else params.set("layout", "pool-v1");
         const r = await fetch(`/api/machete/khl/players?${params}`, { signal: abort.signal, cache: "no-store" });
         const result = await r.json(); if (abort.signal.aborted) return; if (!r.ok) throw new Error(result.error?.message ?? "Ошибка загрузки игроков");
+        if (result.data.packed) {
+          const players = unpackKhlPool(result.data.packed, contestId);
+          setLoadedPlayers({ source: initialPlayers, historyWindow, refreshRevision, players });
+          setStatsMessage("Статистика обновлена.");
+          return;
+        }
         if (revision !== null && revision !== result.data.poolRevision) throw new Error("Каталог изменился во время загрузки. Повторите выбор окна.");
         revision = result.data.poolRevision; pool.push(...result.data.players); cursor = result.data.nextCursor;
-        if (new Set(pool.map(player => player.id)).size !== pool.length) throw new Error("Список игроков изменился. Обновите статистику.");
-        if (!cursor) { setLoadedPlayers({ source: initialPlayers, historyWindow, players: pool }); setStatsMessage("Статистика обновлена."); return; }
+        if (pool.length > 1000 || new Set(pool.map(player => player.id)).size !== pool.length) throw new Error("Список игроков изменился. Обновите статистику.");
+        if (!cursor) { setLoadedPlayers({ source: initialPlayers, historyWindow, refreshRevision, players: pool }); setStatsMessage("Статистика обновлена."); return; }
       }
       throw new Error("Каталог превышает 1000 игроков");
     }
     void refresh().catch(e => { if (!abort.signal.aborted) setStatsMessage(e.message); }).finally(() => { if (!abort.signal.aborted) setPendingStats(null); });
     return () => abort.abort();
-  }, [activeTab, tab, contestId, historyWindow, initialPlayers, refreshRevision]);
+  }, [needsPlayers, fresh, tab, contestId, historyWindow, initialPlayers, refreshRevision]);
   async function exportPlayers() {
     setExporting(true); setExportMessage("");
     try {

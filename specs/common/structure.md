@@ -110,6 +110,8 @@ Shared visual system: `src/app/globals.css`, `src/components/app-header.tsx`, th
 
 ## KHL
 
+`src/khl/player-pool-wire.ts` handles the response-local observation and fixture dictionaries for the planner and the opt-in KHL API.
+
 `src/server/khl/player-history.ts` owns the bounded per-player SQL windows shared by the table and rolling forecast. The display selects played matches and official scores independently. The model pairs scores with the exact eligible match, including DNP in its ten-match participation history. Contracts in `INFRA-002#protocol-aggregates` and `FEAT-013#rolling-beta`.
 
 Isolated `src/khl/`, `src/server/khl/`, `src/components/khl/`, `src/app/machete/khl/`, `src/app/api/machete/khl/` and tables `khl_*`. Adapters: `src/providers/sports-ru-hockey/`, `khl-mobile/`, `khl-xg/`, `fonbet/hockey-*`. Contracts in `specs/modules/khl/` (FEAT-011/012/013, INFRA-001/002/003). Football core_data and scoring remain independent. KHL flags are turned off until production readiness.

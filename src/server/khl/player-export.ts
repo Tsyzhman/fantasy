@@ -6,13 +6,20 @@ import {Prisma,type PrismaClient} from '@prisma/client';
 import {historicalTableStats,seasonStatFields,expectedStatKeys,type KhlPlayer,type KhlSeasonStats} from '@/khl/contracts';
 import {expectedStatLabels,expectedTotals,forecastFixtures,goalCalculation,rateCalculation} from '@/khl/forecast-explanation';
 import {khlStatHelp} from '@/khl/stat-help';
-import {hydratePlayers} from './read-model';
+import {hydratePlayers, playerScope, readKhlMatches} from './read-model';
 const labels={toiSeconds:'TOI',ppToiSeconds:'PP',pkToiSeconds:'PK',attackZoneSeconds:'Атака',goals:'Голы',assists:'Передачи',shotsOnGoal:'Броски',blockedShots:'Блоки',pimMinutes:'Штраф, мин',plusMinus:'+/−',saves:'Сэйвы',goalsAgainst:'Пропущено'};
-export async function loadKhlExport(db:PrismaClient,contestId:string,historyWindow:5|10|20){
- return db.$transaction(async tx=>{const contest=await tx.khlContest.findUniqueOrThrow({where:{id:contestId},include:{season:true}});const rows=await tx.khlFantasyPlayer.findMany({where:{contestId},orderBy:{id:'asc'},take:2001});if(rows.length>2000)throw new Error('EXPORT_POOL_LIMIT');
-  const now=new Date(),players:KhlPlayer[]=[];for(let i=0;i<rows.length;i+=500)players.push(...await hydratePlayers(tx,rows.slice(i,i+500),{now,historyWindow}));
-  return {players,season:contest.season.seasonKey,revision:contest.revision,asOf:now.toISOString(),historyWindow};
- },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:60000});
+export async function loadKhlExport(db: PrismaClient, contestId: string, historyWindow: 5 | 10 | 20) {
+  return db.$transaction(async tx => {
+    const contest = await tx.khlContest.findUniqueOrThrow({ where: { id: contestId }, select: playerScope });
+    const rows = await tx.khlFantasyPlayer.findMany({ where: { contestId }, orderBy: { id: 'asc' }, take: 2001 });
+    if (rows.length > 2000) throw new Error('EXPORT_POOL_LIMIT');
+    const now = new Date(), players: KhlPlayer[] = [];
+    const matches = rows.length ? await readKhlMatches(tx, contest, now) : [];
+    for (let i = 0; i < rows.length; i += 500) {
+      players.push(...await hydratePlayers(tx, rows.slice(i, i + 500), { now, historyWindow, contest, matches }));
+    }
+    return { players, season: contest.season.seasonKey, revision: contest.revision, asOf: now.toISOString(), historyWindow };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60000 });
 }
 /** @spec spec://modules/khl/FEAT-012-khl-squad#table */
 export async function buildKhlWorkbook(input:{players:KhlPlayer[];season:string;revision:number;asOf:string;historyWindow:number}) {
