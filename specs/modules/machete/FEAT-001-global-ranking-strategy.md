@@ -138,6 +138,11 @@ round contract.
 
 ### Verified inputs for football Squad {#forecast-input-readiness}
 
+Football odds refresh applies the matched provider events as one atomic statement.
+Use the match and provider key in stable lock order. Preserve existing primary keys,
+source timestamps and explicit missing prices. Never overwrite a newer observation
+with an older feed. Storage counts include only the rows accepted by the database.
+
 Club history first selects official match slots, including matches with missing protocols.
 For a missing player row, count a zero-minute absence only if that match has eleven distinct
 starters with individual statistics for the same team. A partial team report or the opponent's

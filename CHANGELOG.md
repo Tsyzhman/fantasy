@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.52 - 2026-12-25
+
+- Exclude missing team reports from player absence counts while retaining official calendar slots and recorded minutes.
+- Split football planner inputs, player calculations, fixtures, formulas, history and caching behind the existing public API.
+- Upsert football odds as one ordered batch. Preserve newer observations when requests overlap.
+
 ## 0.4.51 - 2026-12-25
 
 - Read the KHL season table without fetching unselected archives and history. Reuse 5, 10 and 20 game windows from one revision and keep the calendar lazy.

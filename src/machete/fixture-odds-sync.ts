@@ -55,16 +55,7 @@ export async function syncFonbetFixtureOdds(
   const loaded = performance.now();
   const matched = matchFonbetOddsToMatches(matches, eligibleEvents);
   const compared = performance.now();
-  let stored = 0;
-  for (const item of matched) {
-    const event = item.event;
-    await prisma.fixtureOddsSnapshot.upsert({
-      where: { matchId_provider: { matchId: item.match.id, provider } },
-      create: snapshotData(item.match.id, event),
-      update: snapshotUpdate(event)
-    });
-    stored += 1;
-  }
+  const stored = await writeFixtureOdds(prisma, matched);
 
   if (process.env.NODE_ENV === "production") console.info(JSON.stringify({
     scope: "fixture-odds-timing", ...feed, loadMs: Math.round(loaded - started), compareMs: Math.round(compared - loaded),
@@ -152,13 +143,47 @@ function hasCompleteTeamMarket(team: FonbetFixtureOdds["home"]) {
   return team.teamOver15Probability !== null && team.cleanSheetProbability !== null;
 }
 
-function snapshotData(matchId: bigint, event: FonbetFixtureOdds) {
-  return {
-    id: `fonbet:${matchId}`,
-    matchId,
-    provider,
-    ...snapshotUpdate(event)
-  };
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export async function writeFixtureOdds(
+  prisma: Pick<PrismaClient, "$executeRaw">,
+  matched: { match: { id: bigint }; event: FonbetFixtureOdds }[]
+) {
+  if (!matched.length) return 0;
+  const rows = matched.map(({ match, event }) => ({
+    id: `fonbet:${match.id}`, matchId: String(match.id), provider, ...snapshotUpdate(event)
+  }));
+  // One statement, including the freshness check under the row lock. Use
+  // decimal text for bigint IDs and the same lock order across workers.
+  return prisma.$executeRaw`
+    INSERT INTO fixture_odds_snapshots AS current_odds (
+      id, match_id, provider, provider_event_id, status,
+      home_over_15_odds, home_under_15_odds, away_over_15_odds, away_under_15_odds,
+      home_over_15_probability, away_over_15_probability,
+      home_clean_sheet_probability, away_clean_sheet_probability, fetched_at, updated_at
+    )
+    SELECT id, "matchId", provider, "providerEventId", status,
+      "homeOver15Odds", "homeUnder15Odds", "awayOver15Odds", "awayUnder15Odds",
+      "homeOver15Probability", "awayOver15Probability",
+      "homeCleanSheetProbability", "awayCleanSheetProbability",
+      "fetchedAt" AT TIME ZONE 'UTC', statement_timestamp() AT TIME ZONE 'UTC'
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS feed(
+      id text, "matchId" bigint, provider text, "providerEventId" text, status text,
+      "homeOver15Odds" float8, "homeUnder15Odds" float8, "awayOver15Odds" float8, "awayUnder15Odds" float8,
+      "homeOver15Probability" float8, "awayOver15Probability" float8,
+      "homeCleanSheetProbability" float8, "awayCleanSheetProbability" float8, "fetchedAt" timestamptz
+    )
+    ORDER BY "matchId"
+    ON CONFLICT (match_id, provider) DO UPDATE SET
+      provider_event_id = EXCLUDED.provider_event_id, status = EXCLUDED.status,
+      home_over_15_odds = EXCLUDED.home_over_15_odds, home_under_15_odds = EXCLUDED.home_under_15_odds,
+      away_over_15_odds = EXCLUDED.away_over_15_odds, away_under_15_odds = EXCLUDED.away_under_15_odds,
+      home_over_15_probability = EXCLUDED.home_over_15_probability,
+      away_over_15_probability = EXCLUDED.away_over_15_probability,
+      home_clean_sheet_probability = EXCLUDED.home_clean_sheet_probability,
+      away_clean_sheet_probability = EXCLUDED.away_clean_sheet_probability,
+      fetched_at = EXCLUDED.fetched_at, updated_at = EXCLUDED.updated_at
+    WHERE current_odds.fetched_at <= EXCLUDED.fetched_at
+  `;
 }
 
 function snapshotUpdate(event: FonbetFixtureOdds) {
