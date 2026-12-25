@@ -1,3 +1,4 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -42,3 +43,17 @@ function fixture(id: number, leagueId: string, date: string) {
     awayScore: 0
   };
 }
+
+test("compact seasons without a season property cannot overwrite a different cup edition", () => {
+  for (const id of [42, 132, 134, 137, 138, 149, 235]) {
+    const scope = createIngestionScope({ league_id: id, season: "2026/2027" });
+    for (const date of ["2025-11-19", "2026-05-30", "2027-09-01", "invalid"]) {
+      assert.throws(() => validate_ingestion_scope(scope, [fixture(1, String(id), date)]), /outside the requested season/);
+    }
+    assert.doesNotThrow(() => validate_ingestion_scope(scope, [
+      fixture(1, String(id), "2026-07-07"), fixture(2, String(id), "2027-06-05")
+    ]));
+  }
+  const scope = createIngestionScope({ league_id: 9001, canonical_league_id: 42, season: "2026/2027" });
+  assert.throws(() => validate_ingestion_scope(scope, [fixture(1, "9001", "2026-05-16")]), ScopeTooBroadError);
+});

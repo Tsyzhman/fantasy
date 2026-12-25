@@ -31,7 +31,7 @@ import {
   CoreTeamRepository,
   RawPayloadRepository
 } from "./repositories";
-import { validate_ingestion_scope } from "./scope-validation";
+import { assertCupSeasonDate, validate_ingestion_scope } from "./scope-validation";
 
 export type IngestMatchOptions = {
   client?: FotMobClient;
@@ -295,6 +295,9 @@ export async function persist_match_payload(
     shots: parsed.shots.map((row) => ({ ...row, matchId }))
   };
 
+  if (resolvedLeagueId && options.season) {
+    assertCupSeasonDate(Number(resolvedLeagueId), options.season, enriched.match.utcTime ?? enriched.match.matchDate);
+  }
   const normalized = normalizeParsedMatchPayloadLinks(enriched);
   // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
   // A positive but unrelated provider ID must not create a third club or
@@ -546,7 +549,9 @@ async function persistParsedPayloadAndMaybeRaw(
       const locked = await tx.coreMatch.updateMany({
         where: { id: expected.id, updatedAt: expected.updatedAt, leagueId: expected.leagueId,
           season: expected.season, homeTeamId: expected.homeTeamId, awayTeamId: expected.awayTeamId,
-          rawPayload: { is: expected.rawPayload } },
+          rawPayload: { is: expected.rawPayload },
+          ...(expected.historicalGap ? { finished: true, cancelled: false, normalizedAt: null,
+            playerStats: { none: {} }, homeScore: expected.homeScore, awayScore: expected.awayScore } : {}) },
         data: { updatedAt: new Date() }
       });
       if (locked.count !== 1) throw new Error("Match changed during reconciliation");
@@ -769,6 +774,7 @@ export async function upsert_discovered_fixture(
   leagueId: bigint,
   season: string
 ) {
+  assertCupSeasonDate(Number(leagueId), season, fixture.kickoffAt);
   await new CoreMatchRepository(prisma).upsertLeague(scopeLeagueData(leagueId));
   const teamRepository = new CoreTeamRepository(prisma);
   await teamRepository.ensurePlaceholders([

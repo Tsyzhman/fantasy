@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.61 - 2026-12-25
+
+- Recheck up to ten older missing football protocols per incremental run. Never rewrite a final from an empty or conflicting response.
+- Reject a previous cup edition before ingesting a fixture list or individual header. Add a reversible, operator-run season correction for the verified 2025/26 fixture sets in seven competitions.
+
 ## 0.4.60 - 2026-12-25
 
 - Recover new and rescheduled football fixtures from FotMob calendar subscriptions when listing fails. Check match identities, ordered teams, season and times before publication. Keep the failed primary import, roster coverage and calendar deltas visible separately.

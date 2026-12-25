@@ -130,6 +130,18 @@ test("a finished but shallow page cannot displace Sports.ru", () => {
   assert.throws(() => verifyReplacement(final, parsed), /Incomplete FotMob/);
 });
 
+test("historical gaps protect the final score, kickoff and player statistics", () => {
+  const final: KnownFixture = { ...row, historicalGap: true, finished: true, homeScore: 0, awayScore: 0 };
+  const actual = { ...page, header: { ...page.header,
+    status: { started: true, finished: true, utcTime: utcTime.toISOString() } } };
+  const match = verifyKnownFixture(final, actual);
+  assert.throws(() => verifyKnownFixture({ ...final, homeScore: 1 }, actual), /Historical result/);
+  assert.throws(() => verifyKnownFixture({ ...final, utcTime: new Date(+utcTime + 1) }, actual), /kickoff/);
+  const parsed = parse_payload(actual);
+  Object.assign(parsed.match, match, { leagueId: row.leagueId, season: row.season });
+  assert.throws(() => verifyReplacement(final, parsed), /Incomplete FotMob/);
+});
+
 test("negative shot IDs preserve separate shots without inventing a shared player or club", () => {
   const fake = { playerId: -1, teamId: -1, min: 35, x: 98, y: 33, eventType: "Miss" };
   const shots = [{ ...fake, id: 12, playerName: "A" }, { ...fake, id: 13, playerName: "B" }];

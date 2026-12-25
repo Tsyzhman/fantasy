@@ -196,6 +196,26 @@ comparison in admin ingestion and log aggregate counts on daily runs.
 Access challenges stop retries for the affected resource. Preserve archive
 success timestamps and existing rosters on provider failure.
 
+For a tournament labelled YYYY/YYYY, check every fixture date against the
+requested edition, even on a short list without explicit season fields.
+Allow June qualifying rounds through delayed summer finals in the following
+year. Reject dates before June of the first year or from September of the
+following year onward. Preserve single-year national tournament rules.
+
+The 2025/26 correction is an explicit operation outside deployment. Require
+the seven exact ID sets and their original team registrations. Change only
+the season and modification timestamp. Check all other match fields, reject
+concurrent edits or newly linked provider results, and support a repeat and
+a reverse operation. Keep every statistic, player association and historical
+audit. Do not copy a previous season's coverage into a new season.
+
+After prioritizing current fixtures, retry at most ten historical final
+protocols per incremental job across detailed leagues with a READY pool.
+Require seven days since both the last change and a recorded attempt, a
+missing raw payload and no player rows. Keep missing statistics unknown.
+Require the exact kickoff and score and a complete replacement on both
+sides before filling a gap. Do not overwrite a concurrent publication.
+
 When a current league listing fails, the default FotMob client may read the
 published calendar subscription once per competition in that job. Bound the
 decoded feed to 1 MiB and 700 unique events. Pause further subscription

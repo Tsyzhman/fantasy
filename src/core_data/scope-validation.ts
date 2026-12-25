@@ -11,6 +11,22 @@ export class ScopeTooBroadError extends Error {
   }
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export function assertCupSeasonDate(league: number, season: string, value: Date | string | null) {
+  // A list can be internally consistent yet contain only the previous edition.
+  // Some national cups are labelled by their final year. Use the actual date
+  // window for a split season, never the year in a tournament display name.
+  if (configForLeague(league)?.calendar_type !== "tournament" || !/^20\d\d\/20\d\d$/.test(season)) return;
+  const [start, end] = season.split("/").map(Number);
+  const at = typeof value === "string" ? Date.parse(value) : value?.getTime();
+  // June qualifiers and historically delayed summer finals remain possible.
+  if (end !== start + 1 || at == null || !Number.isFinite(at) ||
+      at < Date.UTC(start, 5, 1) || at >= Date.UTC(end, 8, 1)) {
+    throw new ScopeTooBroadError("Cup fixture is outside the requested season " + season);
+  }
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export function validate_ingestion_scope(scope: IngestionScope, discovered_matches: FotMobFixture[]) {
   const canonicalLeagueId = scopeCanonicalLeagueId(scope);
   const config = configForLeague(canonicalLeagueId) ?? configForLeague(scope.league_id);
@@ -47,6 +63,8 @@ export function validate_ingestion_scope(scope: IngestionScope, discovered_match
       );
     }
   }
+
+  for (const fixture of discovered_matches) assertCupSeasonDate(canonicalLeagueId, scope.season, fixture.kickoffAt);
 
   if (scope.date_from || scope.date_to) {
     const outOfRange = discovered_matches.find((match) => {

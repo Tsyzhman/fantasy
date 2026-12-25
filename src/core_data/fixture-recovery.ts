@@ -4,7 +4,7 @@ import type { CoreMatch, PrismaClient } from "@prisma/client";
 import type { IngestionScope } from "./ingestion-scope";
 import { canonicalLeagueIdForIdentity, numericLeagueId, scopeCanonicalLeagueId } from "./league-aliases";
 import { asRecord, FOTMOB_SOURCE, SPORTS_RU_MATCH_SOURCE, type ParsedMatchPayload } from "./models";
-import { ScopeTooBroadError } from "./scope-validation";
+import { assertCupSeasonDate, ScopeTooBroadError } from "./scope-validation";
 
 const day = 86_400_000;
 
@@ -12,6 +12,7 @@ export type KnownFixture = Pick<CoreMatch, "id" | "leagueId" | "season" | "homeT
   | "homeScore" | "awayScore" | "finished" | "round" | "updatedAt" | "utcTime"> & {
   rawPayload: { source: string; payloadHash: string } | null;
   fromSubscription?: true;
+  historicalGap?: true;
 };
 
 export type RecoveryEvidence = {
@@ -131,6 +132,48 @@ export async function knownFixtureCandidates(db: PrismaClient, scope: IngestionS
   return rows.filter(row => !skip.has(String(row.id)));
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+ * A single small batch across all active pools. Reuse completed job evidence
+ * for the cooldown, including rejected responses but excluding skipped IDs.
+ */
+export async function historicalProtocolGaps(db: PrismaClient, scopes: readonly IngestionScope[], now: Date) {
+  const targets = JSON.stringify(scopes
+    .filter(s => s.require_detailed_payloads && scopeCanonicalLeagueId(s) === s.league_id)
+    .map(s => ({ id: s.league_id, season: s.season })));
+  const before = new Date(+now - 7 * day).toISOString();
+  const rows = await db.$queryRaw<KnownFixture[]>`
+    WITH gaps AS MATERIALIZED (
+      SELECT m.id, m.league_id AS "leagueId", m.season, m.round, m.home_team_id AS "homeTeamId",
+        m.away_team_id AS "awayTeamId", m.home_score AS "homeScore", m.away_score AS "awayScore",
+        m.finished, m.utc_time AS "utcTime", m.updated_at AS "updatedAt"
+      FROM matches m
+      JOIN jsonb_to_recordset(${targets}::jsonb) AS t(id bigint, season text)
+        ON t.id = m.league_id AND t.season = m.season
+      WHERE m.source = 'fotmob'
+        AND m.started AND m.finished AND NOT m.cancelled AND m.normalized_at IS NULL
+        AND m.home_score IS NOT NULL AND m.away_score IS NOT NULL AND m.home_team_id <> m.away_team_id
+        AND m.utc_time < ${before}::timestamp AND m.updated_at < ${before}::timestamp
+        AND EXISTS (SELECT 1 FROM fantasy_player_pool_snapshots s WHERE s.provider = 'SPORTS_RU'
+          AND s.status = 'READY' AND s.league_id = m.league_id AND s.season = m.season)
+        AND NOT EXISTS (SELECT 1 FROM raw_match_payloads r WHERE r.match_id = m.id)
+        AND NOT EXISTS (SELECT 1 FROM match_player_stats p WHERE p.match_id = m.id)
+    ), recent AS MATERIALIZED (
+      SELECT scope->'known_fixture_recovery' AS recovery
+      FROM ingestion_jobs j, LATERAL jsonb_array_elements(j.metadata->'completed_scopes') scope
+      WHERE j.job_type = 'incremental_update' AND j.finished_at >= ${before}::timestamp
+        AND scope ? 'known_fixture_recovery'
+    )
+    SELECT g.*, TRUE AS "historicalGap", NULL::text AS "rawPayload" FROM gaps g
+    WHERE NOT EXISTS (
+      SELECT 1 FROM recent r WHERE (r.recovery->'verified') ? g.id::text
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.recovery->'failed') f WHERE f->>'id' = g.id::text)
+    )
+    ORDER BY g."utcTime", g.id LIMIT 10
+  `;
+  const skip = new Set((process.env.MACHETE_FOTMOB_SKIP_FIXTURE_IDS ?? "").split(/[\s,;]+/));
+  return rows.filter(row => !skip.has(String(row.id)));
+}
+
 function validScore(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -169,6 +212,7 @@ export function verifyKnownFixture(row: KnownFixture, page: unknown) {
     || (general.season != null && general.season !== row.season)) {
     throw new Error("Unverified match date or season");
   }
+  assertCupSeasonDate(Number(row.leagueId), row.season, kickoff);
   if (typeof status.finished !== "boolean" || typeof status.started !== "boolean"
     || (general.finished !== undefined && general.finished !== status.finished)
     || (row.finished && !status.finished)) throw new Error("Unverified match status or attempted final regression");
@@ -179,6 +223,10 @@ export function verifyKnownFixture(row: KnownFixture, page: unknown) {
   const started = (finished || status.started) && !cancelled;
   if (row.finished && !finished) throw new Error("Final match cannot be cancelled by recovery");
   if (started && (!validScore(home.score) || !validScore(away.score))) throw new Error("Missing match score");
+  if (row.historicalGap && (!finished || status.matchDateTbd === true || +row.utcTime !== +kickoff ||
+    row.homeScore !== home.score || row.awayScore !== away.score)) {
+    throw new Error("Historical result or kickoff changed");
+  }
   if (row.rawPayload?.source === SPORTS_RU_MATCH_SOURCE) {
     // A closed calendar can list the scheduled time while the final protocol
     // reports a delayed kickoff. Use the same UTC day as the match calendar.
@@ -203,7 +251,7 @@ export function verifyReplacement(row: KnownFixture, parsed: ParsedMatchPayload)
     || parsed.match.homeTeamId !== row.homeTeamId || parsed.match.awayTeamId !== row.awayTeamId || !parsed.match.finished) {
     throw new Error("Normalized protocol identity mismatch");
   }
-  if (row.rawPayload?.source !== SPORTS_RU_MATCH_SOURCE) return;
+  if (!row.historicalGap && row.rawPayload?.source !== SPORTS_RU_MATCH_SOURCE) return;
   if (new Set(parsed.playerStats.map(p => p.playerId)).size !== parsed.playerStats.length || parsed.teamStats.length !== 2) {
     throw new Error("Incomplete FotMob replacement");
   }

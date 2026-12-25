@@ -8,7 +8,7 @@ import { applyStartingXiFromCompletedMatch } from "@/machete/starting-xi-from-ma
 import { createFotMobClient, type FotMobClient } from "./fotmob_client";
 import { FotMobAccessError } from "@/providers/fotmob/client";
 import { PublishedCalendarReader, publishedFixture, type SubscriptionEvidence } from "./subscription-recovery";
-import { knownFixtureCandidates, protocolCounts, verifyKnownFixture, type KnownFixture, type RecoveryEvidence } from "./fixture-recovery";
+import { historicalProtocolGaps, knownFixtureCandidates, protocolCounts, verifyKnownFixture, type KnownFixture, type RecoveryEvidence } from "./fixture-recovery";
 import {
   ingest_match,
   persist_match_payload,
@@ -308,6 +308,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
   );
   const scopeAttempts = new Map<number, ScopeAttemptProgress>();
   const subscriptions = new PublishedCalendarReader();
+  let historical: Promise<KnownFixture[]> | undefined;
   const processedIds = new Set<string>();
   const daily = jobType === "incremental_update";
 
@@ -419,7 +420,13 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
           if (subscription) attempt.subscription = subscription.evidence;
           const known = await knownFixtureCandidates(prisma, scope, new Date(), subscription?.changed);
           const fresh = subscription?.missing.map(game => ({ id: game.id, game })) ?? [];
-          const candidates = [...known, ...fresh].filter(row => !processedIds.has(String(row.id)));
+          // Give active fixtures priority. Historical protocols share one
+          // ten-match budget across all leagues, even with concurrent scopes.
+          const older = scope.require_detailed_payloads
+            ? await (historical ??= historicalProtocolGaps(prisma, scopes, new Date())) : [];
+          const gaps = older.filter(row => row.leagueId === BigInt(canonicalLeagueId) && row.season === scope.season)
+            .slice(0, Math.max(0, (scope.max_matches ?? 700) - known.length - fresh.length));
+          const candidates = [...known, ...fresh, ...gaps].filter(row => !processedIds.has(String(row.id)));
           const recovery: RecoveryEvidence = {
             expected: candidates.map(row => String(row.id)), verified: [], detailed: [], promoted_sports: [],
             fixture_only: [], provisional: [], unresolved: [], failed: [], protocol_counts: {}
@@ -445,8 +452,10 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
               const { provisional, ...match } = verifyKnownFixture(row, page);
               recovery.verified.push(id);
               if (provisional) recovery.provisional.push(id);
-              if (match.finished) {
-                recovery.protocol_counts[id] = protocolCounts(page);
+              if (match.finished) recovery.protocol_counts[id] = protocolCounts(page);
+              if (row.historicalGap && !recovery.protocol_counts[id].players) {
+                recovery.fixture_only.push(id);
+              } else if (match.finished) {
                 const result = await persist_match_payload(prisma, page, {
                   expectedFixture: row, leagueId: canonicalLeagueId, season: scope.season, fetched: true, rawReceivedAt: new Date()
                 });
