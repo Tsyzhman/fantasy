@@ -56,6 +56,39 @@ export async function readCachedPlayerPhoto(playerId: string) {
   return buffer;
 }
 
+/** @spec spec://modules/machete/FEAT-003-squad-player-card#contracts */
+async function readPhoto(response: Response, playerId: string) {
+  const sizeError = () => new Error(`FotMob photo ${playerId} is too large.`);
+  const declared = Number(response.headers.get("content-length"));
+  if (declared > maximumPhotoBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw sizeError();
+  }
+  if (!response.body) throw new Error(`FotMob photo ${playerId} has no body.`);
+  const reader = response.body.getReader();
+  let buffer = Buffer.alloc(0);
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return buffer.subarray(0, length);
+      const next = length + value.byteLength;
+      // Content-Length can be missing or describe the compressed stream.
+      if (next > maximumPhotoBytes) throw sizeError();
+      if (next > buffer.length) {
+        const grown = Buffer.allocUnsafe(Math.min(maximumPhotoBytes, Math.max(next, buffer.length * 2, 8192)));
+        buffer.copy(grown, 0, 0, length);
+        buffer = grown;
+      }
+      buffer.set(value, length);
+      length = next;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
 export async function cacheFotMobPlayerPhoto(playerId: string, sourceUrl = fotMobPlayerPhotoSourceUrl(playerId)) {
   const retryAt = deniedUntil.get(playerId);
   if (retryAt !== undefined) {
@@ -69,8 +102,8 @@ export async function cacheFotMobPlayerPhoto(playerId: string, sourceUrl = fotMo
     },
     signal: AbortSignal.timeout(15_000)
   });
+  if (!response.ok) await response.body?.cancel().catch(() => undefined);
   if (response.status === 403) {
-    await response.body?.cancel().catch(() => undefined);
     if (deniedUntil.size >= 256) deniedUntil.delete(deniedUntil.keys().next().value!);
     deniedUntil.set(playerId, Date.now() + deniedCooldownMs);
     throw new PhotoSourceDenied();
@@ -78,10 +111,8 @@ export async function cacheFotMobPlayerPhoto(playerId: string, sourceUrl = fotMo
   if (response.status === 404 || response.status === 410) throw new PhotoUnavailable();
   if (!response.ok) throw new Error(`FotMob photo ${playerId}: ${response.status} ${response.statusText}`);
 
-  const contentLength = Number(response.headers.get("content-length") ?? 0);
-  if (contentLength > maximumPhotoBytes) throw new Error(`FotMob photo ${playerId} is too large.`);
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (buffer.length > maximumPhotoBytes || !isPngPhoto(buffer)) {
+  const buffer = await readPhoto(response, playerId);
+  if (!isPngPhoto(buffer)) {
     throw new Error(`FotMob photo ${playerId} is not a valid PNG.`);
   }
 

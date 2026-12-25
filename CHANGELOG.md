@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.57 - 2026-12-25
+
+- Speed up KHL squad search with minimum price and transfer counts for each position. Keep the full eligible pool, tie order, cancellation and five-second limit. Check small rosters against exhaustive enumeration.
+- Cap player photo reads at 2 MiB of decoded data even when the response has no length. Cancel rejected downloads.
+
 ## 0.4.56 - 2026-12-25
 
 - Move React, React DOM and their TypeScript definitions to 19.3. Keep the existing keyboard focus behavior when an input has not mounted yet.
