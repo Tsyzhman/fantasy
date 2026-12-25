@@ -2,6 +2,10 @@
 
 # Technical map {#root}
 
+The public squad functions in `src/machete/squad_logic.ts` dispatch to `squad-core.ts` and `global-strategy-planner.ts`. Shared analysis types live in `global-strategy-analysis.ts`. `squad-pool-wire.ts` owns the optional compact response. `player-photo-requests.ts` bounds request concurrency and confirmed misses. `src/lib/providers/fpl-schedule.ts` supplies FPL freshness cutoffs. The scheduled football sources share `src/server/football-source-health.ts`.
+
+Runtime monitoring and restore checks live in `ops/monitoring/storage-report.sh`, `scripts/audit-runtime.sql`, `scripts/check-squad-replay.sql` and `scripts/verify-restored-data.sql`. Use the operating instructions in `docs/reference/PERFORMANCE_CHECKS.md`.
+
 The football identity registry in `src/machete/reviewed-sports-identities.ts` and the operator repair in `scripts/reconcile-reviewed-football.ts` implement the Machete player identity contract. Preview is the default. Reviewed corrections never promote a footballer to the active roster.
 
 The daily football worker uses `src/providers/fotmob/public-player-page.ts` for bounded public profile reads and `verified-player-history.ts` for compact, player-level history. The data quality reader and all-player history share those records. The reviewed football CLI also verifies missing price identities and supports a Portugal-only history repair.
@@ -58,6 +62,7 @@ Shared visual system: `src/app/globals.css`, `src/components/app-header.tsx`, th
 | Spec workflow tooling | PROP-001: explicit standalone/managed mode validation, mirrored client skills and contract fixtures | `.agents/skills/spec-driven-work/scripts/check-workflow.mjs`, `.claude/skills/spec-driven-work/scripts/check-workflow.mjs`, `src/lib/workflow-validator.test.ts` |
 | Machete UI | League, player, model, squad, and sync screens | `src/app/machete` |
 | Squad player card | FEAT-003: contact-sheet pitch/bench card and themed styles | `src/components/machete/FantasySquadPlanner.tsx`, `src/app/globals.css` |
+| Squad snapshot reads | FEAT-001 covers shared SSR and API snapshot eligibility, ordered player rows, progressive cursors and batch sizes | `src/machete/squad-snapshot-read.ts`, `src/machete/squad-player-pool-batches.ts`, `src/app/api/machete/squads/route.ts` |
 | Machete domain | Read models, scoring, Sports.ru mapping, squad planning | `src/machete` |
 | Squad pool and explanations | FEAT-001: virtual desktop pool, paginated touch cards, selected metrics, accessible widths and forecast explanations. FEAT-004: rotation-risk column and tooltip | `src/components/machete/PlayerPool.tsx`, `ColumnResizeHandle.tsx`, `planner-explanations.tsx` |
 | Squad commands, data and drafts | FEAT-001/INFRA-006: captain/selection/round transitions, bounded saved-view and export requests, tab draft lifecycle | `src/components/machete/planner-squad-commands.ts`, `planner-data.ts`, `planner-draft.ts`, `use-planner-draft.ts` |

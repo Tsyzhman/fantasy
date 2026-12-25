@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.48 - 2026-12-25
+
+- Index football odds by competition and kickoff. Merge ranked scores in the squad optimizer and keep the public strategy functions.
+- Check order and roster consistency on progressive reads. Add optional compact player rows and share concurrent photo requests.
+- Resume KHL protocol archives by verified match ID and defer the player roster when opening the calendar.
+- Align FPL health with its daily price schedule, record per-source outcomes, and recognize unpublished Gazzetta lineups.
+- Write Sports Live lineups in atomic batches, preserve final results and share duplicate franchise fetches.
+- Report completed SQL windows, process cache counters, database sizes and queue status. Add read-only recovery and replay checks.
+- Refresh translations and enforce unused-symbol checks.
+- Use indexed history checks and sum positive match minutes in PostgreSQL for football imports.
+- Batch KHL revision writes, receipts and market snapshots while retaining replay and stale-data checks.
+- Load the Squad pool in bounded adaptive pages, share the persisted roster reader and reuse table sorting and formatting work.
+- Skip oversized or unmeasurable cache results and keep forecast freshness checks independent of the database time zone.
+
 ## 0.4.47 - 2026-12-24
 
 - Retain personal results when H2H moves to a later stage without a team duel for that franchise. Continue rejecting incomplete boards and ambiguous gaps.

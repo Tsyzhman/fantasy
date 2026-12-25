@@ -85,7 +85,8 @@ Scheduled or manual Sports.ru GraphQL sync (with workbook fallback)
 -> mapped Sports.ru team, position, and price override a lagging FotMob roster
 -> FotMob match history still supplies minutes, form, and event rates
 -> worker publishes a versioned CURRENT_XI forecast snapshot
--> saved squad and forecasts render from the DB; remaining complete players arrive in 10% batches
+-> saved squad and forecasts render from the DB
+-> the browser fetches 10% first, then up to 30% per request, capped at 240 players
 -> squad planner uses the same assignment for forecasts and transactional save validation
 ```
 
