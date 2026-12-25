@@ -1,4 +1,5 @@
 /** @spec spec://modules/khl/INFRA-003-khl-fonbet-odds#snapshots */
+import { measureJob } from "@/server/job-diagnostics";
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from "@/lib/db";
 import { randomUUID } from 'node:crypto';
@@ -72,7 +73,7 @@ export function startHockeyOddsScheduler() {
       const ids = (process.env.KHL_CATALOG_CONTEST_IDS ?? "").split(",").filter(id => /^\d{1,12}$/.test(id)).slice(0, 5);
       const contests = await prisma.khlContest.findMany({ where: { provider: "SPORTS_RU", providerContestId: { in: ids } }, take: 5 });
       for (const contest of contests) {
-        try { await refreshKhlOdds(prisma, contest.id); }
+        try { await measureJob("khl-odds", () => refreshKhlOdds(prisma, contest.id)); }
         catch (error) { console.warn("KHL odds", error instanceof Error ? error.message : "FAILED"); }
       }
     } catch (error) { console.error("KHL odds scheduler failed", error); }

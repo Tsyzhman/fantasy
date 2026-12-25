@@ -16,7 +16,13 @@ const now = new Date("2026-11-04T06:00:00Z");
 const enabled = { TELEGRAM_DEADLINE_ENABLED: "true", TELEGRAM_SEND_ENABLED: "true" };
 after(() => prisma.$disconnect());
 
-async function fixture(run: (ids: { userId: string; campaignId: string; outboxId: string; linkId: string }) => Promise<void>) {
+type Recipient = { userId: string; campaignId: string; outboxId: string; linkId: string };
+
+function fixture(run: (ids: Recipient) => Promise<void>) {
+  return withEnv(enabled, () => withRecipient(run));
+}
+
+async function withRecipient(run: (ids: Recipient) => Promise<void>) {
   const suffix = randomUUID();
   const user = await prisma.user.create({ data: { email: `delivery-${suffix}@example.test` } });
   const campaign = await prisma.deadlineCampaign.create({ data: {
@@ -27,7 +33,7 @@ async function fixture(run: (ids: { userId: string; campaignId: string; outboxId
     const link = await prisma.telegramLink.create({ data: { userId: user.id, telegramUserId: suffix, chatId: suffix, state: "ACTIVE", consentAt: now } });
     await prisma.telegramSubscription.create({ data: { userId: user.id, linkId: link.id, contestId: campaign.contestId, leagueId: 1n, season: "test" } });
     const outbox = await prisma.telegramOutbox.create({ data: { userId: user.id, campaignId: campaign.id, nextAttemptAt: now, text: "mock report" } });
-    await withEnv(enabled, () => run({ userId: user.id, campaignId: campaign.id, outboxId: outbox.id, linkId: link.id }));
+    await run({ userId: user.id, campaignId: campaign.id, outboxId: outbox.id, linkId: link.id });
   } finally {
     await prisma.deadlineCampaign.delete({ where: { id: campaign.id } });
     await prisma.user.delete({ where: { id: user.id } });
@@ -45,6 +51,40 @@ test("active delivery is sent once and stores the Telegram message id", { skip }
     assert.equal(row.state, "SENT");
     assert.equal(row.telegramMessageId, "mock-message");
   });
+});
+
+// @spec spec://modules/telegram/INFRA-005-deadline-pipeline#recovery
+test("two workers and the following scheduler tick cannot resend or cross two users' reports", { skip }, async () => {
+  await fixture(async left => withRecipient(async right => {
+    const expected = new Map<string, string>();
+    const sent: [string, string][] = [];
+    for (const { linkId, outboxId } of [left, right]) {
+      const link = await prisma.telegramLink.findUniqueOrThrow({ where: { id: linkId } });
+      await prisma.telegramOutbox.update({ where: { id: outboxId }, data: { text: outboxId } });
+      expected.set(outboxId, link.chatId);
+    }
+    const sendMessage = async (chatId: string, text: string) => {
+      sent.push([text, chatId]);
+      return { messageId: "test-" + text };
+    };
+    const first = await Promise.all([1, 2].map(() =>
+      runDeadlineDeliveryTick(prisma, { now, sendMessage, maxBatch: 1 })));
+    assert.equal(first.reduce((n, batch) => n + batch.sent, 0), 2);
+    const later = new Date(now.getTime() + 180_000);
+    await runDeadlineTick(prisma, { now: later, sendMessage });
+    await runDeadlineDeliveryTick(prisma, { now: later, sendMessage });
+    assert.equal(sent.length, 2);
+    assert.deepEqual(new Map(sent), expected);
+    const final = await prisma.telegramOutbox.findMany({
+      where: { id: { in: Array.from(expected.keys()) } }, select: { id: true, state: true, telegramMessageId: true, leaseToken: true }
+    });
+    assert.equal(final.length, 2);
+    for (const row of final) {
+      assert.equal(row.state, "SENT");
+      assert.equal(row.telegramMessageId, "test-" + row.id);
+      assert.equal(row.leaseToken, null);
+    }
+  }));
 });
 
 for (const status of ["CANCELLED", "BLOCKED"]) {

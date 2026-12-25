@@ -1,4 +1,5 @@
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#runtime */
+import { measureJob } from "@/server/job-diagnostics";
 import { prisma } from "../lib/db";
 import { createLogger } from "../lib/logger";
 import { SorareInsideClient } from "../providers/sorareinside/client";
@@ -71,7 +72,7 @@ export async function runSorareInsideSyncNow(options: { notBefore?: Date } = {})
   const state = schedulerState();
   state.client ??= new SorareInsideClient({ email, password });
   state.refresh ??= createSorareInsideRefreshRunner(async () => {
-    const result = await runSorareInsideSync(prisma, state.client!, true);
+    const result = await measureJob("sorare", () => runSorareInsideSync(prisma, state.client!, true));
     logger.info("SorareInside sync finished", {
       status: result.status, totals: result.totals, lastPlayedTotals: result.lastPlayedTotals, startedAt: result.startedAt,
       finishedAt: result.finishedAt, rssMiB: result.rssMiB

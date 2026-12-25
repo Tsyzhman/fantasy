@@ -1,4 +1,5 @@
 /** @spec spec://modules/franchises/FEAT-005-franchise-analytics#data */
+import { measureJob, observeJobDatabase, recordProcessStatement } from "../src/server/job-diagnostics";
 import {
   readFile,
   readdir,
@@ -62,7 +63,8 @@ async function main() {
   } else {
     await handle.writeFile(String(process.pid));
   }
-  const db = new PrismaClient();
+  const db = observeJobDatabase(new PrismaClient({ log: [{ level: "query", emit: "event" }] }));
+  db.$on("query", event => recordProcessStatement(event.duration));
   const json = async (name: string) =>
     JSON.parse(await readFile(resolve(root, name), "utf8"));
   try {
@@ -225,7 +227,7 @@ async function main() {
     if (!linux) await unlink(lock);
   }
 }
-main().catch((e) => {
+measureJob("franchise-import", main, console.error).catch((e) => {
   console.error(e instanceof Error ? e.message : e);
   process.exitCode = 1;
 });

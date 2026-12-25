@@ -1,6 +1,6 @@
 {
   "name": "fantasy-scout",
-  "version": "0.4.50",
+  "version": "0.4.51",
   "private": true,
   "engines": {
     "node": ">=24.11.0 <25"
@@ -12,7 +12,7 @@
     "franchises:restore": "tsx scripts/import-franchise-data.ts --restore",
     "prebuild": "npm run extension:build",
     "build": "next build --webpack",
-    "postbuild": "tsx scripts/sanitize-standalone-output.ts && npm run khl:build-export",
+    "postbuild": "npm run khl:build-export && tsx scripts/sanitize-standalone-output.ts",
     "khl:build-export": "esbuild scripts/khl-export-child.ts --bundle --platform=node --external:@prisma/client --external:exceljs --outfile=.next/standalone/scripts/khl-export-child.cjs",
     "extension:build": "node scripts/build-browser-extension.mjs",
     "extension:smoke": "npm run extension:build && node scripts/smoke-browser-extension.mjs",

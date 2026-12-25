@@ -1,4 +1,5 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */
+import { measureJob, observeJobDatabase, recordProcessStatement } from "../src/server/job-diagnostics";
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { readFile, writeFile, stat } from "node:fs/promises";
@@ -21,7 +22,8 @@ import { runKhlDailySync } from "../src/server/khl/daily-sync";
 import { refreshKhlOdds } from "../src/server/khl/odds-sync";
 import { importIdentityAudit } from "../src/server/khl/identity-audit";
 import { refreshKhlFantasyCalendar } from "../src/server/khl/fantasy-calendar";
-const db = new PrismaClient();
+const db = observeJobDatabase(new PrismaClient({ log: [{ level: "query", emit: "event" }] }));
+db.$on("query", event => recordProcessStatement(event.duration));
 async function main() {
   const [command, contestId, fromText, toText] = process.argv.slice(2);
   if (command === "status") { console.log(JSON.stringify(await khlResourceStatus(db))); return; }
@@ -106,4 +108,4 @@ async function main() {
     }
   }, job.id));
 }
-main().catch(error => { console.error(error instanceof Error ? error.message : "KHL_RUN_FAILED"); process.exitCode = 1; }).finally(() => db.$disconnect());
+measureJob("khl-runner", main, console.error).catch(error => { console.error(error instanceof Error ? error.message : "KHL_RUN_FAILED"); process.exitCode = 1; }).finally(() => db.$disconnect());

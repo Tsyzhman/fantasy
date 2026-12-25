@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  fixtureNameScore,
+  eligibleFixtureScore, ambiguousFixtureGap, fixtureNameScore,
   fonbetSportNameToFotMobLeagueId,
   hasAtLeastOneCompleteDirectMarket,
   matchFonbetOddsToMatches
@@ -79,5 +79,12 @@ test("inclusive kickoff bounds, invalid timestamps, source order and single use"
     const inside = fixture({ startsAt: new Date(+match.matchDate + offset).toISOString() });
     const outside = fixture({ startsAt: new Date(+match.matchDate + offset + Math.sign(offset)).toISOString(), eventId: "2" });
     assert.deepEqual(matchFonbetOddsToMatches([match, duplicate], [outside, fixture({ startsAt: "bad" }), inside]), [{ match, event: inside }]);
+  }
+});
+
+test("minimum fixture score and ambiguity margin keep their inclusive boundaries", () => {
+  for (const delta of [-Number.EPSILON, 0, Number.EPSILON]) {
+    assert.equal(eligibleFixtureScore(0.52 + delta), delta >= 0);
+    assert.equal(ambiguousFixtureGap(0.08 + delta), delta < 0);
   }
 });

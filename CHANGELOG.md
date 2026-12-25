@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.51 - 2026-12-25
+
+- Read the KHL season table without fetching unselected archives and history. Reuse 5, 10 and 20 game windows from one revision and keep the calendar lazy.
+- Move the entire KHL workbook into a bounded child with cancellation and a short idle timeout.
+- Measure each scheduled job's database calls separately from overlapping process load. Separate football odds download and parsing times.
+
 ## 0.4.50 - 2026-12-25
 
 - Protect the generated browser session in GitHub Actions, retain screenshots only and log out of the QA account after every run. No application changes.

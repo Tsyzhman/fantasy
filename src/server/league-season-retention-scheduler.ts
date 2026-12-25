@@ -1,3 +1,4 @@
+import { measureJob } from "@/server/job-diagnostics";
 import { pruneOldLeagueSeasons } from "@/core_data/league-season-retention";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
@@ -55,7 +56,7 @@ async function runScheduledRetention(state: SchedulerState, scheduledFor: string
   state.running = true;
   try {
     logger.info("Running scheduled league season cleanup.", { scheduledFor });
-    const result = await pruneOldLeagueSeasons(prisma);
+    const result = await measureJob("season-retention", () => pruneOldLeagueSeasons(prisma));
     if (result.skipped) {
       logger.info("Scheduled cleanup skipped.", { reason: result.reason ?? "nothing to do" });
     } else {

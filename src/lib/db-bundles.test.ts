@@ -9,7 +9,7 @@ test("independent production server bundles reuse one database client and query 
   const compiled = ts.transpileModule(readFileSync("src/lib/db.ts", "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
   }).outputText;
-  let clients = 0, listeners = 0;
+  let clients = 0, listeners = 0, observers = 0;
   class DatabaseClient {
     constructor() { clients++; }
     $on() { listeners++; }
@@ -18,6 +18,7 @@ test("independent production server bundles reuse one database client and query 
   const dependency = (id: string) => {
     if (id === "@prisma/client") return { PrismaClient: DatabaseClient };
     if (id === "@/lib/database-url") return { hasDatabaseUrl: () => true, isDatabaseConfigured: () => true };
+    if (id === "@/server/job-diagnostics") return { observeJobDatabase(client: DatabaseClient) { observers++; return client; }, recordProcessStatement() {} };
     if (id === "@/server/runtime-diagnostics") return { recordSqlQuery() {} };
     throw new Error(`Unexpected dependency ${id}`);
   };
@@ -28,5 +29,5 @@ test("independent production server bundles reuse one database client and query 
   };
   const route = load(), instrumentation = load();
   assert.equal(route.prisma, instrumentation.prisma);
-  assert.equal(clients, 1); assert.equal(listeners, 1);
+  assert.equal(clients, 1); assert.equal(listeners, 1); assert.equal(observers, 1);
 });

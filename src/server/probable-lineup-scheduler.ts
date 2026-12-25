@@ -1,4 +1,5 @@
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
+import { measureJob } from "@/server/job-diagnostics";
 import { LineupsNotPublishedError, ProbableLineupParseError } from "@/machete/probable-lineup-parsers";
 import { recordFootballSourceCheck } from "./football-source-health";
 import { prisma } from "@/lib/db";
@@ -219,7 +220,7 @@ function scheduleNextRun(state: SchedulerState) {
   if (!state.started) return;
   const schedule = nextProbableLineupSyncAt(new Date());
   state.timer = setTimeout(async () => {
-    await runProbableLineupSyncNow("SCHEDULED");
+    await measureJob("lineups", () => runProbableLineupSyncNow("SCHEDULED"));
     scheduleNextRun(state);
   }, schedule.delayMs);
   state.timer.unref?.();

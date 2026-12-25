@@ -1,3 +1,4 @@
+import { measureJob } from "@/server/job-diagnostics";
 import { prisma } from "@/lib/db";
 import { fantasySquadLeagueFotMobIds } from "@/lib/leagues/display";
 import { createLogger } from "@/lib/logger";
@@ -86,7 +87,7 @@ async function runSync(state: SchedulerState, triggerKeys: string[]) {
   if (state.running) return false;
   state.running = true;
   try {
-    const result = await syncFonbetFixtureOdds(prisma);
+    const result = await measureJob("football-odds", () => syncFonbetFixtureOdds(prisma));
     logger.info("Fixture odds synchronized.", { triggerKeys, ...result });
     return true;
   } catch (error) {

@@ -1,4 +1,5 @@
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+import { measureJob, observeJobDatabase, recordProcessStatement } from "../src/server/job-diagnostics";
 import { recordSqlQuery, diagnosticSqlWindow, observeHeavyJob } from "../src/server/runtime-diagnostics";
 import { PrismaClient } from "@prisma/client";
 
@@ -22,7 +23,11 @@ async function main() {
   const season = value("--season");
   if (season && !leagueId) throw new Error("--season requires --league-id");
   const prisma = new PrismaClient({ log: [{ level: "query", emit: "event" }] });
-  prisma.$on("query", event => recordSqlQuery(event.query, event.duration));
+  observeJobDatabase(prisma);
+  prisma.$on("query", event => {
+    recordSqlQuery(event.query, event.duration);
+    recordProcessStatement(event.duration);
+  });
   const stop = observeHeavyJob("pool");
   const startedAt = performance.now();
   try {
@@ -46,7 +51,7 @@ async function main() {
 // A stopped worker must not leave an orphan that overlaps its replacement.
 if (process.send) process.once("disconnect", () => process.exit(process.exitCode ?? 0));
 
-void main().catch((error) => {
+void measureJob("pool-child", main, console.error).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

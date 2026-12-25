@@ -1,3 +1,4 @@
+import { measureJob } from "@/server/job-diagnostics";
 import { runIngestionWorkerTick } from "@/core_data/worker";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
@@ -45,7 +46,7 @@ async function runWorkerTick(state: WorkerLoopState) {
 
   state.running = true;
   try {
-    await runIngestionWorkerTick(prisma);
+    await measureJob("ingestion", () => runIngestionWorkerTick(prisma));
   } catch (error) {
     logger.error("In-process run failed.", { error });
   } finally {

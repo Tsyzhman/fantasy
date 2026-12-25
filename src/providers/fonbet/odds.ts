@@ -211,12 +211,15 @@ export class PublicFonbetOddsClient {
     return parseFonbetFixtureOdds(payload, eventId, source);
   }
 
-  async getAllFixtureOdds(): Promise<FonbetFixtureOdds[]> {
-    const { payload, source } = await this.fetchListBase();
-    return parseFonbetListBaseOdds(payload, source);
+  async getAllFixtureOdds(onTiming?: (timing: { fetchMs: number; parseMs: number }) => void): Promise<FonbetFixtureOdds[]> {
+    const start = performance.now();
+    const { payload, source, received } = await this.fetchListBase();
+    const events = parseFonbetListBaseOdds(payload, source);
+    onTiming?.({ fetchMs: Math.round(received - start), parseMs: Math.round(performance.now() - received) });
+    return events;
   }
 
-  private async fetchListBase(): Promise<{ payload: unknown; source: FonbetOddsSource }> {
+  private async fetchListBase(): Promise<{ payload: unknown; source: FonbetOddsSource; received: number }> {
     const url = new URL(`${this.baseUrl}/events/listBase`);
     url.searchParams.set("lang", this.language);
     url.searchParams.set("scopeMarket", String(this.scopeMarket));
@@ -232,11 +235,13 @@ export class PublicFonbetOddsClient {
         throw new Error(`Fonbet listBase request failed with ${response.status} ${response.statusText}.`);
       }
 
-      const payload: unknown = await response.json();
+      const body = await response.text();
+      const received = performance.now();
+      const payload: unknown = JSON.parse(body);
       if (!isRecord(payload)) throw new Error("Fonbet listBase returned a non-object JSON payload.");
 
       return {
-        payload,
+        payload, received,
         source: {
           provider: "FONBET",
           feed: "PUBLIC_LIST_BASE",

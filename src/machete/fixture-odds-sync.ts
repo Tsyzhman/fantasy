@@ -31,8 +31,9 @@ export async function syncFonbetFixtureOdds(
   now = new Date()
 ): Promise<FixtureOddsSyncResult> {
   const started = performance.now();
+  let feed: { fetchMs: number; parseMs: number } | undefined;
   const [events, matches] = await Promise.all([
-    client.getAllFixtureOdds(),
+    client.getAllFixtureOdds(timing => { feed = timing; }),
     prisma.coreMatch.findMany({
       where: {
         leagueId: { in: fantasySquadLeagueFotMobIds.map(BigInt) },
@@ -66,7 +67,7 @@ export async function syncFonbetFixtureOdds(
   }
 
   if (process.env.NODE_ENV === "production") console.info(JSON.stringify({
-    scope: "fixture-odds-timing", loadMs: Math.round(loaded - started), compareMs: Math.round(compared - loaded),
+    scope: "fixture-odds-timing", ...feed, loadMs: Math.round(loaded - started), compareMs: Math.round(compared - loaded),
     writeMs: Math.round(performance.now() - compared), matches: matches.length, events: eligibleEvents.length, stored
   }));
   return {
@@ -78,6 +79,9 @@ export async function syncFonbetFixtureOdds(
     ambiguousOrUnmatched: Math.max(matches.length - matched.length, 0)
   };
 }
+
+export function eligibleFixtureScore(value: number) { return value >= 0.52; }
+export function ambiguousFixtureGap(value: number) { return value < 0.08; }
 
 export function matchFonbetOddsToMatches(matches: MatchCandidate[], events: FonbetFixtureOdds[]) {
   const usedEventIds = new Set<string>();
@@ -101,11 +105,11 @@ export function matchFonbetOddsToMatches(matches: MatchCandidate[], events: Fonb
     const candidates = (byLeague.get(String(match.leagueId)) ?? [])
       .filter(({ event, kickoff }) => Math.abs(kickoff - at) <= kickoffToleranceMs && !usedEventIds.has(event.eventId))
       .map(({ event }) => ({ event, score: fixtureNameScore(match, event) }))
-      .filter((candidate) => candidate.score >= 0.52)
+      .filter((candidate) => eligibleFixtureScore(candidate.score))
       .sort((left, right) => right.score - left.score);
 
     if (candidates.length === 0) continue;
-    if (candidates.length > 1 && candidates[0].score - candidates[1].score < 0.08) continue;
+    if (candidates.length > 1 && ambiguousFixtureGap(candidates[0].score - candidates[1].score)) continue;
     const winner = candidates[0];
     usedEventIds.add(winner.event.eventId);
     result.push({ match, event: winner.event });

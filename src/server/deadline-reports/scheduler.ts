@@ -1,3 +1,4 @@
+import { measureJob } from "@/server/job-diagnostics";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { expireTelegramLinkArtifacts } from "@/server/telegram/link-service";
@@ -82,7 +83,7 @@ export async function runDeadlineReportsNow(trigger: "startup" | "interval" | "m
   }
   state.running = true;
   try {
-    const summary = await runDeadlineTick(prisma, { forcePlan: trigger === "manual" });
+    const summary = await measureJob("deadlines", () => runDeadlineTick(prisma, { forcePlan: trigger === "manual" }));
     if (trigger !== "interval" || state.ticks % 12 === 0 || summary.campaigns.created
       || summary.campaigns.updated || summary.delivering || summary.expired) {
       logger.info("Deadline report tick finished.", { trigger, summary });

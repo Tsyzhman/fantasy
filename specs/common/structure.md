@@ -116,6 +116,8 @@ Shared visual system: `src/app/globals.css`, `src/components/app-header.tsx`, th
 
 ## KHL
 
+`src/server/job-diagnostics.ts` owns the async job context and process interval measurements for schedulers and isolated jobs.
+
 `src/khl/player-pool-wire.ts` handles response-local dictionaries and the initial document for the KHL planner.
 `src/khl/player-windows.ts` describes changes between history windows. `src/components/khl/useKhlPlayerWindow.ts` owns the current read, expiry and cancellation.
 `src/server/khl/export-process.ts` serializes KHL workbook requests. `scripts/khl-export-child.ts` owns the database connection and ExcelJS rendering for each request.

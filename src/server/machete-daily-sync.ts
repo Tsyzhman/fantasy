@@ -1,4 +1,5 @@
 /** @spec spec://common/INFRA-006-continuous-deployment#heavy-jobs */
+import { dailyJob, measureJob } from "@/server/job-diagnostics";
 import { observeHeavyJob } from "./runtime-diagnostics";
 import { leagueKey, loadActiveFantasySourceScopes, upcomingFootballLeagues } from "./fantasy-source-registry";
 import { run_incremental_update } from "@/core_data/ingestion-jobs";
@@ -89,7 +90,7 @@ export async function runDailyStages(stages: readonly DailyStage[]) {
     const cpu = process.cpuUsage();
     const rss = process.memoryUsage.rss();
     try {
-      const result = await run();
+      const result = await measureJob(dailyJob(name), run);
       if (result === false || result === null) throw new Error("Stage did not complete");
     } catch (error) {
       failed.push(name);

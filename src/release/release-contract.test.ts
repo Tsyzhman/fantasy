@@ -112,7 +112,8 @@ test("standalone builds exclude and scrub local state, secrets, and generated QA
   assert.match(nextConfig, /"\.\/\.env\.\*"/);
   assert.match(nextConfig, /"\.\/\.git\/\*\*\/\*"/);
   assert.doesNotMatch(nextConfig, /"\.\/\.next\/\*\*\/\*"/);
-  assert.equal(packageManifest.scripts?.postbuild, "tsx scripts/sanitize-standalone-output.ts");
+  assert.equal(packageManifest.scripts?.postbuild, "npm run khl:build-export && tsx scripts/sanitize-standalone-output.ts");
+  assert.match(packageManifest.scripts?.["khl:build-export"] ?? "", /^esbuild scripts\/khl-export-child\.ts .*--outfile=\.next\/standalone\/scripts\/khl-export-child\.cjs$/);
   assert.match(scrubber, /entry === "\.env" \|\| entry\.startsWith\("\.env\."\)/);
   assert.match(scrubber, /Refusing to remove a path outside standalone output/);
 

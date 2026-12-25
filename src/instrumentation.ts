@@ -22,7 +22,8 @@ export async function register() {
     let exitCode = 1;
     try {
       const { runFantasyModelForecastSyncNow } = await import("./server/fantasy-model-forecast-scheduler");
-      exitCode = await runFantasyModelForecastSyncNow() ? 0 : 1;
+      const { measureJob } = await import("./server/job-diagnostics");
+      exitCode = await measureJob("model-child", () => runFantasyModelForecastSyncNow()) ? 0 : 1;
     } catch (error) {
       console.error("Isolated fantasy model forecast recalculation crashed.", error);
     } finally {

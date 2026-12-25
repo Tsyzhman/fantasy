@@ -156,3 +156,15 @@ function assertApproximately(actual: number | null, expected: number): void {
   assert.ok(actual !== null);
   assert.ok(Math.abs(actual - expected) < 1e-12);
 }
+
+test("feed timing separates the complete body read from parsing and omits the response", async () => {
+  const client = new PublicFonbetOddsClient({
+    fetchImpl: async () => new Response(JSON.stringify(rplPayload))
+  });
+  const samples: { fetchMs: number; parseMs: number }[] = [];
+  const events = await client.getAllFixtureOdds(sample => samples.push(sample));
+  assert.ok(events.length);
+  assert.equal(samples.length, 1);
+  assert.deepEqual(Object.keys(samples[0]).sort(), ["fetchMs", "parseMs"]);
+  assert.ok(samples[0].fetchMs >= 0 && samples[0].parseMs >= 0);
+});

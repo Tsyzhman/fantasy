@@ -1,3 +1,4 @@
+import { measureJob } from "@/server/job-diagnostics";
 import type { PrismaClient } from "@prisma/client";
 import { createLogger } from "@/lib/logger";
 import { telegramBotId, telegramBotToken, telegramLinkEnabled } from "./config";
@@ -146,7 +147,7 @@ export async function runTelegramPollingNow(prismaClient: PrismaClient, trigger:
   if (state.running) return null;
   state.running = true;
   try {
-    const result = await pollTelegramUpdates(prismaClient);
+    const result = await measureJob("telegram", () => pollTelegramUpdates(prismaClient));
     if (result.updates > 0) logger.info("Processed Telegram updates.", { trigger, ...result });
     return result;
   } catch (error) {

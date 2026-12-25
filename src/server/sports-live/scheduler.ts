@@ -1,4 +1,5 @@
 // @spec spec://modules/machete/FEAT-011-sports-live#source
+import { measureJob } from "@/server/job-diagnostics";
 import { SportsRuGraphqlHttpError } from "@/lib/providers/sports-ru-fantasy";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
@@ -14,10 +15,10 @@ export function startSportsLiveScheduler() {
     let delay = 5_000;
     try {
       if (Date.now() >= nextDiscovery) {
-        await registerLinkedProfiles(prisma);
+        await measureJob("live-discovery", () => registerLinkedProfiles(prisma));
         nextDiscovery = Date.now() + 60_000;
       }
-      if (await collectNextProfile(prisma)) delay = 100;
+      if (await measureJob("live-profile", () => collectNextProfile(prisma))) delay = 100;
     } catch (error) {
       if (error instanceof SportsRuGraphqlHttpError && error.status === 429) {
         const value = error.retryAfter ?? "";

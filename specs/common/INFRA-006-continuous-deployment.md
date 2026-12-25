@@ -131,6 +131,16 @@ Retain exactly one completed full PostgreSQL custom-format dump in `/var/backups
 
 ## Verification and observability {#observability}
 
+A completed scheduled job emits one `job-diagnostics` entry. The worker, web schedules,
+isolated model and pool jobs, KHL runner and franchise importer use fixed job names.
+`orm` counts calls in the job's async context including transactional calls and failures.
+`processWindow` describes physical statements, CPU time, RSS, maximum sampled event loop
+delay and concurrency across that process during the job. A short job with no samples
+reports null delay. Intersecting process windows must never be added together.
+Queries, values, exception text and account IDs are excluded. Setting
+`FANTASY_JOB_DIAGNOSTICS=false` disables the job instrumentation on startup and leaves the
+existing process diagnostics in place.
+
 Hourly storage monitoring follows the current release through `fantasy-storage-report.timer`. It records host space, latest backup size, memory, restarts, bounded table and duplicate-index counters, and aggregate queue progress in the existing rotating journal. A sample runs as deploy with a 45-second limit and read-only database access. It does not publish identities, change PostgreSQL configuration or delete files. The promoter updates the verified backup script only where the operator already installed the backup service. Scheduling and backup destinations remain operator-owned.
 
 

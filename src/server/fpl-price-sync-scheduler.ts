@@ -1,4 +1,5 @@
 /** @spec spec://common/structure#root */
+import { measureJob } from "@/server/job-diagnostics";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { FplPublicClient } from "@/lib/providers/fpl";
@@ -76,7 +77,7 @@ function scheduleNextFplPriceSync(state: SchedulerState) {
   if (!state.started) return;
   const schedule = nextFplPriceSyncAt(new Date());
   state.timer = setTimeout(async () => {
-    await runFplPriceSyncNow("SCHEDULED");
+    await measureJob("fpl", () => runFplPriceSyncNow("SCHEDULED"));
     scheduleNextFplPriceSync(state);
   }, schedule.delayMs);
   state.timer.unref?.();
