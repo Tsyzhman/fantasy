@@ -71,7 +71,7 @@ test("saved player filters keep the surviving criteria when retired criteria are
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#retired-projections */
 test("planner and shared history no longer load adaptation models, features, shots or breakdown caches", () => {
-  const planner = ["squad_planner.ts", "squad-team-strength.ts", "squad-projection.ts"]
+  const planner = ["squad_planner.ts", "squad-price-roster.ts", "squad-team-strength.ts", "squad-projection.ts"]
     .map(file => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
   const history = readFileSync(new URL("./shared_read_model.ts", import.meta.url), "utf8");
   assert.doesNotMatch(planner, /formula_adaptations|FormulaAdaptation|formulaAdaptation/);

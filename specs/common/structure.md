@@ -19,6 +19,8 @@ Under `spec://modules/franchises/FEAT-005-franchise-analytics#data`, `scripts/fr
 
 ## Sports trends и Telegram deadline
 
+Sports.ru price membership, base cards and bounded load-order cache: `src/machete/squad-price-roster.ts` under `spec://modules/machete/FEAT-001-global-ranking-strategy#contracts`.
+
 Sports.ru club limits and cached Squad rule reads: `src/machete/sports_ru_team_limits.ts`, `src/machete/squad_planner.ts`; ownership `spec://modules/machete/FEAT-001-global-ranking-strategy#club-limits`. Import defaults and current-season contest migrations share the explicit league-ID matrix.
 
 Player identity letter folding: `src/machete/player-identity.ts`; Sports.ru mapping, FPL full-name/position matching and FPL price-backed virtual roster reads share `spec://modules/machete/FEAT-001-global-ranking-strategy#player-identity`. Shared FotMob memberships and starter flags are not written by FPL availability reads.
