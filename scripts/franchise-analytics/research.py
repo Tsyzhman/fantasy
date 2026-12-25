@@ -2,6 +2,7 @@
 import os
 os.environ['OMP_NUM_THREADS']='1'
 os.environ['OPENBLAS_NUM_THREADS']='1'
+import threading
 import sys,pathlib,json,gzip,hashlib,time,urllib.request,urllib.parse,subprocess,re,concurrent.futures,shlex,datetime
 from bs4 import BeautifulSoup
 from database import postgres_environment
@@ -17,12 +18,23 @@ LEAGUES={'rfpl_2026':63,'portugal_2026':61,'eredivisie_2026':57,'championship_20
 def save(name,data):
  write_cache(ROOT/name,json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
 _requests = {}
+_counters = {}
+_counters_lock = threading.Lock()
+_inflight = {}
+
+def record_fetch(group, kind, started):
+ with _counters_lock:
+  item = _counters.setdefault(group, dict(cache=0, network=0, shared=0, failed=0, total_ms=0))
+  item[kind] += 1
+  item['total_ms'] += round((time.monotonic() - started) * 1000)
+
 def remember(key, when, size, body):
  _requests[key]=(when,size)
  return body
 
 def save_acquisition():
  if not _requests:raise ValueError("No current H2H evidence")
+ print(json.dumps({'scope':'franchise-acquisition','groups':_counters}),flush=True)
  times=[v[0] for v in _requests.values()]
  save('source/acquisition.json',{'from':min(times),'to':max(times),'cached_requests':len(times),
       'unique_urls':len(_requests),'http_bytes':sum(v[1] for v in _requests.values())})
@@ -32,11 +44,37 @@ def get(url,params=None):
  if params:url+=('?' if '?' not in url else '&')+urllib.parse.urlencode(params)
  parsed=urllib.parse.urlsplit(url)
  if parsed.scheme!='https' or parsed.hostname!='fantasy-h2h.ru' or parsed.username or parsed.password:raise ValueError('Unexpected H2H URL')
- key=hashlib.sha256(url.encode()).hexdigest();p=CACHE/(key+'.json.gz')
+ key=hashlib.sha256(url.encode()).hexdigest()
+ group = next((name for name in ('franchise','team','league','user','tournament','match','player','profile','ajax') if name in parsed.path.lower()),'other')
+ started = time.monotonic()
+ with _counters_lock:
+  future = _inflight.get(key)
+  owner = future is None
+  if owner:
+   future = _inflight[key] = concurrent.futures.Future()
+ if not owner:
+  record_fetch(group, 'shared', started)
+  return future.result()
+ try:
+  result = _read_source(url,params,key,group,started)
+  future.set_result(result)
+  return result
+ except BaseException as exc:
+  record_fetch(group, 'failed', started)
+  future.set_exception(exc)
+  raise
+ finally:
+  with _counters_lock:
+   _inflight.pop(key,None)
+
+def _read_source(url,params,key,group,started):
+ p=CACHE/(key+'.json.gz')
  if p.exists() and (os.environ.get('FRANCHISE_USE_CACHE')=='1' or time.time()-p.stat().st_mtime<1800 or RESUME_AFTER is not None):
   try:
    cached=json.loads(gzip.decompress(p.read_bytes()))
-   if os.environ.get('FRANCHISE_USE_CACHE')=='1' or time.time()-p.stat().st_mtime<1800 or acquired_since(cached.get('fetchedAt'),RESUME_AFTER):return remember(key,cached['fetchedAt'],p.stat().st_size,cached['body'])
+   if os.environ.get('FRANCHISE_USE_CACHE')=='1' or time.time()-p.stat().st_mtime<1800 or acquired_since(cached.get('fetchedAt'),RESUME_AFTER):
+    record_fetch(group, 'cache', started)
+    return remember(key,cached['fetchedAt'],p.stat().st_size,cached['body'])
   except (OSError,ValueError,EOFError):p.unlink(missing_ok=True)
  for i in range(5):
   try:
@@ -54,6 +92,7 @@ def get(url,params=None):
    when=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
    data=gzip.compress(json.dumps({'url':url,'fetchedAt':when,'body':b},ensure_ascii=False).encode(),compresslevel=6)
    write_cache(p,data)
+   record_fetch(group, 'network', started)
    return remember(key,when,len(data),b)
   except Exception:
    if i==4:raise

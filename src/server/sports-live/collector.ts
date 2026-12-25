@@ -1,6 +1,6 @@
 // @spec spec://modules/machete/FEAT-011-sports-live#source
 import { randomUUID } from "node:crypto";
-import type { PrismaClient, SportsLiveCohort } from "@prisma/client";
+import { Prisma, type PrismaClient, type SportsLiveCohort } from "@prisma/client";
 import { SportsRuGraphqlHttpError } from "@/lib/providers/sports-ru-fantasy";
 import { createLogger } from "@/lib/logger";
 import { neighbourTarget, neighbours, query, readBatch, readTeams, selectRounds, type Team } from "./provider";
@@ -58,12 +58,7 @@ async function collectLineups(db: PrismaClient, cohort: SportsLiveCohort, finish
       ...scope, squadId: data.id, observedAt: now, final: finished && data.officialPoints != null, data
     }));
     if (!rows.length) continue;
-    await db.$transaction([
-      db.sportsLiveLineup.createMany({ data: rows, skipDuplicates: true }),
-      ...rows.map(({ data, final, squadId: id }) => db.sportsLiveLineup.updateMany({
-        where: { ...scope, squadId: id, final: false, observedAt: { lt: now } }, data: { data, final, observedAt: now }
-      }))
-    ]);
+    await saveLiveLineups(db, rows);
   }
   if (!finished) return;
   const count = await db.sportsLiveLineup.count({ where: { ...scope, squadId: { in: ids }, final: true } });
@@ -152,4 +147,28 @@ export async function collectNextProfile(db: PrismaClient, now = new Date()) {
     await db.sportsLiveProfile.updateMany({ where: { id, lease }, data: { lease: null, lastErrorAt: failed ? now : null, dueAt: new Date(Date.now() + delay) } });
   }
   return true;
+}
+
+/** A single atomic statement per provider batch. A verified final row is immutable.
+ * @spec spec://modules/machete/FEAT-011-sports-live#data */
+export async function saveLiveLineups(db: PrismaClient, rows: {
+  seasonId: string; tourId: string; squadId: string; observedAt: Date; final: boolean; data: RoundSquad
+}[]) {
+  // A repeated provider ID can otherwise hit the same conflict target twice.
+  const unique = new Map<string, typeof rows[number]>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.seasonId, row.tourId, row.squadId]);
+    if (!unique.has(key)) unique.set(key, row);
+  }
+  if (!unique.size) return;
+  const values = [...unique.values()].map(row => Prisma.sql`(
+    ${row.seasonId}, ${row.tourId}, ${row.squadId}, ${row.observedAt.toISOString()}::timestamp, ${row.final}, ${JSON.stringify(row.data)}::jsonb
+  )`);
+  await db.$executeRaw`
+    INSERT INTO sports_live_lineups AS current_row ("seasonId", "tourId", "squadId", "observedAt", final, data)
+    VALUES ${Prisma.join(values)}
+    ON CONFLICT ("seasonId", "tourId", "squadId") DO UPDATE SET
+      "observedAt" = excluded."observedAt", final = excluded.final,
+      data = CASE WHEN current_row.data = excluded.data THEN current_row.data ELSE excluded.data END
+    WHERE NOT current_row.final AND current_row."observedAt" < excluded."observedAt"`;
 }

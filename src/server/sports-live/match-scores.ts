@@ -1,4 +1,5 @@
 // @spec spec://modules/machete/FEAT-011-sports-live#data
+import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "@prisma/client";
 import { multiplier, roundPoints, type RoundSquad } from "./impact";
 import { query } from "./provider";
@@ -18,7 +19,7 @@ export async function collectMatchScores(db: PrismaClient, seasonId: string, tou
   const claimed = await db.sportsLiveRoundScore.updateMany({ where: { ...key, observedAt: { lte: new Date(+now - 60_000) },
     OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] }, data: { leaseUntil } });
   if (!claimed.count) return;
-  const matches = (existing?.matches ?? {}) as MatchScores;
+  const matches = { ...((existing?.matches ?? {}) as MatchScores) };
   const calendar = await query<{ tour: { id: string; season: { id: string }; matches: Match[] } }>(
     `tour(id:${JSON.stringify(tourId)}){id season{id} matches{id scheduledAt matchStatus}}`);
   if (calendar.tour?.season.id !== seasonId || calendar.tour.id !== tourId) throw new Error("Unmatched Sports Live tour");
@@ -43,7 +44,9 @@ export async function collectMatchScores(db: PrismaClient, seasonId: string, tou
       if (Object.values(players).some(p => p.played)) matches[match.id] = { closed: match.matchStatus === "CLOSED", players };
     }
   }
-  await db.sportsLiveRoundScore.updateMany({ where: { ...key, leaseUntil }, data: { matches, observedAt: now, leaseUntil: null } });
+  await db.sportsLiveRoundScore.updateMany({ where: { ...key, leaseUntil }, data: {
+    ...(isDeepStrictEqual(existing?.matches, matches) ? {} : { matches }), observedAt: now, leaseUntil: null
+  } });
 }
 
 export function sumMatchScores(matches: MatchScores) {

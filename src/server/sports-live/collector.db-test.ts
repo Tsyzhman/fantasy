@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { PrismaClient } from "@prisma/client";
-import { registerLinkedProfiles, collectNextProfile } from "./collector";
+import { registerLinkedProfiles, collectNextProfile, saveLiveLineups } from "./collector";
 import { readSportsLive } from "./report";
 
 const url = process.env.DATABASE_URL && new URL(process.env.DATABASE_URL);
@@ -117,6 +117,32 @@ test("persist overlapping neighbours, share match scores, resolve ownership by s
     await db.sportsLiveProfile.deleteMany({where:{id:{in:profiles}}});
     await db.user.deleteMany({where:{email:{in:profiles.map(id=>id+"@example.invalid")}}});
     await db.coreLeague.deleteMany({where:{id:leagueId}});
+    await db.$disconnect();
+  }
+});
+
+// @spec spec://modules/machete/FEAT-011-sports-live#data
+test("live batch deduplicates IDs, advances checks and refuses stale or post-final corrections", { skip: !isolated }, async () => {
+  const db = new PrismaClient();
+  const key = { seasonId: randomUUID(), tourId: "1", squadId: "2" };
+  const sibling = { ...key, tourId: "2" };
+  const row = { ...key, data: { id: "2", points: 10 } as Parameters<typeof saveLiveLineups>[1][number]["data"],
+    observedAt: new Date(5000), final: false };
+  const read = () => db.sportsLiveLineup.findUniqueOrThrow({ where: { seasonId_tourId_squadId: key } });
+  try {
+    await saveLiveLineups(db, [row, row, { ...row, ...sibling }]);
+    assert.equal(await db.sportsLiveLineup.count({ where: { seasonId: key.seasonId } }), 2);
+    await saveLiveLineups(db, [{ ...row, observedAt: new Date(6000) }]);
+    assert.equal(+(await read()).observedAt, 6000);
+    await saveLiveLineups(db, [{ ...row, final: true }]);
+    assert.equal((await read()).final, false);
+    await saveLiveLineups(db, [{ ...row, final: true, observedAt: new Date(7000), data: { ...row.data, points: 12 } }]);
+    await saveLiveLineups(db, [{ ...row, observedAt: new Date(8000) }]);
+    assert.deepEqual((await read()).data, { id: "2", points: 12 });
+    assert.equal(+(await read()).observedAt, 7000);
+    assert.deepEqual((await db.sportsLiveLineup.findUniqueOrThrow({ where: { seasonId_tourId_squadId: sibling } })).data, row.data);
+  } finally {
+    await db.sportsLiveLineup.deleteMany({ where: { seasonId: key.seasonId } });
     await db.$disconnect();
   }
 });
