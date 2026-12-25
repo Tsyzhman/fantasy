@@ -33,6 +33,19 @@ The replay compares successive publications within the same contest and settings
 
 Compare disk readings in bytes on the same filesystem. Capacity for a restore includes the decompressed database, indexes, WAL and temporary space. Check the target filesystem, available bytes, inodes and the size of the most recent database before starting. During a test, compare the free space to the pre-test sample. Stop the isolated verifier if reserve is at risk. Capture the disposable container and anonymous volume IDs. Check that both disappeared and that free space returned after cleanup. Keep unrelated volumes, release images and all backup files intact.
 
+## Verified backup
+
+Install `scripts/verify-restored-data.sql` alongside `scripts/verified-production-backup.sh`. A copy in the current release under `scripts/` is also supported. The verifier refuses to start without the integrity checks. Run the capacity probe as the backup service account.
+
+```sh
+bash scripts/verified-production-backup.sh --check-space
+python3 -B scripts/verified-production-backup.test.py
+```
+
+The read-only probe prints KiB and exits before acquiring locks or creating a dump. The local tests use a temporary directory and stub Docker. The initial estimate includes one source database for the compressed archive, twice its size plus 1 GiB for the restore, and a reserve of 10% or 5 GiB, whichever is larger. Free space is sampled every five seconds during the dump and restore. Concurrent writers can still exhaust space between samples.
+
+A failed capacity, restore or integrity check exits with nonzero status. The exit handler removes the current partial file and its isolated verifier with anonymous volumes. Existing snapshots are preserved. After a host crash or forced termination, inspect the backup verifier label and temporary files before another run.
+
 ## Isolated restore
 
 Use only the disconnected verifier after restoring an existing dump. Execute the following against that verifier before disposing of it.

@@ -117,6 +117,8 @@ An explicit current-run prestaged transport mode may wait for the same artifact 
 
 ## Rollout and recovery {#recovery}
 
+The verified backup job estimates dump and restore space before creating a partial file and monitors the backup and verifier filesystems during the run. Reserve at least 5 GiB and 10% on each. A failed capacity check or invalid restored player set, catalog identity or complete lineup fails the job before promotion. Retain the previous verified dump. `--check-space` performs only the initial read-only estimate.
+
 After restoring the dump on an isolated verifier, use `scripts/verify-restored-data.sql` to check READY counts and player IDs, the aggregate digest, unique catalog identities, completed lineups, trend entries and forecasts. A restore on the same host verifies the dump. Independent recovery requires a separate backup location and evidence from that location.
 
 The host runs `fantasy-temp-clean.timer` daily at 06:35 Europe/Moscow. Under the deployment lock, `scripts/clean-production-temp.py` removes only exact Fantasy Scout image and source upload archives in `/tmp` owned by the deployment user. Both the release and the unchanged regular file must be at least 48 hours old. Retained releases, hard links, symbolic links, busy files, partial transfers, database storage, backups, user uploads and other projects remain untouched. Preview is the default, deletion requires `--apply`. A busy promotion takes priority.
