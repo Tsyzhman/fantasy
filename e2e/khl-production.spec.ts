@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expectSquadPoolReady } from "./squad-readiness";
 
 // @spec spec://modules/khl/FEAT-012-khl-squad#layout
 test.beforeEach(async ({ page }) => {
@@ -75,4 +76,5 @@ test('UCL shows all five Sports.ru clubs even without FotMob squad coverage', as
   const pool=page.getByTestId('player-pool-table').or(page.getByTestId('player-pool-mobile')).filter({visible:true});
   await expect(pool.getByRole('button',{name:/^(Add|Cannot add|Remove|Добавить|Нельзя добавить|Убрать) /}).first()).toBeVisible();
  }
+ await expectSquadPoolReady(page);
 });

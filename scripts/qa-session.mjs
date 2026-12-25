@@ -13,12 +13,27 @@ export function qaSessionToken(data) {
   return matches[0].value;
 }
 
-export async function endQaSession(token, request = fetch) {
-  const response = await request(origin + "/api/auth/logout", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
-    headers: { cookie: "fantasy_session=" + token, origin, "user-agent": "fantasy-production-browser-smoke/logout" }
-  });
-  if (!response.ok || (await response.json()).ok !== true) throw new Error("QA logout failed");
+// The server removes only this token with deleteMany, so a lost reply is
+// safe to retry. Never log the fetch error or forward the cookie on redirects.
+export async function endQaSession(token, request = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  for (const delay of [0, 500, 2_000]) {
+    if (delay) await wait(delay);
+    try {
+      const response = await request(origin + "/api/auth/logout", {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
+        headers: { cookie: "fantasy_session=" + token, origin, "user-agent": "fantasy-production-browser-smoke/logout" }
+      });
+      if (response.ok) {
+        if ((await response.json()).ok === true) return;
+        break;
+      }
+      await response.body?.cancel();
+      if (![408, 500, 502, 503, 504].includes(response.status)) break;
+    } catch {
+      // A transport failure can also occur while reading the response body.
+    }
+  }
+  throw new Error("QA logout failed");
 }
 
 async function main(mode) {

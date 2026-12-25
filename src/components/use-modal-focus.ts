@@ -6,7 +6,7 @@ import { useEffect, useRef, type RefObject } from "react";
 type ModalFocusOptions = {
   open: boolean;
   onClose: () => void;
-  initialFocusRef?: RefObject<HTMLElement>;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   returnFocus?: (previous: HTMLElement | null) => HTMLElement | null;
 };
 

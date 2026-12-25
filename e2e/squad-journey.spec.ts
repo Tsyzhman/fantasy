@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectAutoPickEnabled } from "./squad-readiness";
+import { expectAutoPickEnabled, expectSquadPoolReady } from "./squad-readiness";
 
 type PlayerPoolPayload = {
   players?: Array<{
@@ -39,6 +39,7 @@ test("search a forecast, auto-pick the current squad, and save it", async ({ pag
   );
   expect(forecastPlayer, "The production pool must contain a player with a forecast.").toBeTruthy();
   if (!forecastPlayer) return;
+  await expectSquadPoolReady(page);
 
   const playerSearch = new URLSearchParams({
     leagueId,
@@ -64,4 +65,5 @@ test("search a forecast, auto-pick the current squad, and save it", async ({ pag
     timeout: 30_000
   });
   expect(new URL(page.url()).searchParams.get("squadId")).toBeTruthy();
+  await expectSquadPoolReady(page);
 });

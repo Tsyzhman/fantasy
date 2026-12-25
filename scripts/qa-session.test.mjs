@@ -21,5 +21,33 @@ test("logout stays on the production origin and requires a confirmed result", as
     return Response.json({ ok: true });
   });
   await assert.rejects(endQaSession(sample.value, async () => Response.json({ ok: false })), /logout failed/);
-  await assert.rejects(endQaSession(sample.value, async () => new Response(null, { status: 500 })), /logout failed/);
+  await assert.rejects(endQaSession(sample.value, async () => new Response(null, { status: 500 }), async () => {}), /logout failed/);
+});
+
+test("session cleanup retries only transient failures with a new timeout on the same origin", async () => {
+  const delays = [], attempts = [];
+  await endQaSession(sample.value, async (url, options) => {
+    attempts.push({ url, options });
+    if (attempts.length === 1) throw Error("fetch timeout");
+    if (attempts.length === 2) return new Response(null, { status: 502 });
+    return Response.json({ ok: true });
+  }, async ms => delays.push(ms));
+  assert.deepEqual(delays, [500, 2000]);
+  assert.equal(new Set(attempts.map(a => a.options.signal)).size, 3);
+  assert.ok(attempts.every(a => a.url === "https://fantasy.tsyzhman.ru/api/auth/logout" && a.options.redirect === "error"));
+  let calls = 0;
+  await assert.rejects(endQaSession(sample.value, async () => {
+    calls++;
+    return new Response(null, { status: 403 });
+  }, async () => {}), /QA logout failed/);
+  assert.equal(calls, 1);
+});
+
+test("persistent transport failure is bounded and does not expose its original message", async () => {
+  let calls = 0;
+  await assert.rejects(endQaSession(sample.value, async () => {
+    calls++;
+    throw Error(sample.value);
+  }, async () => {}), { message: "QA logout failed" });
+  assert.equal(calls, 3);
 });

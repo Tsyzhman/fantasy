@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.56 - 2026-12-25
+
+- Move React, React DOM and their TypeScript definitions to 19.3. Keep the existing keyboard focus behavior when an input has not mounted yet.
+- Wait for squad data and visible photos before leaving the production browser checks. Retry the dedicated QA logout on transient transport failures.
+
 ## 0.4.55 - 2026-12-25
 
 - Group KHL match statistics by identical source maps. Send the selected averages in columns with explicit coverage. Preserve unknown blocked shots across all three windows.
