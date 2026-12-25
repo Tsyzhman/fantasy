@@ -46,6 +46,46 @@ SELECT 'queue',count(*),count(DISTINCT (league_id,season,team_id)),count(*) FILT
   min(requested_at) FROM fantasy_player_pool_refresh_requests;
 SELECT 'protocols',count(*),count(*) FILTER(WHERE "completedAt" < (now() AT TIME ZONE 'UTC')-interval '7 days')
 FROM khl_provider_checkpoints WHERE provider='KHL_PROTOCOL' AND "jobType"='MATCH';
+-- Bounded index samples include unchanged and non-unique objects outside the
+-- largest tables. Join by OID on this server and split intervals at a reset.
+WITH indexes AS (
+  SELECT i.indexrelid AS id, i.indisunique, s.idx_scan, pg_relation_size(i.indexrelid) AS bytes,
+    row_number() over (ORDER BY i.indexrelid) AS n
+  FROM pg_index i JOIN pg_stat_user_indexes s ON i.indexrelid=s.indexrelid
+  WHERE s.schemaname='public' AND i.indisvalid AND i.indisready
+)
+SELECT 'indexes', (n-1)/32, count(*), count(*) FILTER(WHERE idx_scan=0 AND NOT indisunique),
+  sum(bytes) FILTER(WHERE idx_scan=0 AND NOT indisunique),
+  string_agg(concat_ws(',',id,idx_scan,bytes), ' ' ORDER BY id)
+FROM indexes GROUP BY (n-1)/32 ORDER BY 2;
+SELECT 'io',backend_type,object,sum(reads),sum(writes),sum(extends),sum(hits),sum(evictions),min(stats_reset)
+FROM pg_stat_io GROUP BY backend_type,object ORDER BY 2,3;
+SELECT 'wal',wal_bytes,wal_records,wal_fpi,stats_reset FROM pg_stat_wal;
+SELECT 'profiles',count(*),count(c."completedAt"),min(c."completedAt"),max(c."completedAt"),
+  count(*) FILTER(WHERE c."completedAt" IS NULL OR c."completedAt" <= (now() AT TIME ZONE 'UTC')-interval '48 hours'),
+  count(*) FILTER(WHERE c.cursor->>'error' IS NOT NULL)
+FROM khl_fantasy_players p LEFT JOIN khl_provider_checkpoints c
+ ON c.provider='SPORTS_RU_STATS' AND c."jobType"='PLAYER' AND c.scope=p.id WHERE p.active;
+WITH finals AS (
+  SELECT e."externalId",m."startsAt",c."completedAt",c.cursor->>'error' IS NOT NULL AS failed
+  FROM khl_external_entity_maps e JOIN khl_matches m ON m.id=e."matchId"
+  JOIN khl_contests t ON t."seasonId"=m."seasonId"
+  LEFT JOIN khl_provider_checkpoints c ON c.provider='KHL_PROTOCOL' AND c."jobType"='MATCH'
+    AND c.scope=t.id||':'||e."externalId"
+  WHERE e.provider='KHL' AND e."entityType"='match' AND m.status='FINAL' AND m."startsAt"<=now() AT TIME ZONE 'UTC'
+)
+SELECT 'finals',count(*), count(*) FILTER(WHERE "completedAt" IS NULL),
+  count(*) FILTER(WHERE failed),min("completedAt"),max("completedAt"),
+  count(*) FILTER(WHERE "completedAt" <= (now() AT TIME ZONE 'UTC')-interval '7 days')
+FROM finals;
+SELECT 'franchise',season,squads,generated_at,version,pg_column_size(payload) FROM franchise_analytics_snapshots
+  ORDER BY generated_at DESC LIMIT 3;
+SELECT 'deadlines',status,count(*),
+  count(*) FILTER(WHERE status='QUEUED' AND greatest(due_at,next_attempt_at)<(now() AT TIME ZONE 'UTC')-interval '5 minutes'),
+  max(updated_at)
+FROM deadline_stage_jobs GROUP BY status ORDER BY status;
+SELECT 'outbox',coalesce(state,'ALL'),count(*),count(*)-count(DISTINCT(user_id,campaign_id,report_kind,part_number)),max(updated_at)
+FROM telegram_outbox GROUP BY GROUPING SETS ((state),()) ORDER BY state;
 ROLLBACK;
 SQL
 docker ps -a --filter label=purpose=fs-isolated-test --format '{{.ID}}' | awk 'END {print "isolated_test_containers=" NR}'

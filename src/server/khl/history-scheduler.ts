@@ -16,6 +16,26 @@ export function historyProfileRetryState(cursor: { error?: string; quarantined?:
   return completedAt && now.getTime() - completedAt.getTime() < 50 * 60000 ? 'WAIT' : 'DUE';
 }
 
+/** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations
+ * Checkpoints are the durable cursor. When a club plays again before the
+ * backlog clears, reserve every fifth slot for the oldest overdue card.
+ * Never reinsert a card already served in the same batch.
+ */
+export function orderHistoryProfiles<T>(rows: { player: T; urgent: boolean; checkedAt: number }[], now: number) {
+  const oldest = rows.filter(row => row.checkedAt <= now - 48 * 3_600_000)
+    .sort((a, b) => a.checkedAt - b.checkedAt);
+  const primary = rows.slice().sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.checkedAt - b.checkedAt);
+  const selected = new Set<typeof rows[number]>();
+  let regular = 0, reserved = 0;
+  while (selected.size < Math.min(rows.length, 20)) {
+    while (selected.has(primary[regular])) regular++;
+    while (reserved < oldest.length && selected.has(oldest[reserved])) reserved++;
+    const useOldest = selected.size % 5 === 4 && reserved < oldest.length;
+    selected.add(useOldest ? oldest[reserved++] : primary[regular++]);
+  }
+  return [...selected].map(row => row.player);
+}
+
 export async function refreshKhlHistory(db: PrismaClient, contestId: string, refreshSince?: Date, deadline = Infinity) {
   const contest = await db.khlContest.findUniqueOrThrow({ where: { id: contestId }, include: { season: true } });
   const job = await enqueueKhl(db, "SPORTS_RU_STATS", contestId, "HISTORY");
@@ -35,32 +55,39 @@ export async function refreshKhlHistory(db: PrismaClient, contestId: string, ref
     const coverage = new Map(checkpoints.map(c => [c.scope, c.cursor as { played?: number; dnp?: number; quarantined?: string[]; error?: string }]));
     const teamMaps = await db.khlExternalEntityMap.findMany({ where: { provider: "KHL", entityType: "team", providerScope: "global", externalId: { in: hockeyTeamLinks.map(t => t[1]) } } });
     const finished = await db.khlMatch.findMany({ where: { seasonId: contest.seasonId, status: "FINAL" }, orderBy: { startsAt: "desc" }, take: 1000 });
+    // The calendar is ordered newest first. Resolve each club once per job.
+    const finalByTeam = new Map<string, typeof finished[number]>();
+    for (const match of finished) {
+      if (!finalByTeam.has(match.homeId)) finalByTeam.set(match.homeId, match);
+      if (!finalByTeam.has(match.awayId)) finalByTeam.set(match.awayId, match);
+    }
+    const finalByClub = new Map(hockeyTeamLinks.map(([clubId, officialId]) => {
+      const team = teamMaps.find(m => m.externalId === officialId)?.teamId;
+      return [String(clubId), team ? finalByTeam.get(team) : undefined] as const;
+    }));
     const latestFinal = (clubId: string) => {
-      const officialId = hockeyTeamLinks.find(t => t[0] === clubId)?.[1];
-      const teamId = teamMaps.find(t => t.externalId === officialId)?.teamId;
-      const match = finished.find(m => m.homeId === teamId || m.awayId === teamId);
+      const match = finalByClub.get(clubId);
       return match ? `${match.id}:${match.revision}` : null;
     };
-    const due = pool.filter(p => {
-      const c = checkMap.get(p.id), cursor = c?.cursor as { priceRevision?: number; latestFinal?: string | null; quarantined?: string[]; matchingVersion?: number; error?: string } | undefined;
+    const due = pool.flatMap(p => {
+      const c = checkMap.get(p.id), cursor = c?.cursor as { identityVersion?: number; priceRevision?: number; latestFinal?: string | null; quarantined?: string[]; matchingVersion?: number; error?: string } | undefined;
       const retry = historyProfileRetryState(cursor, c?.completedAt, now);
-      if (retry === 'WAIT') return false;
+      if (retry === 'WAIT') return [];
       const historicalRetry = cursor?.matchingVersion !== 1 && cursor?.quarantined?.some(q => /^\d{4}-\d{2}-\d{2}:/.test(q));
-      const recentMatch = finished.find(m => `${m.id}:${m.revision}` === latestFinal(p.clubId));
+      const recentMatch = finalByClub.get(p.clubId);
       const correctionDue = recentMatch && c && [4, 26, 74].some(hours => {
         const boundary = recentMatch.startsAt.getTime() + hours * 3600000;
         return boundary <= now.getTime() && c.completedAt.getTime() < boundary;
       });
-      return !c || retry === 'DUE' || historicalRetry || correctionDue || (refreshSince && c.completedAt < refreshSince) || (c.cursor as { identityVersion?: number }).identityVersion !== 2 || cursor?.priceRevision !== p.priceRevision || cursor?.latestFinal !== latestFinal(p.clubId) || now.getTime() - c.completedAt.getTime() > 86400000;
-    }).sort((a, b) => {
-      const priority = (id: string, clubId: string) => {
-        const c = checkMap.get(id);
-        return !c || (c.cursor as { latestFinal?: string | null }).latestFinal !== latestFinal(clubId) ? 0 : c.completedAt.getTime();
-      };
-      return priority(a.id, a.clubId) - priority(b.id, b.clubId);
+      const urgent = !c || cursor?.latestFinal !== latestFinal(p.clubId);
+      const checkedAt = c?.completedAt.getTime() ?? 0;
+      const needsUpdate = urgent || retry === 'DUE' || historicalRetry || correctionDue
+        || (refreshSince && checkedAt < refreshSince.getTime()) || cursor?.identityVersion !== 2
+        || cursor?.priceRevision !== p.priceRevision || now.getTime() - checkedAt > 86400000;
+      return needsUpdate ? [{ player: p, urgent, checkedAt }] : [];
     });
     let imported = 0, changed = 0, processed = 0;
-    for (const player of due.slice(0, 20)) {
+    for (const player of orderHistoryProfiles(due, now.getTime())) {
       if (Date.now() >= deadline) break;
       if (signal.aborted) throw new Error("LEASE_LOST");
       processed++;

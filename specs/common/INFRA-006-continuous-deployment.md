@@ -133,6 +133,8 @@ Retain exactly one completed full PostgreSQL custom-format dump in `/var/backups
 
 ## Verification and observability {#observability}
 
+The hourly read-only report tracks every valid ready public index by OID, scan count and size in groups of 32. Record cluster I/O and WAL counters with reset timestamps. Include active KHL profile age, current match checkpoint coverage, the latest franchise publication, overdue deadline stages and duplicate delivery key counts. Do not retain user IDs, SQL text, external response bodies or notification content in monitoring output.
+
 A completed scheduled job emits one `job-diagnostics` entry. The worker, web schedules,
 isolated model and pool jobs, KHL runner and franchise importer use fixed job names.
 `orm` counts calls in the job's async context including transactional calls and failures.
