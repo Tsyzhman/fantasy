@@ -94,14 +94,29 @@ test("squad controls stay usable without page-level horizontal clipping", async 
 
   }
 
-  if (testInfo.project.name !== "desktop-chromium") {
-    const tipsTab = page.getByRole("radio", { name: /Tips/i });
-    await expect(tipsTab).toBeVisible();
-    await tipsTab.click();
+  // Check the winter-break state on the original league and still require
+  // a complete, fresh market table on one of the in-season competitions.
+  const bookmakerFavorites = page.locator('section[aria-label="Bookmaker favorites"]');
+  for (const leagueId of [productionSmokeLeagueId, "48", "61", "55"]) {
+    if (leagueId !== productionSmokeLeagueId) {
+      await page.goto(`/machete/squad?leagueId=${leagueId}`);
+      await expect(page.locator("[data-fantasy-squad-planner]")).toHaveAttribute("data-league-id", leagueId);
+      await expectAutoPickEnabled(page, autoPickButton, testInfo);
+    }
+    if (testInfo.project.name !== "desktop-chromium") {
+      const tipsTab = page.getByRole("radio", { name: /Tips/i });
+      await expect(tipsTab).toBeVisible();
+      await tipsTab.click();
+    }
+    await expect(bookmakerFavorites).toBeVisible();
+    const noLines = bookmakerFavorites.getByRole("status");
+    if (!(await noLines.isVisible())) break;
+    await expect(noLines).toHaveText("No fresh complete bookmaker lines for this round.");
+    await expect(bookmakerFavorites.getByRole("table")).toHaveCount(0);
+    await assertInsideViewport(bookmakerFavorites, page);
+    testInfo.annotations.push({ type: "no-lines", description: `League ${leagueId}` });
   }
 
-  const bookmakerFavorites = page.locator('section[aria-label="Bookmaker favorites"]');
-  await expect(bookmakerFavorites).toBeVisible();
   await expect(bookmakerFavorites.getByText("Clean sheet", { exact: true })).toBeVisible();
   await expect(bookmakerFavorites.getByText("Team O1.5", { exact: true })).toBeVisible();
   const cleanSheetProbabilities = bookmakerFavorites.locator('[aria-label^="Clean-sheet chance for"]');

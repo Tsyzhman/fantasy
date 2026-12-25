@@ -176,8 +176,9 @@ test('KHL visible statistics survive partial matches and history switches',async
  await card.screenshot({path:`output/playwright-test-results/khl-statistics-card-${testInfo.project.name}.png`});
  await page.getByRole('button',{name:'Закрыть карточку',exact:true}).click();
  // A fresh tab switch intentionally reuses the loaded pool.
- await page.getByRole('link',{name:'Состав',exact:true}).click();
- await expect(page.getByRole('link',{name:'Состав',exact:true})).toHaveAttribute('aria-current','page');
+ const squadLink=page.getByRole('navigation',{name:'Разделы КХЛ'}).getByRole('link',{name:'Состав',exact:true});
+ await squadLink.click();
+ await expect(squadLink).toHaveAttribute('aria-current','page');
  const squadPlayer=(await refreshStatistics(page,5)).find(player=>player.id===id)!;
  expect(squadPlayer,'Squad catalog must contain the selected player').toBeTruthy();
  await expect(row.getByRole('button',{name:'Убрать',exact:true})).toBeVisible();
