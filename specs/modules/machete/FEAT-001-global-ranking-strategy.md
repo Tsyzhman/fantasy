@@ -185,6 +185,12 @@ deadlines retain their exact times where known. Never mix residual box scores
 from two sources. Before retiring a live protocol, replace a corrected shot
 only when the same unique provider event is present in both maps for the
 same match. Preserve unpaired observations and reject ambiguous matches.
+For upcoming Sports.ru and FPL reports, separately count missing oriented pairs,
+ambiguous/unlinked reports, date changes, time-only changes and stale batches.
+A midnight report confirms only a day. Require the current contest batch and a
+fetch within 72 hours. Counts are by provider and competition. Never infer a
+canonical match or confirm completeness from these observations. Show the
+comparison in admin ingestion and log aggregate counts on daily runs.
 Access challenges stop retries for the affected resource. Preserve archive
 success timestamps and existing rosters on provider failure.
 

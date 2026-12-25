@@ -29,6 +29,7 @@ import {
 } from "./league-season-policy";
 import { sourceIdToBigInt, SPORTS_RU_MATCH_SOURCE } from "./models";
 import { mergeDataQualityTotals } from "./payload-normalization";
+import { calendarNeedsReview, compareProviderCalendars } from "./provider-calendar-comparison";
 import { CoreIngestionRepository } from "./repositories";
 import { resolveProviderCurrentSeason, sync_league_season_rosters } from "./season-rosters";
 import { ScopeTooBroadError } from "./scope-validation";
@@ -100,8 +101,10 @@ export async function lastCompleteDailyCalendar(prisma: PrismaClient, ids: numbe
   return last?.finished_at ?? null;
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export async function getIngestionAdminStatus(prisma: PrismaClient) {
-  const [activeJob, latestCompletedInitialBackfills, latestJob] = await Promise.all([
+  const [comparisons, activeJob, latestCompletedInitialBackfills, latestJob] = await Promise.all([
+    compareProviderCalendars(prisma),
     prisma.ingestionJob.findFirst({
       where: { status: { in: activeStatuses } },
       orderBy: { updatedAt: "desc" }
@@ -120,6 +123,7 @@ export async function getIngestionAdminStatus(prisma: PrismaClient) {
   const initialScopes = await scopesForInitialBackfillMode(prisma, "full");
 
   return {
+    provider_calendar: { observations: comparisons.reduce((sum, row) => sum + row.observations, 0), alerts: comparisons.filter(calendarNeedsReview) },
     last_complete_daily_calendar_at: await lastCompleteDailyCalendar(prisma, configs.map(c => c.league_id)),
     calendar_health: latestJob?.jobType === "incremental_update" && Array.isArray(metadataRecord(latestJob.metadata).completed_scopes)
       ? calendarHealth(metadataRecord(latestJob.metadata).completed_scopes as unknown as CompletedScopeMetadata[]) : null,
@@ -758,6 +762,15 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
     const sourceHealth = calendarHealth(Array.isArray(scopeRows) ? scopeRows as unknown as CompletedScopeMetadata[] : []);
     if (sourceHealth.missing || sourceHealth.rostersMissing) {
       console.warn(JSON.stringify({ scope: "fotmob-coverage", ...sourceHealth }));
+    }
+    if (daily) {
+      // A reporting error must never undo a successful ingestion.
+      try {
+        const reports = await compareProviderCalendars(prisma);
+        console.info(JSON.stringify({ scope: "provider-calendar", reports }));
+      } catch {
+        console.warn(JSON.stringify({ scope: "provider-calendar", unavailable: true }));
+      }
     }
     const completedCanonicalScopes = aggregateCompletedCanonicalScopes(scopes, metadataRecord(jobMetadata).completed_scopes);
     const finalHasScopeErrors = completedCanonicalScopes.some((scope) => scope.status !== "completed");

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
 
+import { calendarNeedsReview, compareProviderCalendars } from "@/core_data/provider-calendar-comparison";
 import { SPORTS_RU_MATCH_SOURCE } from "@/core_data/models";
 import { prisma } from "@/lib/db";
 import { replaceFantasyProviderSchedule } from "@/server/fantasy-provider-schedule";
@@ -189,7 +190,7 @@ test("the verified calendar retires only an empty duplicate and queues changed r
     await prisma.coreTeam.createMany({ data: [home, away].map(id => ({ id, name: String(id), source: "test" })) });
     await prisma.coreMatch.createMany({ data: [kept, duplicate, observed].map(id => ({
       id, leagueId, season, round: "17", homeTeamId: home, awayTeamId: away, status: "SCHEDULED",
-      matchDate: id === kept ? scheduled : kickoff
+      utcTime: id === kept ? scheduled : kickoff, matchDate: id === kept ? scheduled : kickoff
     })) });
     await prisma.rawMatchPayload.create({ data: {
       matchId: observed, source: "test", payloadHash: "fixture-data", payload: { match: "observed" }
@@ -231,4 +232,28 @@ test("the verified calendar retires only an empty duplicate and queues changed r
       [kept, false, "SCHEDULED"], [duplicate, true, "DUPLICATE_FIXTURE"], [observed, false, "SCHEDULED"]
     ]);
     assert.equal((await prisma.fantasyProviderFixture.findUniqueOrThrow({ where: { id: savedFixture.id } })).matchId, kept);
+
+    const comparison = async (asOf = now) => (await compareProviderCalendars(prisma, asOf))
+      .find(row => row.league === String(leagueId) && row.provider === "SPORTS_RU")!;
+    // A midnight observation confirms the day only.
+    assert.equal(calendarNeedsReview(await comparison()), false);
+    fixture.kickoffAt = new Date(+scheduled + 3_600_000);
+    await sync();
+    assert.equal((await comparison()).movedTime, 1);
+    fixture.kickoffAt = new Date(+scheduled + 2 * 86_400_000);
+    const fresh = { ...fixture, providerFixtureId: "new", providerHomeTeamId: "away", providerAwayTeamId: "home" };
+    const unknown = { ...fixture, providerFixtureId: "unknown", providerHomeTeamId: "unknown" };
+    const report = await prisma.$transaction(tx => replaceFantasyProviderSchedule(tx, {
+      contestId: contest.id, leagueId, season, provider: "SPORTS_RU", fetchedAt: now, rounds: [round],
+      fixtures: [fixture, fresh, unknown], teamIds: new Map([["home", home], ["away", away]])
+    }));
+    assert.equal(report.matchedFixtures, 1);
+    assert.deepEqual(await comparison(), {
+      provider: "SPORTS_RU", league: String(leagueId), season, observations: 3,
+      missing: 1, ambiguous: 1, movedDay: 1, movedTime: 0, stale: 0
+    });
+    const old = await comparison(new Date(+now + 4 * 86_400_000));
+    assert.deepEqual([old.stale, old.missing, old.movedDay], [3, 0, 0]);
+    assert.deepEqual(await prisma.coreMatch.findMany({ where: { leagueId, season }, orderBy: { id: "asc" } }), rows);
+    assert.equal((await prisma.rawMatchPayload.findUniqueOrThrow({ where: { matchId: observed } })).payloadHash, "fixture-data");
   });

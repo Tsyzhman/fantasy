@@ -19,6 +19,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export default async function AdminIngestionPage() {
   await requireAdminUser();
   const [status, priceScopes, foontasyScopes] = await Promise.all([
@@ -88,6 +89,19 @@ export default async function AdminIngestionPage() {
               {" · "}<I18nText en="Paused" ru="Отложено" /> {calendar.deferred}
             </p>
           ) : null}
+          <p className="mt-1">
+            <I18nText en="Upcoming fixture reports from Sports.ru and FPL" ru="Записи Sports.ru и FPL о будущих матчах" /> · {formatNumber(status.provider_calendar.observations)}
+          </p>
+          {status.provider_calendar.alerts.map(row => (
+            <p className="mt-1 text-amber-800" key={`${row.provider}/${row.league}/${row.season}`}>
+              {row.provider === "SPORTS_RU" ? "Sports.ru" : row.provider} · <I18nText en="League" ru="Лига" /> {row.league} · {row.season}
+              {row.missing > 0 && <> · <I18nText en="Possible new fixtures" ru="Возможные новые матчи" /> {row.missing}</>}
+              {row.movedDay > 0 && <> · <I18nText en="Different date" ru="Расходится дата" /> {row.movedDay}</>}
+              {row.movedTime > 0 && <> · <I18nText en="Different time only" ru="Расходится только время" /> {row.movedTime}</>}
+              {row.ambiguous > 0 && <> · <I18nText en="Need verification" ru="Требуют проверки" /> {row.ambiguous}</>}
+              {row.stale > 0 && <> · <I18nText en="Out of date" ru="Устарели" /> {row.stale}</>}
+            </p>
+          ))}
         </div>
         <div className="mt-4 h-2 overflow-hidden rounded bg-slate-100">
           <div className="h-full bg-emerald-500" style={{ width: `${progress.overall}%` }} />
