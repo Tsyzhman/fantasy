@@ -163,6 +163,8 @@ jobs:
       - name: Verify continuous deployment and rollback
         run: |
           python3 -B scripts/continuous-deployment.test.py
+          python3 -B scripts/verified-production-backup.test.py
+          python3 -B scripts/rehearse-application-recovery.test.py
           python3 -B scripts/clean-production-temp.test.py
           python3 -B scripts/configure-production-amneziawg.test.py
           python3 -B scripts/resolve-ci-image-identities.test.py

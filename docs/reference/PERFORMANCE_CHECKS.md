@@ -55,3 +55,9 @@ psql -X -v ON_ERROR_STOP=1 -f scripts/verify-restored-data.sql
 ```
 
 Require zero invalid READY sets. Compare the digest and row counts with a manifest at the same backup boundary where available. Later live counts can legitimately differ. A successful local restore does not verify any off-host copy or a traffic switch.
+
+### Application recovery rehearsal
+
+Run `bash scripts/rehearse-application-recovery.sh` as deploy from the current release, outside the rollout window. Run `python3 -B scripts/rehearse-application-recovery.test.py` for the offline stub checks. The rehearsal holds the release lock. It reads the newest verified dump on the host. It checks capacity for twice the current DB plus 1 GiB and reserves 20 GiB on the root filesystem and 1.5 GiB of available RAM. It requires Docker data on that filesystem.
+
+The restore runs on an isolated loopback network using the local PostgreSQL image. The current web and worker images share only the verifier's loopback interface. No production env file, service credentials, mounts, published ports or external routes are supplied. Database integrity checks run before application startup. The canary creates a short-lived session in the verifier and checks the squad page and two API routes. The worker must read its queue without ORM errors. Times are cumulative seconds from the start of the rehearsal, excluding recovery of a lost host. No traffic is switched and no real messages are sent. The cleanup trap checks the unique `fantasy.recovery` owner label before removing each disposable container and verifies removal of the anonymous data volume. A nonzero exit requires investigation. After loss of power inspect leftover containers and volumes manually.

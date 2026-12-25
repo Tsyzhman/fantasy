@@ -10,7 +10,7 @@ Under `src/machete/`, `squad-planner-data.ts` loads inputs, calculates player ro
 `squad-roster.ts` resolves the contest and roster. `squad-fixtures.ts` builds the calendar and team strengths.
 `squad-formulas.ts` calculates point components and explanations. `squad-pool-cache.ts` owns the shared pool and separate user overlays.
 
-Runtime monitoring and restore checks live in `ops/monitoring/storage-report.sh`, `scripts/audit-runtime.sql`, `scripts/check-squad-replay.sql` and `scripts/verify-restored-data.sql`. Use the operating instructions in `docs/reference/PERFORMANCE_CHECKS.md`.
+Runtime monitoring and restore checks live in `ops/monitoring/storage-report.sh`, `scripts/audit-runtime.sql`, `scripts/check-squad-replay.sql`, `scripts/verify-restored-data.sql` and `scripts/rehearse-application-recovery.sh`. Use the operating instructions in `docs/reference/PERFORMANCE_CHECKS.md`.
 
 The football identity registry in `src/machete/reviewed-sports-identities.ts` and the operator repair in `scripts/reconcile-reviewed-football.ts` implement the Machete player identity contract. Preview is the default. Reviewed corrections never promote a footballer to the active roster.
 
