@@ -213,3 +213,40 @@ test("direct KHL calendar reads players only when opening the player tab", async
   await expect.poll(() => calls.length).toBe(3);
   await expect(refresh).toBeEnabled();
 });
+
+// @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api
+test("new KHL history windows reuse the same snapshot until refresh or expiry", async ({ page }) => {
+  test.skip(process.env.KHL_E2E_ENABLED !== "true", "Requires explicitly seeded local KHL test contest");
+  await page.clock.install();
+  const calls: string[] = [];
+  page.on("request", r => {
+    const url = new URL(r.url());
+    if (url.pathname === "/api/machete/khl/players") calls.push(url.searchParams.get("historyWindow")!);
+  });
+  await page.goto("/machete/khl/players?contestId=khl-e2e&new=1");
+  const count = await page.locator("tbody tr").count();
+  expect(count).toBeGreaterThan(0);
+  expect(calls).toHaveLength(0);
+  const control = page.getByRole("combobox", { name: "История для средних" });
+  const button = page.getByRole("button", { name: "Обновить статистику", exact: true });
+  const first = page.waitForResponse(r => new URL(r.url()).pathname === "/api/machete/khl/players");
+  await control.selectOption("5");
+  const result = await (await first).json();
+  expect(result.data.changes.ids.length).toBe(result.data.packed.rows.length);
+  await expect(button).toBeEnabled();
+  await page.getByRole("combobox", { name: "Период статистики" }).selectOption("recent");
+  for (const size of ["5", "20", "10", "5"]) {
+    await control.selectOption(size);
+    await expect(page.locator("tbody tr").first().locator("td").nth(5)).toHaveAttribute("title", new RegExp("Последние " + size + " матчей"));
+    await expect(page.locator("tbody tr")).toHaveCount(count);
+  }
+  expect(calls).toEqual(["5"]);
+  await button.click();
+  await expect.poll(() => calls.length).toBe(2);
+  await expect(button).toBeEnabled();
+  await page.clock.fastForward(31_000);
+  await control.selectOption("10");
+  await expect.poll(() => calls.length).toBe(3);
+  await expect(button).toBeEnabled();
+  expect(calls).toEqual(["5", "5", "10"]);
+});

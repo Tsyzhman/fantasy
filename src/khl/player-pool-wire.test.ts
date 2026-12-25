@@ -1,8 +1,9 @@
 /** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { unknown, type KhlPlayer } from "./contracts";
-import { packKhlPool, unpackKhlPool } from "./player-pool-wire";
+import { playerStatFields, unknown, type KhlPlayer } from "./contracts";
+import { packKhlPool, unpackKhlPool, parseInitialPool, serializeInitialPool } from "./player-pool-wire";
+import { expandWindow, packWindowChanges } from "./player-windows";
 
 const empty = unknown<number>("Нет данных");
 const base: KhlPlayer = {
@@ -13,6 +14,22 @@ const base: KhlPlayer = {
     id: "m", weekId: "w", startsAt: "2026-01-02T10:00:00Z", status: "CANCELLED", opponent: "Other", startProbability: empty
   }]
 };
+
+// @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api
+test("history changes retain observations and reject torn snapshots", () => {
+  const recent = { ...base, officialFp: { ...empty, value: 0, knownGames: 3, totalGames: 5 } };
+  const older = { ...base, officialFp: { ...empty, source: "KHL", value: 0, knownGames: 5, totalGames: 10 } };
+  const changes = JSON.parse(JSON.stringify(packWindowChanges([recent], 5, { 5: [], 10: [older], 20: [base] }, "c", 2)));
+  const [restored] = expandWindow([recent], 10, changes, "c", 2);
+  assert.deepEqual(restored, older);
+  assert.equal(restored.fixtures, recent.fixtures);
+  assert.deepEqual(expandWindow([recent], 20, changes, "c", 2), [base]);
+  assert.throws(() => expandWindow([recent], 10, changes, "c", 3), /INVALID/);
+  assert.throws(() => expandWindow([recent], 10, changes, "other", 2), /INVALID/);
+  assert.throws(() => expandWindow([{ ...recent, id: "other" }], 10, changes, "c", 2), /SCOPE/);
+  changes.windows[10][0][0][1] = -1;
+  assert.throws(() => expandWindow([recent], 10, changes, "c", 2), /REFERENCE/);
+});
 
 test("KHL packing retains null, zero, coverage, provenance, match changes and absent optional stats", () => {
   const fact = { value: 0, quality: "FACT" as const, source: "KHL", asOf: "2026-01-01", knownGames: 0 };
@@ -41,4 +58,18 @@ test("invalid references, a mixed contest or repeated IDs cannot replace the poo
   const packed = packKhlPool([base]);
   packed.rows[0].fixtures = [-1];
   assert.throws(() => unpackKhlPool(packed, "c"), /REFERENCE/);
+});
+
+// @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api
+test("initial markup is lossless with mixed seasons, zeros, unknown totals and optional columns", () => {
+  const totals = Object.fromEntries(playerStatFields.map((k, i) =>
+    [k, { value: i === 3 ? null : i, knownGames: i === 3 ? 0 : 1 }])) as NonNullable<KhlPlayer["seasonStats"]>["totals"];
+  const pool = [base, { ...base, id: "b", seasonStats: { games: 1, asOf: null, totals }, goals: empty }];
+  const encoded = serializeInitialPool(pool);
+  assert.deepEqual(parseInitialPool(encoded, "c"), pool);
+  assert.deepEqual(parseInitialPool(serializeInitialPool([]), "c"), []);
+  assert.throws(() => parseInitialPool(encoded, "d"), /SCOPE/);
+  const data = JSON.parse(encoded);
+  data.rows.rows[0].pop();
+  assert.throws(() => parseInitialPool(JSON.stringify(data), "c"), /COLUMNS/);
 });

@@ -63,6 +63,12 @@ Detailed panel: “History”, “Match Forecast”, “Price”, “Sources” 
 
 ## Table, filters and comparison {#table}
 
+A single child per web process reads and renders workbooks. One active export and up to two
+waiters are allowed. A fourth request receives 429. Cancellation and the 90-second deadline
+terminate active work. A child can serve at most three consecutive requests with fresh database
+reads and no persistent workbook cache. Retire it after ten idle seconds or when reported RSS
+exceeds 256 MiB. The V8 old space limit is 384 MiB. These limits do not change spreadsheet contents.
+
 Each heading and cell has a hint: the meaning of the indicator, calculation method, selected period, actual value, coverage and source if available. The EP explains player specific components and beta limitations; the lack of xG is explained, not replaced by goals. The keyboard and touch have access to the general indicator help, hover - to the cell hint.
 
 The “Excel · all players” button downloads the full catalog of the current tournament, regardless of the page, search, position and other filters. The server reads the negotiated snapshot; does not accept strings sent by the client and does not start updating external sources. XLSX includes current season totals, selected window averages, last season, FP/EP/ixG, coverage and sources, upcoming matches and help. Zeros are numbers, absence is an empty cell; numbers are displayed with a maximum of two decimal places, time is [m]:ss. Completeness is controlled by the number and uniqueness of IDs; exceeding the limit is explicitly rejected instead of truncated. The project's existing ExcelJS is used by the server without adding a client dependency.

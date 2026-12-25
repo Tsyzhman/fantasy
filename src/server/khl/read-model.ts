@@ -1,3 +1,4 @@
+import { historyWindows, type RollingRows } from "@/khl/player-windows";
 import { forecastPreview } from "@/khl/forecast-explanation";
 import { dailyForecastWindow } from "@/khl/daily-forecast";
 /** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api */
@@ -42,6 +43,9 @@ export function readKhlMatches(db: Prisma.TransactionClient, { id: contestId, se
 
 type HydrationOptions = {
   deferForecast?: boolean;
+  initialView?: "players" | "squad";
+  alternate?: RollingRows;
+  signal?: AbortSignal;
   now?: Date;
   weekId?: string;
   historyWindow?: 5 | 10 | 20;
@@ -52,10 +56,12 @@ type HydrationOptions = {
 /** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#protocol-aggregates
  * Bounded queries, no process-wide cache. All callers may share a repeatable-read transaction. */
 export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFantasyPlayer[], options: HydrationOptions = {}): Promise<KhlPlayer[]> {
+  options.signal?.throwIfAborted();
   if (!rows.length) return [];
   if (rows.length > 1000 || new Set(rows.map(p => p.contestId)).size !== 1) throw new Error("READ_SCOPE_INVALID");
   const now = options.now ?? new Date();
   const historyWindow = options.historyWindow ?? 10;
+  const historyLimit = options.alternate ? 20 : historyWindow;
   const contestId = rows[0].contestId;
   const contest = options.contest ?? await db.khlContest.findUniqueOrThrow({ where: { id: contestId }, select: playerScope });
   if (contest.id !== contestId) throw new Error("READ_SCOPE_INVALID");
@@ -64,13 +70,13 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
   const [details, playedByPlayer, scoreMap, matches, forecast, seasonTotals] = await Promise.all([
     db.khlPlayer.findMany({ where: { id: { in: ids } }, select: {
       id: true,
-      historicalSeasons: { where: { seasonKey: priorSeason, availableAt: { lte: now } }, select: { aggregates: true, observedAt: true } },
+      historicalSeasons: options.initialView ? false : { where: { seasonKey: priorSeason, availableAt: { lte: now } }, select: { aggregates: true, observedAt: true } },
       availability: { where: { observedAt: { lte: now }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, orderBy: { observedAt: "desc" }, take: 10, select: { field: true, value: true, quality: true, source: true, observedAt: true } },
       xgObservations: { where: { availableAt: { lte: now }, metric: "ixG", strength: "ALL", match: { seasonId: contest.seasonId, status: "FINAL" } }, orderBy: [{ match: { startsAt: "desc" } }, { revision: "desc" }], take: 100, select: { matchId: true, source: true, definitionVersion: true, observedAt: true, value: true } },
       memberships: { where: { seasonId: contest.seasonId }, orderBy: { startsAt: "desc" }, take: 10, select: { teamId: true, startsAt: true, endsAt: true } }
     } }),
-    recentPlayedStats(db, { playerIds: ids, seasonId: contest.seasonId, now }, historyWindow),
-    recentOfficialScores(db, contestId, rows.map(p => p.id), now, historyWindow),
+    options.initialView ? undefined : recentPlayedStats(db, { playerIds: ids, seasonId: contest.seasonId, now }, historyLimit),
+    recentOfficialScores(db, contestId, rows.map(p => p.id), now, historyLimit),
     options.matches ?? readKhlMatches(db, contest, now, options.weekId),
     db.khlForecastRevision.findFirst({ where: { contestId, dataRevision: contest.revision, status: "PUBLISHED", asOf: dailyForecastWindow(now), horizonEnd: { gt: now } }, orderBy: { asOf: "desc" }, select: {
       modelVersion: true, asOf: true, horizonEnd: true, quality: true,
@@ -82,10 +88,31 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
       _sum: { toiSeconds: true, ppToiSeconds: true, pkToiSeconds: true, attackZoneSeconds: true, goals: true, assists: true, shotsOnGoal: true, blockedShots: true, pimMinutes: true, plusMinus: true, saves: true, goalsAgainst: true },
       _count: { _all: true, toiSeconds: true, ppToiSeconds: true, pkToiSeconds: true, attackZoneSeconds: true, goals: true, assists: true, shotsOnGoal: true, blockedShots: true, pimMinutes: true, plusMinus: true, saves: true, goalsAgainst: true }, _max: { observedAt: true } })
   ]);
+  options.signal?.throwIfAborted();
+  function addAverages(dto: KhlPlayer, detail: typeof details[number] | undefined, size: 5 | 10 | 20) {
+    const official = scoreMap.get(dto.id)?.slice(0, size) ?? [];
+    if (official.length && official.every(s => s.points !== null)) dto.officialFp = { value: official.reduce((n, s) => n + s.points!, 0) / official.length, quality: "FACT", source: [...new Set(official.map(s => s.source))].join(","), asOf: official.reduce((a, s) => a > s.observedAt ? a : s.observedAt, official[0].observedAt).toISOString(), reason: `Среднее за ${official.length} последних матчей с официальной оценкой` };
+    if (!detail) return;
+    const xg = [...new Map([...detail.xgObservations].reverse().map(x => [x.matchId, x])).values()].slice(-size);
+    if (xg.length && xg.every(x => x.value !== null) && new Set(xg.map(x => `${x.source}:${x.definitionVersion}`)).size === 1) dto.ixg = { value: xg.reduce((n, x) => n + x.value!, 0) / xg.length, quality: "FACT", source: `${xg[0].source}:${xg[0].definitionVersion}`, asOf: xg[xg.length - 1].observedAt.toISOString(), reason: `Среднее готового ixG за ${xg.length} матчей` };
+    if (options.initialView) return;
+    const played = playedByPlayer?.get(detail.id)?.slice(0, size) ?? [];
+    for (const field of playerStatFields) {
+      const known = played.filter(s => s[field] !== null);
+      dto[field] = { ...dto[field]!, knownGames: known.length, totalGames: played.length };
+      if (known.length) {
+        const mean = known.reduce((n, s) => n + s[field]!, 0) / known.length;
+        dto[field] = { value: field.endsWith("Seconds") ? Math.round(mean) : mean, quality: "FACT", source: [...new Set(known.flatMap(s => s.sources && typeof s.sources === "object" && !Array.isArray(s.sources) && typeof s.sources[field] === "string" ? [s.sources[field] as string] : []))].join(",") || null, asOf: known.reduce<Date | null>((latest, s) => s.observedAt && (!latest || s.observedAt > latest) ? s.observedAt : latest, null)?.toISOString() ?? null, knownGames: known.length, totalGames: played.length, reason: `Среднее по известным данным: ${known.length} из ${played.length} последних сыгранных матчей` };
+      }
+    }
+  }
+
   const detailMap = new Map(details.map(p => [p.id, p]));
   const totalMap = new Map(seasonTotals.map(s => [s.playerId, s]));
   const matchesByTeam = new Map<string, typeof matches>();
-  for (const match of matches) {
+  const visibleMatches = options.initialView === "players"
+    ? matches.filter(match => forecast && match.startsAt < forecast.horizonEnd) : matches;
+  for (const match of visibleMatches) {
     for (const teamId of new Set([match.homeId, match.awayId])) {
       const teamMatches = matchesByTeam.get(teamId) ?? [];
       teamMatches.push(match);
@@ -95,13 +122,18 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
   const forecastsByPlayer = groupHistory(forecast?.players ?? [], p => p.playerId);
   return rows.map(row => {
     const dto = playerDto(row, contest.catalogCheckedAt), detail = row.playerId ? detailMap.get(row.playerId) : undefined;
-    const official = scoreMap.get(row.id) ?? [];
+    addAverages(dto, detail, historyWindow);
+    if (options.alternate) for (const size of historyWindows) {
+      if (size === historyWindow) continue;
+      const windowRow = playerDto(row, contest.catalogCheckedAt);
+      addAverages(windowRow, detail, size);
+      options.alternate[size].push(windowRow);
+    }
     const total = row.playerId ? totalMap.get(row.playerId) : undefined;
     if (total) dto.seasonStats = { games: total._count._all, asOf: total._max.observedAt?.toISOString() ?? null, totals: Object.fromEntries(seasonStatFields.map(f => [f, { value: total._sum[f], knownGames: total._count[f] }])) as NonNullable<KhlPlayer["seasonStats"]>["totals"] };
     dto.forecastHorizonEnd = forecast?.horizonEnd.toISOString() ?? null;
-    if (official.length && official.every(s => s.points !== null)) dto.officialFp = { value: official.reduce((n, s) => n + s.points!, 0) / official.length, quality: "FACT", source: [...new Set(official.map(s => s.source))].join(","), asOf: official.reduce((a, s) => a > s.observedAt ? a : s.observedAt, official[0].observedAt).toISOString(), reason: `Среднее за ${official.length} последних матчей с официальной оценкой` };
     if (!detail) return dto;
-    const archive = archivedStats(detail.historicalSeasons[0]);
+    const archive = archivedStats(detail.historicalSeasons?.[0]);
     if (archive) dto.previousSeasonStats = archive;
     const playerForecasts = forecastsByPlayer.get(detail.id) ?? [];
     const explained = playerForecasts[0]?.components;
@@ -109,22 +141,11 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
       const full = explained as unknown as KhlForecastExplanation;
       dto.forecastExplanation = options.deferForecast ? forecastPreview(full, playerForecasts[0].id) : full;
     }
-    const xg = [...new Map([...detail.xgObservations].reverse().map(x => [x.matchId, x])).values()].slice(-historyWindow);
-    if (xg.length && xg.every(x => x.value !== null) && new Set(xg.map(x => `${x.source}:${x.definitionVersion}`)).size === 1) dto.ixg = { value: xg.reduce((n, x) => n + x.value!, 0) / xg.length, quality: "FACT", source: `${xg[0].source}:${xg[0].definitionVersion}`, asOf: xg[xg.length - 1].observedAt.toISOString(), reason: `Среднее готового ixG за ${xg.length} матчей` };
-    const played = playedByPlayer.get(detail.id) ?? [];
-    for (const field of playerStatFields) {
-      const known = played.filter(s => s[field] !== null);
-      dto[field] = { ...dto[field]!, knownGames: known.length, totalGames: played.length };
-      if (known.length) {
-        const mean = known.reduce((n, s) => n + s[field]!, 0) / known.length;
-        dto[field] = { value: field.endsWith("Seconds") ? Math.round(mean) : mean, quality: "FACT", source: [...new Set(known.flatMap(s => s.sources && typeof s.sources === "object" && !Array.isArray(s.sources) && typeof s.sources[field] === "string" ? [s.sources[field] as string] : []))].join(",") || null, asOf: known.reduce<Date | null>((latest, s) => s.observedAt && (!latest || s.observedAt > latest) ? s.observedAt : latest, null)?.toISOString() ?? null, knownGames: known.length, totalGames: played.length, reason: `Среднее по известным данным: ${known.length} из ${played.length} последних сыгранных матчей` };
-      }
-    }
     const injury = detail.availability.find(a => a.field === "injury");
     if (injury && (typeof injury.value === "string" || injury.value === null)) dto.injury = { value: injury.value as string | null, quality: injury.quality === "FACT" ? "FACT" : injury.quality === "ESTIMATE" ? "ESTIMATE" : "UNKNOWN", source: injury.source, asOf: injury.observedAt.toISOString() };
     const forecastsByMatch = new Map(playerForecasts.map(p => [p.matchId, p]));
     // Multi-club histories use the original chronological scan for transfers.
-    const candidates = detail.memberships.length === 1 ? matchesByTeam.get(detail.memberships[0].teamId) ?? [] : matches;
+    const candidates = detail.memberships.length === 1 ? matchesByTeam.get(detail.memberships[0].teamId) ?? [] : visibleMatches;
     dto.fixtures = candidates.flatMap(match => {
       const membership = detail.memberships.find(m => m.startsAt <= match.startsAt && (!m.endsAt || m.endsAt > match.startsAt));
       if (!membership || membership.teamId !== match.homeId && membership.teamId !== match.awayId || !["SCHEDULED", "LIVE", "FINAL", "POSTPONED", "CANCELLED"].includes(match.status)) return [];

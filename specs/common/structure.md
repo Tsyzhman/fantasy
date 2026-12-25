@@ -116,7 +116,9 @@ Shared visual system: `src/app/globals.css`, `src/components/app-header.tsx`, th
 
 ## KHL
 
-`src/khl/player-pool-wire.ts` handles the response-local observation and fixture dictionaries for the planner and the opt-in KHL API.
+`src/khl/player-pool-wire.ts` handles response-local dictionaries and the initial document for the KHL planner.
+`src/khl/player-windows.ts` describes changes between history windows. `src/components/khl/useKhlPlayerWindow.ts` owns the current read, expiry and cancellation.
+`src/server/khl/export-process.ts` serializes KHL workbook requests. `scripts/khl-export-child.ts` owns the database connection and ExcelJS rendering for each request.
 
 `src/server/khl/player-history.ts` owns the bounded per-player SQL windows shared by the table and rolling forecast. The display selects played matches and official scores independently. The model pairs scores with the exact eligible match, including DNP in its ten-match participation history. Contracts in `INFRA-002#protocol-aggregates` and `FEAT-013#rolling-beta`.
 

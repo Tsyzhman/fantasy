@@ -5,7 +5,8 @@ import { hydratePlayers, playerScope } from "./read-model";
 
 export type PlannerViewQuery = { contestId?: string; squadId?: string; new?: string };
 
-export function readKhlPlannerSnapshot(db: PrismaClient, userId: string, query: PlannerViewQuery, calendarOnly: boolean) {
+export function readKhlPlannerSnapshot(db: PrismaClient, userId: string, query: PlannerViewQuery, view: "squad" | "players" | "calendar") {
+  const calendarOnly = view === "calendar";
   return db.$transaction(async tx => {
     const contest = await tx.khlContest.findFirst({
       where: query.contestId ? { id: query.contestId } : undefined,
@@ -35,7 +36,7 @@ export function readKhlPlannerSnapshot(db: PrismaClient, userId: string, query: 
       : rows.filter(p => baselineIds.includes(p.id));
     const capitalUnits = squad?.baseline && holdings.length === 17 && holdings.every(p => p.currentPriceUnits !== null)
       ? squad.baseline.bankUnits + holdings.reduce((n, p) => n + p.currentPriceUnits!, 0) : 20000;
-    const hydrated = calendarOnly ? [] : await hydratePlayers(tx, rows, { contest, deferForecast: true });
+    const hydrated = view === "calendar" ? [] : await hydratePlayers(tx, rows, { contest, deferForecast: true, initialView: view });
     return { contest, squad, preferences, weeks, capitalUnits, hydrated };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 });
 }

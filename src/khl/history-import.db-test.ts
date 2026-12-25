@@ -14,6 +14,7 @@ import {publishRollingForecast} from '@/server/khl/rolling-forecast';
 import {hydratePlayers, readKhlForecastDetail} from '@/server/khl/read-model';
 import {khlCellHelp} from '@/khl/stat-help';
 import {readKhlPlannerSnapshot} from '@/server/khl/planner-snapshot';
+import {expandWindow,packWindowChanges,type RollingRows} from './player-windows';
 const db=new PrismaClient();
 const enabled=process.env.KHL_TEST_DATABASE==='true'&&Boolean(process.env.DATABASE_URL?.match(/127\.0\.0\.1:(55439|45439)\/khl_test/));
 after(()=>db.$disconnect());
@@ -92,11 +93,30 @@ test('public hockey history: exact matches, nulls, repeat and played-to-DNP corr
  assert.equal(await readKhlForecastDetail(db,"other",preview.playerId!,projectionId),null);
  assert.equal(await readKhlForecastDetail(db,contest.id,"other",projectionId),null);
  assert.equal(await readKhlForecastDetail(db,contest.id,preview.playerId!,"expired"),null);
- const calendar=await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id},true);
+ const calendar=await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id},"calendar");
  assert.deepEqual(calendar?.hydrated,[]);
- const planner=await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id},false);
+ const planner=await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id},"squad");
  assert.deepEqual(planner?.hydrated.map(p=>p.id),[player.id]);
- assert.equal(await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id,squadId:"another-owner"},false),null);
+ assert.equal(await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id,squadId:"another-owner"},"players"),null);
+ // @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api
+ await assert.rejects(hydratePlayers(db,[player],{now,signal:AbortSignal.abort()}),{name:"AbortError"});
+ const alternate:RollingRows={5:[],10:[],20:[]};
+ const five=await hydratePlayers(db,[player],{now,deferForecast:true,historyWindow:5,alternate});
+ const changes=JSON.parse(JSON.stringify(packWindowChanges(five,5,alternate,contest.id,1)));
+ for(const size of [10,20] as const) {
+   const restored=expandWindow(five,size,changes,contest.id,1);
+   assert.deepEqual(restored,await hydratePlayers(db,[player],{now,deferForecast:true,historyWindow:size}));
+ }
+ for(const initialView of ["players","squad"] as const) {
+   const [initial]=await hydratePlayers(db,[player],{now,deferForecast:true,initialView});
+   assert.deepEqual(initial.seasonStats,preview.seasonStats);
+   assert.equal(initial.previousSeasonStats,undefined);
+   assert.equal(initial.goals?.value,null);
+   assert.deepEqual(initial.officialFp,preview.officialFp);
+   assert.deepEqual(initial.ep,preview.ep);
+   assert.equal(khlCellHelp(initial,"ep","7 дней"),khlCellHelp(preview,"ep","7 дней"));
+   assert.deepEqual(initial.fixtures,initialView==="squad"?preview.fixtures:preview.fixtures.filter(f=>f.startsAt<preview.forecastHorizonEnd!));
+ }
  const late=(await hydratePlayers(db,[player],{now:new Date(now.getTime()+(24*60+36)*60_000+1)}))[0];
  assert.equal(late.ep.value,null);
 

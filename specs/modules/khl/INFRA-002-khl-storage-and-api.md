@@ -109,6 +109,18 @@ Codes: 400 INVALID_INPUT; 401 UNAUTHENTICATED; 403 FORBIDDEN; 404 NOT_FOUND (inc
 
 <a name="transactions"></a>
 
+The initial player table reads season totals, official FP, ixG and forecasts for the visible horizon.
+The squad also keeps future week assignments. The calendar loads the pool on demand.
+Season totals and column names are compacted only in the initial document. A card can request
+`archive=previous` with its existing history request. Selecting a different period or a longer horizon
+loads missing details before displaying the new period.
+
+`windows=all` on a planner pool returns changes for both other windows, including observation quality,
+coverage and provenance. All windows use the same transaction. The client verifies contest, revision,
+row identity and order. Within one mounted view it may reuse that read for up to 30 seconds when switching.
+Manual refresh always requests a new revision. Aborted reads cannot replace the last usable result.
+The server checks cancellation before hydration, after database reads and before encoding.
+
 ## Transactions and instant action {#transactions}
 
 `keepForOptimizer` - user preference. `providerTransferLock` - prohibition of external site; these are two different fields and two different icons. Before previewing and saving the script:

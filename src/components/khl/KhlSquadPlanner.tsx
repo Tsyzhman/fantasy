@@ -1,10 +1,10 @@
 "use client";
 /** @spec spec://modules/khl/FEAT-012-khl-squad#layout */
 import { localizedText, useLanguage } from "@/components/localized-option";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { compareNullable, formatToi, formatKhlNumber, historicalTableStats, playerStatFields, unknown, type KhlPlayer, type KhlPosition, type KhlWeek, type KhlSquad, type Observation } from "@/khl/contracts";
-import { unpackKhlPool, type KhlPool } from "@/khl/player-pool-wire";
+import { useKhlPlayerWindow } from "./useKhlPlayerWindow";
 import { KHL_RULES, validateRoster } from "@/khl/rules";
 import { previewTransfers } from "@/khl/transfers";
 import { khlViolationText } from "@/khl/messages";
@@ -14,7 +14,7 @@ import { KhlSyncStatusPanel } from "./KhlSyncStatusPanel";
 import type { KhlSyncStatus } from "@/khl/sync-status";
 import { useKhlOptimizer } from "./useKhlOptimizer";
 export type KhlViewPreferences = { position?: KhlPosition | "ALL"; query?: string; club?: string; maximum?: string; compare?: string[]; direction?: 1 | -1; sortField?: "price" | "ep" | "officialFp" | "toiSeconds" | "ppToiSeconds" | "pkToiSeconds" | "attackZoneSeconds" | "ixg" | "saves" | "goalsAgainst" | "goals" | "assists" | "shotsOnGoal" | "pimMinutes" | "plusMinus"; minimumToi?: string };
-type Props = { protocolNotice?: string; syncStatus?: KhlSyncStatus; contestId: string; season: string; players: KhlPool; weeks: KhlWeek[]; initialSquad: KhlSquad | null; initialPreferences?: KhlViewPreferences; tab: "squad" | "players" | "calendar" };
+type Props = { protocolNotice?: string; syncStatus?: KhlSyncStatus; contestId: string; season: string; players: string; weeks: KhlWeek[]; initialSquad: KhlSquad | null; initialPreferences?: KhlViewPreferences; tab: "squad" | "players" | "calendar" };
 import styles from "./KhlSquadPlanner.module.css";
 import { KhlSquadCard } from "./KhlSquadCard";
 import { PlatformTransferTrendsPanel } from "@/components/machete/PlatformTransferTrendsPanel";
@@ -25,16 +25,15 @@ function KhlTimeStat({ value, games, language }: { language: "en" | "ru"; value:
 }
 export function KhlSquadPlanner({ contestId, season, players: input, weeks, initialSquad, protocolNotice, syncStatus, initialPreferences: preferences = {}, tab }: Props) {
   const language = useLanguage();
-  const initialPlayers = useMemo(() => unpackKhlPool(input, contestId), [input, contestId]);
-  const [loadedPlayers, setLoadedPlayers] = useState<{ source: KhlPlayer[]; historyWindow: number; refreshRevision: number; players: KhlPlayer[] } | null>(null);
-  const [statPeriod, setStatPeriod] = useState<"season" | "recent" | "previous">("season");
-  const [rolling, setRolling] = useState(true);
-  const [historyWindow, setHistoryWindow] = useState<5 | 10 | 20>(10);
-  const [refreshRevision, setRefreshRevision] = useState(0);
-  const [pendingStats, setPendingStats] = useState<{ source: KhlPlayer[]; historyWindow: number; refreshRevision: number } | null>(null);
-  const statsBusy = pendingStats?.source === initialPlayers && pendingStats.historyWindow === historyWindow && pendingStats.refreshRevision === refreshRevision;
-  const sourcePlayers = loadedPlayers?.source === initialPlayers && loadedPlayers.historyWindow === historyWindow ? loadedPlayers.players : initialPlayers;
   const [activeTab, setActiveTab] = useState(tab);
+  const [requestedPeriod, setStatPeriod] = useState<"season" | "recent" | "previous">("season");
+  const [requestedRolling, setRolling] = useState(true);
+  const pool = useKhlPlayerWindow(input, contestId, tab === "calendar", activeTab !== "calendar",
+    requestedPeriod !== "season" || (tab === "players" && !requestedRolling));
+  const { players: sourcePlayers, displayedSize: historyWindow, busy: statsBusy, message: statsMessage } = pool;
+  // Do not label old totals as recent averages while their request is pending.
+  const statPeriod = pool.detailed ? requestedPeriod : "season";
+  const rolling = requestedRolling || (!pool.detailed && tab === "players");
   const [entries, setEntries] = useState(initialSquad?.entries ?? []);
   const [saved, setSaved] = useState(initialSquad);
   const [name, setName] = useState(initialSquad?.name ?? "Мой вариант КХЛ");
@@ -47,7 +46,6 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
   const [horizonWeeks, setHorizonWeeks] = useState(1);
   const [compare, setCompare] = useState<string[]>(preferences.compare ?? []);
   const [message, setMessage] = useState("");
-  const [statsMessage, setStatsMessage] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -88,53 +86,6 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
   }), [sourcePlayers, horizon, horizonWeeks, rolling, statPeriod]);
   const [detailId, setDetailId] = useState<string | null>(null);
   const optimizer = useKhlOptimizer();
-  const lastReadAt = useRef(0);
-  useEffect(() => {
-    lastReadAt.current = tab === "calendar" ? 0 : Date.now();
-  }, [initialPlayers, tab]);
-  const needsPlayers = activeTab !== "calendar";
-  const fresh = loadedPlayers?.source === initialPlayers && loadedPlayers.historyWindow === historyWindow && loadedPlayers.refreshRevision === refreshRevision;
-  useEffect(() => {
-    if (!needsPlayers || fresh || (historyWindow === 10 && refreshRevision === 0 && tab !== "calendar")) return;
-    const abort = new AbortController();
-    async function refresh() {
-      setPendingStats({ source: initialPlayers, historyWindow, refreshRevision });
-      function apply(players: KhlPlayer[]) {
-        lastReadAt.current = Date.now();
-        setLoadedPlayers({ source: initialPlayers, historyWindow, refreshRevision, players });
-        setStatsMessage("Статистика обновлена.");
-      }
-      const pool: KhlPlayer[] = []; let cursor: string | null = null, revision: number | null = null;
-      // An older server may still return the ordinary 50-row first page during a rollout.
-      for (let page = 0; page < 11; page++) {
-        const params = new URLSearchParams({ contestId, historyWindow: String(historyWindow) });
-        if (cursor) {
-          params.set("cursor", cursor);
-          params.set("limit", "100");
-        } else {
-          params.set("layout", "pool-v1");
-          params.set("explain", "on-open");
-        }
-        const r = await fetch(`/api/machete/khl/players?${params}`, { signal: abort.signal, cache: "no-store" });
-        const result = await r.json(); if (abort.signal.aborted) return; if (!r.ok) throw new Error(result.error?.message ?? "Ошибка загрузки игроков");
-        if (result.data.packed) {
-          return apply(unpackKhlPool(result.data.packed, contestId));
-        }
-        if (revision !== null && revision !== result.data.poolRevision) throw new Error("Каталог изменился во время загрузки. Повторите выбор окна.");
-        revision = result.data.poolRevision; pool.push(...result.data.players); cursor = result.data.nextCursor;
-        if (pool.length > 1000 || new Set(pool.map(player => player.id)).size !== pool.length) throw new Error("Список игроков изменился. Обновите статистику.");
-        if (!cursor) return apply(pool);
-      }
-      throw new Error("Каталог превышает 1000 игроков");
-    }
-    void refresh().catch(e => {
-      if (!abort.signal.aborted) {
-        lastReadAt.current = 0;
-        setStatsMessage(e.message);
-      }
-    }).finally(() => { if (!abort.signal.aborted) setPendingStats(null); });
-    return () => abort.abort();
-  }, [needsPlayers, fresh, tab, contestId, historyWindow, initialPlayers, refreshRevision]);
   async function exportPlayers() {
     setExporting(true); setExportMessage("");
     try {
@@ -194,7 +145,7 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
       const squad: KhlSquad = payload.data.squad;
       setSaved(squad); setEntries(squad.entries); setBank(squad.bankUnits); setName(squad.name); setCapital(squad.capitalUnits ?? 20000);
       const url = new URL(window.location.href); url.searchParams.set("squadId", squad.id); url.searchParams.delete("new"); window.history.replaceState(null, "", url);
-      setRefreshRevision(n => n + 1); setMessage(`Состав Sports загружен и сохранён: ${squad.entries.length}/17 игроков.`);
+      pool.reload(); setMessage(`Состав Sports загружен и сохранён: ${squad.entries.length}/17 игроков.`);
       window.dispatchEvent(new CustomEvent("machete:squad-saved"));
     } catch (error) { setMessage(error instanceof Error ? error.message : "Ошибка импорта Sports"); }
     finally { setImporting(false); }
@@ -239,14 +190,12 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
   }
   return <section className={`${styles.planner} min-w-0 space-y-4 py-5`}>
     <p className="text-sm font-semibold">{(["G", "D", "F"] as const).map(pos => `${pos} ${selected.filter(p => p.position === pos).length}/${KHL_RULES.positions[pos]}`).join(" · ")}</p>
-    <div className="flex flex-wrap items-center gap-3"><h1 className="text-2xl font-bold">{localizedText(language, "Fantasy KHL ·", "Fantasy КХЛ ·")} {season}</h1><span className={styles.notice}>{localizedText(language, "Partial source coverage", "Источники подключены частично")}</span><button className={control} disabled={statsBusy} onClick={() => { optimizer.cancel(); setRefreshRevision(n => n + 1); }}>{localizedText(language, "Refresh stats", "Обновить статистику")}</button><span role="status">{statsBusy ? "Загружаются свежие показатели…" : statsMessage}</span></div>
+    <div className="flex flex-wrap items-center gap-3"><h1 className="text-2xl font-bold">{localizedText(language, "Fantasy KHL ·", "Fantasy КХЛ ·")} {season}</h1><span className={styles.notice}>{localizedText(language, "Partial source coverage", "Источники подключены частично")}</span><button className={control} disabled={statsBusy} onClick={() => { optimizer.cancel(); pool.reload(); }}>{localizedText(language, "Refresh stats", "Обновить статистику")}</button><span role="status">{statsBusy ? "Загружаются свежие показатели…" : statsMessage}</span></div>
     <nav aria-label="Разделы КХЛ" className={styles.tabs}>{([["squad", "Состав"], ["players", "Игроки"], ["calendar", "Календарь"]] as const).map(([key, label]) => <Link prefetch={false} className={control} aria-current={activeTab === key ? "page" : undefined} key={key} href={`/machete/khl/${key}?contestId=${encodeURIComponent(contestId)}${saved ? `&squadId=${saved.id}` : ""}`} onClick={event => {
       event.preventDefault();
       optimizer.cancel();
       setActiveTab(key);
-      if (key !== "calendar" && !statsBusy && Date.now() - lastReadAt.current >= 30_000) {
-        setRefreshRevision(n => n + 1);
-      }
+      if (key !== "calendar" && !statsBusy) pool.refreshIfStale();
       const url = new URL(window.location.href);
       url.pathname = `/machete/khl/${key}`;
       window.history.replaceState(null, "", url);
@@ -256,13 +205,13 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
     {activeTab === "squad" && <PlatformTransferTrendsPanel contestId={contestId} module="khl" />}
     {protocolNotice && <p role="status" className={styles.notice}>{protocolNotice}</p>}
     <p className={styles.notice}>{activeTab === "calendar" && !players.length ? "Прогнозы игроков доступны на вкладке «Игроки»." : players.some(p => p.ep.value !== null) ? "Доступен опубликованный EP. Модель и качество указаны в источниках карточки; beta-прогноз не подтверждает готовность xG-модели." : "Прогноз выбранного периода пока не готов."} {localizedText(language, "A dash marks missing data. Transfers stay in the local draft.", "Неизвестное обозначено «—». Внешнее выполнение трансферов отсутствует.")}</p>
-    <label className="block">{localizedText(language, "Forecast period", "Период прогноза")} <select className={control} value={rolling ? "rolling" : "week"} onChange={e => { optimizer.cancel(); setRolling(e.target.value === "rolling"); }}><option value="rolling">{localizedText(language, "Estimated next seven days", "Ближайшие 7 дней · оценка")}</option><option value="week">{localizedText(language, "Official fantasy week", "Официальная фэнтези-неделя")}</option></select></label>
+    <label className="block">{localizedText(language, "Forecast period", "Период прогноза")} <select className={control} value={requestedRolling ? "rolling" : "week"} onChange={e => { optimizer.cancel(); setRolling(e.target.value === "rolling"); }}><option value="rolling">{localizedText(language, "Estimated next seven days", "Ближайшие 7 дней · оценка")}</option><option value="week">{localizedText(language, "Official fantasy week", "Официальная фэнтези-неделя")}</option></select></label>
     {(!rolling || activeTab === "calendar") && <label className="block">{localizedText(language, "Official week", "Официальная неделя")} <select className={control} value={weekId} onChange={e => { optimizer.cancel(); setWeekId(e.target.value); }}>{!weeks.length && <option value="">{localizedText(language, "Calendar not imported", "Календарь не импортирован")}</option>}{weeks.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}</select></label>}
     {(!rolling || activeTab === "calendar") && week && <p className="text-sm">{week.verified ? `${week.startsAt} — ${week.endsAt}` : "Точное время границ недели не подтверждено. Автоматического сброса по понедельникам нет."}</p>}
     {activeTab === "calendar" ? <KhlCalendar key={weekId} contestId={contestId} weekId={weekId}/> :
-      tab === "calendar" && !sourcePlayers.length && !loadedPlayers
+      tab === "calendar" && !pool.detailed
         ? <div role="status">{statsBusy || !statsMessage ? "Загрузка игроков…" : statsMessage}
-          {!statsBusy && statsMessage && <button className={control} onClick={() => setRefreshRevision(n => n + 1)}>Повторить</button>}</div>
+          {!statsBusy && statsMessage && <button className={control} onClick={() => pool.reload()}>Повторить</button>}</div>
         : <div className={activeTab === "squad" ? styles.workspace : styles.catalog}>
     {activeTab === "squad" && <div className={styles.roster}>
       <Link className={control} href={`/machete/khl/squad?contestId=${encodeURIComponent(contestId)}&new=1`}>{localizedText(language, "New draft", "Новый вариант")}</Link>
@@ -301,13 +250,13 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
     </tr>)}</tbody></table></div>
     <details className="rounded border p-3"><summary className="min-h-11 cursor-pointer">{localizedText(language, "Metric guide", "Справка показателей")}</summary><dl className="space-y-3 text-sm">{Object.entries(khlStatHelp).map(([key, help]) => <div key={key}><dt className="font-semibold">{({player:'Игрок',club:'Клуб / позиция',selection:'Выбор',compare:'Сравнение',price:'Цена',toiSeconds:'TOI',ppToiSeconds:'PP',pkToiSeconds:'PK',attackZoneSeconds:'Атака',officialFp:'FP',ep:'EP',ixg:'ixG',shotsOnGoal:'Броски',goals:'Голы',assists:'Передачи',pimMinutes:'Штрафные минуты',plusMinus:'Плюс-минус',blockedShots:'Блоки',saves:'Сэйвы',goalsAgainst:'Пропущено'} as Record<string,string>)[key]}</dt><dd>{help}</dd></div>)}</dl></details>
     <div className="flex gap-2"><button className={control} disabled={!page} onClick={() => setPage(page - 1)}>Назад</button><button className={control} disabled={(page + 1) * 50 >= filtered.length} onClick={() => setPage(page + 1)}>Далее</button></div>
-    <label className="block">{localizedText(language, "Stats period", "Период статистики")} <select className={control} value={statPeriod} onChange={e => { setStatPeriod(e.target.value as typeof statPeriod); setPage(0); }}><option value="season">{localizedText(language, "Current season · match totals", "Текущий сезон · сумма протоколов")}</option><option value="recent">{localizedText(language, "Recent games · averages", "Последние матчи · среднее")}</option><option value="previous">{localizedText(language, "Previous season · KHL and Sports", "Прошлый сезон · КХЛ и Sports")}</option></select></label>
+    <label className="block">{localizedText(language, "Stats period", "Период статистики")} <select className={control} value={requestedPeriod} onChange={e => { setStatPeriod(e.target.value as typeof requestedPeriod); setPage(0); }}><option value="season">{localizedText(language, "Current season · match totals", "Текущий сезон · сумма протоколов")}</option><option value="recent">{localizedText(language, "Recent games · averages", "Последние матчи · среднее")}</option><option value="previous">{localizedText(language, "Previous season · KHL and Sports", "Прошлый сезон · КХЛ и Sports")}</option></select></label>
     {statPeriod === "previous" && <p className="text-sm">{localizedText(language, "History available for", "Архив доступен у")} {players.filter(p => p.previousSeasonStats?.games).length} из {players.length} {localizedText(language, "players. League newcomers may have no prior KHL season. Shots and detailed time require source data.", "игроков. У новичков лиги прошлый сезон КХЛ может отсутствовать. Броски и подробное время показаны только при наличии в источнике.")}</p>}
-    <label className="block">{localizedText(language, "Games for averages", "История для средних")} <select className={control} value={historyWindow} onChange={e => setHistoryWindow(Number(e.target.value) as 5 | 10 | 20)}>{[5, 10, 20].map(n => <option key={n} value={n}>{n} матчей</option>)}</select></label>
+    <label className="block">{localizedText(language, "Games for averages", "История для средних")} <select className={control} value={pool.size} onChange={e => pool.select(Number(e.target.value) as 5 | 10 | 20)}>{[5, 10, 20].map(n => <option key={n} value={n}>{n} матчей</option>)}</select></label>
     {!rolling && <label className="block">Горизонт EP <select className={control} value={horizonWeeks} onChange={e => { optimizer.cancel(); setHorizonWeeks(Number(e.target.value)); }}>{[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} нед.</option>)}</select></label>}
     <div className="flex flex-wrap gap-2"><select aria-label={localizedText(language, "Table profile", "Профиль таблицы")} className={control} value="" onChange={e => { const pos = e.target.value as KhlPosition; setPosition(pos); setSortField(pos === "G" ? "saves" : pos === "D" ? "toiSeconds" : "ixg"); setDirection(-1); setPage(0); }}><option value="">{localizedText(language, "G / D / F profile", "Профиль G / D / F")}</option><option value="G">G · сэйвы</option><option value="D">{localizedText(language, "D · ice time", "D · игровое время")}</option><option value="F">{localizedText(language, "F · available ixG", "F · готовый ixG")}</option></select><select aria-label={localizedText(language, "Sort by", "Сортировать по")} className={control} value={sortField} onChange={e => { setSortField(e.target.value as typeof sortField); setPage(0); }}>{[["price", "Цена"], ["ep", "EP"], ["officialFp", "FP"], ["toiSeconds", "TOI"], ["ppToiSeconds", "PP TOI"], ["pkToiSeconds", "PK TOI"], ["attackZoneSeconds", "Атака"], ["ixg", "ixG"], ["shotsOnGoal", "Броски"], ["goals", "Голы"], ["assists", "Передачи"], ["pimMinutes", "Штраф, мин"], ["plusMinus", "+/−"], ["saves", "SV"], ["goalsAgainst", "GA"]].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select><input aria-label={localizedText(language, "Minimum TOI in minutes", "Минимальный TOI в минутах")} className={`${control} w-44`} type="number" min="0" value={minimumToi} placeholder={localizedText(language, "Min TOI, minutes", "TOI от, минуты")} onChange={e => { setMinimumToi(e.target.value); setPage(0); }}/></div>
     <div className="flex flex-wrap gap-2"><button className={control} onClick={savePreferences}>{localizedText(language, "Save view settings", "Сохранить настройки вида")}</button><select aria-label={localizedText(language, "Open player card", "Открыть карточку игрока")} className={`${control} max-w-full`} value={detailId ?? ""} onChange={e => setDetailId(e.target.value || null)}><option value="">{localizedText(language, "Player card and history", "Карточка и история игрока")}</option>{filtered.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
-    <div id="khl-player-details">{detailId && players.some(p => p.id === detailId) && <KhlPlayerDetails period={rolling ? "Ближайшие 7 дней" : `Выбранные недели: ${horizonWeeks}`} key={detailId} player={players.find(p => p.id === detailId)!} onClose={() => setDetailId(null)}/>}</div>
+    <div id="khl-player-details">{detailId && players.some(p => p.id === detailId) && <KhlPlayerDetails loadArchive={!pool.detailed} period={rolling ? "Ближайшие 7 дней" : `Выбранные недели: ${horizonWeeks}`} key={detailId} player={players.find(p => p.id === detailId)!} onClose={() => setDetailId(null)}/>}</div>
     {compare.length >= 2 && <section className="rounded border p-4"><h2 className="font-bold">{localizedText(language, "Comparison · selected period", "Сравнение · выбранный период")}</h2><div className="grid gap-3 sm:grid-cols-2">{players.filter(p => compare.includes(p.id)).map(p => <article key={p.id}><h3>{p.name} · {p.position}</h3><p>Цена {formatKhlNumber(p.price.value)} · TOI {formatToi(p.toiSeconds.value)} · EP {formatKhlNumber(p.ep.value)}</p><p>{p.position === "G" ? `SV ${formatKhlNumber(p.saves.value)} / GA ${formatKhlNumber(p.goalsAgainst.value)}` : `ixG ${formatKhlNumber(p.ixg.value)} / PP ${formatToi(p.ppToiSeconds.value)}`}</p></article>)}</div></section>}
     </div></div>}
     {profileRequired && <Link className={control} href="/profile">{localizedText(language, "Link Sports profile", "Привязать профиль Sports")}</Link>}

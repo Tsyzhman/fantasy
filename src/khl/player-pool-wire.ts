@@ -64,3 +64,57 @@ export function unpackKhlPool(data: KhlPool, contestId: string): KhlPlayer[] {
     return player as KhlPlayer;
   });
 }
+
+// Initial HTML embeds a JSON string inside the React payload. Store column
+// names once per row shape. Unlike a null sentinel this preserves the
+// distinction between a missing statistic and an explicitly unknown value.
+type Table = { columns: string[][]; rows: unknown[][] };
+
+function table(records: object[]): Table {
+  const columns: string[][] = [], index = new Map<string, number>();
+  const rows = records.map(record => {
+    const keys = Object.keys(record).filter(k => Reflect.get(record, k) !== undefined);
+    const signature = JSON.stringify(keys);
+    let id = index.get(signature);
+    if (id === undefined) {
+      id = columns.push(keys) - 1;
+      index.set(signature, id);
+    }
+    return [id, ...keys.map(k => Reflect.get(record, k))];
+  });
+  return { columns, rows };
+}
+
+function records<T>(table: Table): T[] {
+  return table.rows.map(values => {
+    const keys = table.columns[values[0] as number];
+    if (!keys || values.length !== keys.length + 1) throw Error("KHL_POOL_COLUMNS");
+    return Object.fromEntries(keys.map((key, i) => [key, values[i + 1]])) as T;
+  });
+}
+
+type Season = NonNullable<Row["seasonStats"]>;
+type Compact = Omit<Row, "seasonStats"> & { season?: [number, string | null, ...Array<number | null>] };
+
+export function serializeInitialPool(players: KhlPlayer[]): string {
+  const { rows, facts, fixtures } = packKhlPool(players);
+  const items = rows.map(({ seasonStats: stats, ...row }): Compact => {
+    if (!stats) return row;
+    return { ...row, season: [stats.games, stats.asOf, ...playerStatFields.flatMap(k =>
+      [stats.totals[k].value, stats.totals[k].knownGames])] };
+  });
+  return JSON.stringify({ rows: table(items), facts: table(facts), fixtures: table(fixtures) });
+}
+
+export function parseInitialPool(input: string, contestId: string): KhlPlayer[] {
+  const data = JSON.parse(input) as Record<"rows" | "facts" | "fixtures", Table>;
+  const rows = records<Compact>(data.rows).map(({ season, ...row }): Row => {
+    if (!season) return row;
+    const [games, asOf, ...cells] = season;
+    if (cells.length !== 2 * playerStatFields.length) throw Error("KHL_POOL_TOTALS");
+    const totals = Object.fromEntries(playerStatFields.map((key, i) =>
+      [key, { value: cells[i * 2], knownGames: cells[i * 2 + 1] }])) as Season["totals"];
+    return { ...row, seasonStats: { games, asOf, totals } };
+  });
+  return unpackKhlPool({ format: "pool-v1", rows, facts: records(data.facts), fixtures: records(data.fixtures) }, contestId);
+}
