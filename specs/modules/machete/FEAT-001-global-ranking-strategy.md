@@ -138,6 +138,8 @@ round contract.
 
 ### Verified inputs for football Squad {#forecast-input-readiness}
 
+При постановке задания календарь не запрашивается. В пределах одного запуска проверка сезонов, составов и календаря разделяет паузу в пять минут после HTTP 403 для трёх разных лиг на /data/leagues. Перепроверка известных матчей не считается подтверждением календаря. Для даты последнего полного сбора требуется завершённая общая задача с проверкой каждой включённой лиги по фактически прочитанным матчам, включая старые задания с повторяющимися сезонами.
+
 When discovery fails, an incremental run may separately reconcile existing
 FotMob identities in the exact league and season. Verify the match, parent
 competition, oriented teams, kickoff and status before writing. A standalone

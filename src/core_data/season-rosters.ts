@@ -15,11 +15,15 @@ export type SeasonRosterSyncResult = {
   players: number;
 };
 
-export async function resolveProviderCurrentSeason(client: FotMobClient, config: LeagueIngestionConfig, fallbackSeason: string) {
+export async function resolveProviderCurrentSeason(client: FotMobClient, config: LeagueIngestionConfig, fallbackSeason: string,
+  access?: { reset(): void; observe(league: number, error: unknown): void }
+) {
   try {
     const league = await client.getLeague(String(config.league_id));
+    access?.reset();
     return normalizeSeasonLabel(league.season) ?? fallbackSeason;
   } catch (error) {
+    access?.observe(config.league_id, error);
     console.warn(
       `[core_data] Could not resolve current FotMob season for league ${config.league_id}: ${error instanceof Error ? error.message : "unknown error"}`
     );

@@ -77,6 +77,29 @@ export async function runSequentialScopesIndependently<T>(
   return { stopped: false };
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+ * Older jobs had duplicate season scopes and no source_health. Check the actual
+ * league set instead of inferring success from a row count or roster status. */
+export async function lastCompleteDailyCalendar(prisma: PrismaClient, ids: number[]) {
+  if (!ids.length) return null;
+  const [last] = await prisma.$queryRaw<{ finished_at: Date }[]>`
+    SELECT j.finished_at
+    FROM ingestion_jobs j
+    WHERE j.job_type = 'incremental_update' AND j.status IN ('completed','completed_with_errors')
+      AND j.finished_at IS NOT NULL AND j.processed_scopes = j.total_scopes
+      AND j.total_scopes >= ${ids.length} AND NOT (j.metadata ? 'target_league_ids')
+      AND (SELECT count(DISTINCT s->>'source_league_id') = ${ids.length}
+             AND bool_and(s->>'error_stage' IS DISTINCT FROM 'discovering_fixtures'
+               AND CASE WHEN s->>'fixtures_discovered' ~ '^[0-9]{1,8}$' AND s->>'minimum_fixtures_required' ~ '^[0-9]{1,8}$'
+                   THEN (s->>'fixtures_discovered')::int >= greatest(1,(s->>'minimum_fixtures_required')::int)
+                   ELSE false END)
+           FROM jsonb_array_elements(CASE WHEN jsonb_typeof(j.metadata->'completed_scopes')='array'
+              THEN j.metadata->'completed_scopes' ELSE '[]'::jsonb END) s
+           WHERE s->>'source_league_id' IN (${Prisma.join(ids.map(String))}))
+    ORDER BY j.finished_at DESC LIMIT 1`;
+  return last?.finished_at ?? null;
+}
+
 export async function getIngestionAdminStatus(prisma: PrismaClient) {
   const [activeJob, latestCompletedInitialBackfills, latestJob] = await Promise.all([
     prisma.ingestionJob.findFirst({
@@ -97,11 +120,9 @@ export async function getIngestionAdminStatus(prisma: PrismaClient) {
   const initialScopes = await scopesForInitialBackfillMode(prisma, "full");
 
   return {
-    last_complete_daily_calendar_at: (await prisma.ingestionJob.findFirst({
-      where: { jobType: "incremental_update", status: { in: ["completed", "completed_with_errors"] },
-        totalScopes: configs.length, metadata: { path: ["source_health", "missing"], equals: 0 } },
-      select: { finishedAt: true }, orderBy: { finishedAt: "desc" }
-    }))?.finishedAt ?? null,
+    last_complete_daily_calendar_at: await lastCompleteDailyCalendar(prisma, configs.map(c => c.league_id)),
+    calendar_health: latestJob?.jobType === "incremental_update" && Array.isArray(metadataRecord(latestJob.metadata).completed_scopes)
+      ? calendarHealth(metadataRecord(latestJob.metadata).completed_scopes as unknown as CompletedScopeMetadata[]) : null,
     initial_backfill_completed: Boolean(latestInitialBackfill),
     initial_backfill_completed_at: latestInitialBackfill?.finishedAt ?? null,
     total_configured_leagues: configs.length,
@@ -160,7 +181,8 @@ export async function run_incremental_update(prisma: PrismaClient, input: StartJ
 
   const client = input.client ?? createFotMobClient();
   const targetLeagueIds = normalizeTargetLeagueIds(input.targetLeagueIds);
-  const scopes = await buildIncrementalScopes(prisma, client, targetLeagueIds);
+  // Only the worker resolves provider seasons. Queueing never needs a remote read.
+  const scopes = await buildIncrementalScopes(prisma, client, targetLeagueIds, null);
   const result = await createLockedJob(prisma, {
     jobType: "incremental_update",
     data: {
@@ -196,8 +218,9 @@ export async function run_ingestion_job_by_id(prisma: PrismaClient, jobId: strin
   if (!canCurrentWorkerRunJob(job, input)) return { job: serializeIngestionJob(job), ran: false };
 
   const client = input.client ?? createFotMobClient();
-  const scopes = await scopesForJob(prisma, job, client);
-  await runIngestionJob(prisma, job.id, job.jobType as IngestionJobType, scopes, client);
+  const access = new CalendarAccessWindow();
+  const scopes = await scopesForJob(prisma, job, client, access);
+  await runIngestionJob(prisma, job.id, job.jobType as IngestionJobType, scopes, client, access);
 
   const updatedJob = await prisma.ingestionJob.findUnique({ where: { id: job.id } });
   return { job: updatedJob ? serializeIngestionJob(updatedJob) : null, ran: true };
@@ -253,7 +276,7 @@ type ScopeAttemptProgress = {
 };
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
-async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: IngestionJobType, scopes: IngestionScope[], client: FotMobClient) {
+async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: IngestionJobType, scopes: IngestionScope[], client: FotMobClient, access: CalendarAccessWindow) {
   const ingestionRepository = new CoreIngestionRepository(prisma);
   const ruleset = await new FantasyPointsRepository(prisma).createRuleset(defaultRuleset);
   const jobSnapshot = await prisma.ingestionJob.findUnique({
@@ -277,7 +300,6 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
   );
   const scopeAttempts = new Map<number, ScopeAttemptProgress>();
   const processedIds = new Set<string>();
-  const access = new CalendarAccessWindow();
   const daily = jobType === "incremental_update";
 
   try {
@@ -812,11 +834,11 @@ async function runningJob(prisma: PrismaClient) {
   });
 }
 
-async function scopesForJob(prisma: PrismaClient, job: IngestionJob, client: FotMobClient) {
+async function scopesForJob(prisma: PrismaClient, job: IngestionJob, client: FotMobClient, access: CalendarAccessWindow) {
   if (job.jobType === "initial_backfill") {
     return scopesForInitialBackfillMode(prisma, backfillModeFromMetadata(job.metadata), initialBackfillTargetLeagueIds(job.metadata));
   }
-  if (job.jobType === "incremental_update") return buildIncrementalScopes(prisma, client, incrementalTargetLeagueIds(job.metadata));
+  if (job.jobType === "incremental_update") return buildIncrementalScopes(prisma, client, incrementalTargetLeagueIds(job.metadata), access);
   throw new Error(`Unsupported ingestion job type: ${job.jobType}`);
 }
 
@@ -895,7 +917,8 @@ async function isCancelled(prisma: PrismaClient, jobId: string) {
 export async function buildIncrementalScopes(
   prisma: PrismaClient,
   client: FotMobClient,
-  targetLeagueIds?: readonly number[]
+  targetLeagueIds?: readonly number[],
+  access: CalendarAccessWindow | null = new CalendarAccessWindow()
 ) {
   const requestedLeagueIds = normalizeTargetLeagueIds(targetLeagueIds);
   const configs = requestedLeagueIds
@@ -930,7 +953,9 @@ export async function buildIncrementalScopes(
   for (const scope of baseScopes) {
     const config = configs.find((candidate) => candidate.league_id === scope.league_id);
     const providerSeason = providerSeasons.get(scope.league_id)
-      ?? (config ? await resolveProviderCurrentSeason(client, config, scope.season) : scope.season);
+      ?? (config && access && !access.paused()
+        ? await resolveProviderCurrentSeason(client, config, scope.season, access)
+        : scope.season);
     providerSeasons.set(scope.league_id, providerSeason);
     const season = latestSeason(scope.season, seasonsByLeagueId.get(scope.league_id));
     const latestProviderSeason = latestSeason(season, providerSeason);

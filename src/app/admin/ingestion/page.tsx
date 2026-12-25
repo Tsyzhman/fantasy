@@ -27,6 +27,7 @@ export default async function AdminIngestionPage() {
     loadFoontasySyncScopes(prisma)
   ]);
   const job = status.active_job ?? status.latest_job;
+  const calendar = status.calendar_health;
   const progress = calculateProgress(job);
   const dataQuality = summarizeDataQuality(job?.metadata);
 
@@ -75,6 +76,18 @@ export default async function AdminIngestionPage() {
           <span className="rounded bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-700">
             <I18nText en="Overall" ru="Всего" /> {formatProgress(progress.overall)}
           </span>
+        </div>
+        <div className="mt-3 text-sm text-slate-600">
+          <I18nText en="Last complete calendar" ru="Последний полный календарь" /> · {formatIso(status.last_complete_daily_calendar_at)}
+          {calendar && calendar.total > 0 ? (
+            <p className={calendar.missing ? "mt-1 text-amber-800" : "mt-1"}>
+              <I18nText en="Calendar" ru="Календарь" /> {calendar.discovered}/{calendar.total}
+              {" · "}<I18nText en="Rosters" ru="Составы" /> {calendar.total - calendar.rostersMissing}/{calendar.total}
+              {" · "}<I18nText en="Known matches verified" ru="Перепроверено известных матчей" /> {calendar.knownVerified}
+              {" · "}<I18nText en="With player stats" ru="Из них со статистикой игроков" /> {calendar.playerDetails}
+              {" · "}<I18nText en="Paused" ru="Отложено" /> {calendar.deferred}
+            </p>
+          ) : null}
         </div>
         <div className="mt-4 h-2 overflow-hidden rounded bg-slate-100">
           <div className="h-full bg-emerald-500" style={{ width: `${progress.overall}%` }} />
