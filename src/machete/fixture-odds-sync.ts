@@ -1,3 +1,4 @@
+/** @spec spec://common/structure#root */
 import type { PrismaClient } from "@prisma/client";
 
 import { fantasySquadLeagueFotMobIds } from "@/lib/leagues/display";
@@ -29,6 +30,7 @@ export async function syncFonbetFixtureOdds(
   client = new PublicFonbetOddsClient(),
   now = new Date()
 ): Promise<FixtureOddsSyncResult> {
+  const started = performance.now();
   const [events, matches] = await Promise.all([
     client.getAllFixtureOdds(),
     prisma.coreMatch.findMany({
@@ -49,7 +51,9 @@ export async function syncFonbetFixtureOdds(
   ]);
 
   const eligibleEvents = events.filter(hasAtLeastOneCompleteDirectMarket);
+  const loaded = performance.now();
   const matched = matchFonbetOddsToMatches(matches, eligibleEvents);
+  const compared = performance.now();
   let stored = 0;
   for (const item of matched) {
     const event = item.event;
@@ -61,6 +65,10 @@ export async function syncFonbetFixtureOdds(
     stored += 1;
   }
 
+  if (process.env.NODE_ENV === "production") console.info(JSON.stringify({
+    scope: "fixture-odds-timing", loadMs: Math.round(loaded - started), compareMs: Math.round(compared - loaded),
+    writeMs: Math.round(performance.now() - compared), matches: matches.length, events: eligibleEvents.length, stored
+  }));
   return {
     fetchedEvents: events.length,
     eligibleEvents: eligibleEvents.length,
@@ -75,13 +83,24 @@ export function matchFonbetOddsToMatches(matches: MatchCandidate[], events: Fonb
   const usedEventIds = new Set<string>();
   const result: Array<{ match: MatchCandidate; event: FonbetFixtureOdds }> = [];
 
+  // Preserve feed order within the league. In particular an event may only
+  // be consumed once and ambiguous candidates must still be rejected.
+  const byLeague = new Map<string, { event: FonbetFixtureOdds; kickoff: number }[]>();
+  for (const event of events) {
+    const kickoff = event.startsAt ? Date.parse(event.startsAt) : NaN;
+    if (!Number.isFinite(kickoff)) continue;
+    const league = fonbetSportNameToFotMobLeagueId(event.sportName);
+    if (!league) continue;
+    const list = byLeague.get(league) ?? [];
+    list.push({ event, kickoff });
+    byLeague.set(league, list);
+  }
   for (const match of matches) {
     if (!match.matchDate || !match.homeTeam || !match.awayTeam || match.leagueId === null) continue;
-    const candidates = events
-      .filter((event) => !usedEventIds.has(event.eventId))
-      .filter((event) => fonbetSportNameToFotMobLeagueId(event.sportName) === String(match.leagueId))
-      .filter((event) => event.startsAt && Math.abs(Date.parse(event.startsAt) - match.matchDate!.getTime()) <= kickoffToleranceMs)
-      .map((event) => ({ event, score: fixtureNameScore(match, event) }))
+    const at = match.matchDate.getTime();
+    const candidates = (byLeague.get(String(match.leagueId)) ?? [])
+      .filter(({ event, kickoff }) => Math.abs(kickoff - at) <= kickoffToleranceMs && !usedEventIds.has(event.eventId))
+      .map(({ event }) => ({ event, score: fixtureNameScore(match, event) }))
       .filter((candidate) => candidate.score >= 0.52)
       .sort((left, right) => right.score - left.score);
 

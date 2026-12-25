@@ -194,11 +194,19 @@ function fantasyFootballScoutTeamBlocks(html: string) {
 }
 
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#apply */
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
+export class LineupsNotPublishedError extends Error {}
+
 export function parseGazzettaProbableLineups(html: string): ParsedProbableLineupPage {
   const root = parse(html);
   const lineups: ProbableTeamLineup[] = [];
 
-  for (const match of root.querySelectorAll(".probabiliFormazioni .bck-box-match-details")) {
+  const matches = root.querySelectorAll(".probabiliFormazioni .bck-box-match-details");
+  const notice = elementText(root.querySelector(".probabiliFormazioni .box-not-found-match"));
+  if (!matches.length && /non sono ancora disponibili/i.test(notice ?? "")) {
+    throw new LineupsNotPublishedError("Gazzetta has not published the upcoming lineups.");
+  }
+  for (const match of matches) {
     const homeTeamNode = match.querySelector(".details-team.is--home .details-team__name");
     const awayTeamNode = match.querySelector(".details-team.is--away .details-team__name");
     const homeTeamName = elementText(homeTeamNode);

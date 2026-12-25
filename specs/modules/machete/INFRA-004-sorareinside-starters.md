@@ -76,6 +76,8 @@ For Gazzetta a shorter page can describe the remaining fixtures of one round. Re
 
 ### Last successful lineup refresh {#freshness}
 
+For Gazzetta, an explicit upcoming-lineup unavailability notice in the championship container with no match cards produces `NOT_PUBLISHED` and ends that request. An empty or unknown document remains an error. Retain the last usable check and prior starting flags in both cases.
+
 For each active team in a league and season, show the latest successful full XI import or verification. A successful recheck counts even when the players and percentages are unchanged. Use the committed application time in `metadata.probableLineup.appliedAt`. When a full XI is confirmed without replacing that publication, record `metadata.startingXiVerifiedAt` in the same transaction. Use the later valid receipt. A verified last match counts as a successful check of the starting XI and supplies no prediction of its own.
 
 Errors, partial lineups, protected or skipped writes, dry runs, manual flags and roster maintenance leave this time alone. Keep `startingXiChangedAt` for actual flag and roster changes that invalidate calculations. Squad reads the earliest and latest per-team receipts live, even when using an older pool. Show a missing receipt as unknown. League summaries and Home use the latest receipt. Team cards show the individual receipt.

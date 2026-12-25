@@ -14,7 +14,6 @@ import {
   fplPriceRows,
   latestFinalizedFplGameweek,
   latestPublishedFplGameweek,
-  normalizeFplEntryId,
   parseFplBootstrap,
   parseFplFixtures,
   parseFplLiveEvent,

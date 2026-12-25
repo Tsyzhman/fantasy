@@ -1,4 +1,6 @@
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#ffo-current-round */
+import { recordFootballSourceCheck } from "./football-source-health";
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#ffo-current-round */
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { loadFoontasySyncScopes, type FoontasySyncScope } from "@/machete/fantasy-source-sync-config";
@@ -74,9 +76,13 @@ async function runScheduledFoontasyPass(state: SchedulerState, credentials: Foon
     for (const scope of scopes) {
       const { sourceKey, season } = scope;
       const fields = { leagueId: String(scope.leagueId), sourceKey, season };
+      const key = { source: "FOONTASY_SPORTS", leagueId: scope.leagueId, season };
+      let lastGoodAt: Date | null = null;
       try {
         const target = await loadFoontasyScheduledTour(scope, now);
+        lastGoodAt = target?.fetchedAt ?? null;
         if (!target) {
+          await recordFootballSourceCheck(prisma, { ...key, status: "NO_OPEN_ROUND" });
           counts.unavailable++;
           logger.info("Foontasy has no open Sports.ru tour to import.", fields);
           continue;
@@ -84,6 +90,7 @@ async function runScheduledFoontasyPass(state: SchedulerState, credentials: Foon
         const slot = new Date(now);
         slot.setUTCHours(4, 0, 0, 0);
         if (target.fetchedAt && target.fetchedAt >= slot && !foontasyImportDue(target.tour, target.fetchedAt, now)) {
+          await recordFootballSourceCheck(prisma, { ...key, status: "CURRENT", lastGoodAt });
           counts.current++;
           logger.info("Foontasy already has a forecast for the open Sports.ru tour.", { ...fields, tourId: target.tour.tourId });
           continue;
@@ -92,10 +99,14 @@ async function runScheduledFoontasyPass(state: SchedulerState, credentials: Foon
         const config = { ...credentials, ...scope };
         session ??= openFoontasySession(config);
         const result = await syncFoontasyForecasts(prisma, config, { readPage: await session, expectedTour: target.tour });
+        await recordFootballSourceCheck(prisma, { ...key, status: "PUBLISHED", lastGoodAt: new Date() });
         counts.imported++;
         logger.info("Scheduled Foontasy forecasts synchronized.", { ...fields, tourId: target.tour.tourId, ...result });
       } catch (error) {
-        if (error instanceof FoontasySourceUnavailableError) counts.unavailable++;
+        const unavailable = error instanceof FoontasySourceUnavailableError;
+        await recordFootballSourceCheck(prisma, { ...key, status: unavailable ? "PARTIAL" : "FAILED", lastGoodAt,
+          reason: unavailable ? "SOURCE_UNAVAILABLE" : "FETCH_OR_APPLY" });
+        if (unavailable) counts.unavailable++;
         else counts.failed++;
         logger.warn("Foontasy scheduled scope could not publish a forecast.", { ...fields, error });
       }

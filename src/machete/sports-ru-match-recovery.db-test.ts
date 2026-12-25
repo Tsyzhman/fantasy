@@ -153,6 +153,11 @@ test("verified Sports.ru protocols repair missing matches and unblock only a cur
     await prisma.coreMatch.update({ where: { id: futureMatch }, data: { status: "SCHEDULED", cancelled: false, matchDate: futureAt } });
     const dailyRoster = await withSportsRuPlannerInputs(prisma, base, scope);
     assert.equal(dailyRoster.sportsRuInputs?.rosterFresh, true, "24h-old price observations survive until the next import");
+    const moscowRoster = await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SET LOCAL TIME ZONE 'Europe/Moscow'`;
+      return withSportsRuPlannerInputs(tx, base, scope);
+    });
+    assert.deepEqual(moscowRoster.sportsRuInputs, dailyRoster.sportsRuInputs);
     await prisma.fantasyPlayerPrice.updateMany({
       where: { contestId: contest.id, teamId: home }, data: { lastSeenAt: new Date(+now - 27 * 3_600_000) }
     });

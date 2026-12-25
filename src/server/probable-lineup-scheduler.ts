@@ -1,3 +1,6 @@
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
+import { LineupsNotPublishedError, ProbableLineupParseError } from "@/machete/probable-lineup-parsers";
+import { recordFootballSourceCheck } from "./football-source-health";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { enqueueCurrentXiTeamsSnapshotRefresh } from "@/machete/fantasy-player-pool-refresh-queue";
@@ -22,7 +25,7 @@ type SchedulerState = {
 
 type SourceRunResult = {
   source: ProbableLineupSourceKey;
-  status: "SUCCEEDED" | "PARTIAL" | "FAILED";
+  status: "SUCCEEDED" | "PARTIAL" | "FAILED" | "NOT_PUBLISHED";
   parsedTeams: number;
   appliedTeams: number;
   unchangedTeams: number;
@@ -138,13 +141,24 @@ export async function runProbableLineupSyncNow(
         };
         sources.push(result);
 
+        await recordFootballSourceCheck(prisma, {
+          source: definition.source, leagueId: definition.leagueId, season: plan.season,
+          status: status === "PARTIAL" ? "PARTIAL" : appliedTeams + unchangedTeams ? "PUBLISHED" : "NO_OPEN_ROUND",
+          reason: status === "PARTIAL" ? "INCOMPLETE" : undefined,
+          lastGoodAt: status === "SUCCEEDED" && appliedTeams + unchangedTeams ? fetchedAt : null
+        });
         const message = "Probable-lineup source synchronized.";
         if (status === "SUCCEEDED") logger.info(message, { trigger, ...result });
         else logger.warn(message, { trigger, ...result });
       } catch (error) {
+        const unpublished = error instanceof LineupsNotPublishedError;
+        await recordFootballSourceCheck(prisma, {
+          source: definition.source, leagueId: definition.leagueId, status: unpublished ? "NOT_PUBLISHED" : "FAILED",
+          reason: unpublished ? undefined : error instanceof ProbableLineupParseError ? "PARSER" : "FETCH_OR_APPLY"
+        });
         const result: SourceRunResult = {
           source: definition.key,
-          status: "FAILED",
+          status: unpublished ? "NOT_PUBLISHED" : "FAILED",
           parsedTeams: 0,
           appliedTeams: 0,
           unchangedTeams: 0,
@@ -153,6 +167,10 @@ export async function runProbableLineupSyncNow(
           error: errorMessage(error)
         };
         sources.push(result);
+        if (unpublished) {
+          logger.info("Probable lineups are not yet published.", { trigger, source: definition.key });
+          continue;
+        }
         logger.error("Probable-lineup source failed; its prior starting flags were preserved.", {
           trigger,
           ...result

@@ -1,3 +1,5 @@
+/** @spec spec://common/structure#root */
+import { FPL_MAX_SNAPSHOT_MINUTES, fplRequiredSnapshotAt, isFplSnapshotFresh } from "@/lib/providers/fpl-schedule";
 import { NextResponse } from "next/server";
 
 import { isDatabaseConfigured, prisma } from "@/lib/db";
@@ -6,7 +8,6 @@ import { FPL_LEAGUE_ID, FPL_PROVIDER, FPL_SEASON } from "@/lib/providers/fpl";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const MAX_SNAPSHOT_AGE_MINUTES = 12 * 60 + 15;
 const MINIMUM_MAPPED_PERCENT = 99;
 
 export async function GET() {
@@ -28,8 +29,9 @@ export async function GET() {
       prisma.providerEntityMap.count({ where: { contestId: contest.id, provider: FPL_PROVIDER, status: "UNMATCHED" } }),
       prisma.fantasyProviderPlayerMatchScore.findFirst({ where: { contestId: contest.id, provider: FPL_PROVIDER }, orderBy: [{ gameweek: "desc" }, { fetchedAt: "desc" }], select: { gameweek: true, fetchedAt: true } })
     ]);
-    const ageMinutes = snapshot ? Math.max(0, (Date.now() - snapshot.fetchedAt.getTime()) / 60_000) : null;
-    const fresh = ageMinutes !== null && ageMinutes <= MAX_SNAPSHOT_AGE_MINUTES;
+    const now = new Date();
+    const ageMinutes = snapshot ? Math.max(0, (+now - snapshot.fetchedAt.getTime()) / 60_000) : null;
+    const fresh = isFplSnapshotFresh(snapshot?.fetchedAt ?? null, now);
     const mappedPercent = priceCount > 0 ? (mappedPlayerCount / priceCount) * 100 : 0;
     const complete = priceCount > 0 && mappedPercent >= MINIMUM_MAPPED_PERCENT;
     let scoreStatus: "NOT_AVAILABLE_YET" | "READY" | "INCOMPLETE" = "NOT_AVAILABLE_YET";
@@ -52,7 +54,8 @@ export async function GET() {
       fresh,
       complete,
       minimumMappedPercent: MINIMUM_MAPPED_PERCENT,
-      maxSnapshotAgeMinutes: MAX_SNAPSHOT_AGE_MINUTES,
+      maxSnapshotAgeMinutes: FPL_MAX_SNAPSHOT_MINUTES,
+      requiredSnapshotAt: fplRequiredSnapshotAt(now).toISOString(),
       contestId: contest.id,
       sourceUrl: contest.sourceUrl,
       scoreStatus,

@@ -3,7 +3,6 @@ import test from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { FotMobFixtureDetailsUnavailableError, type FotMobClient } from "./fotmob_client";
-import { run_next_ingestion_job } from "./ingestion-jobs";
 import { discover_matches_for_scope, fixtureRequiresDetailedPayload, ingest_match, ingest_scope } from "./ingestion";
 import { createIngestionScope } from "./ingestion-scope";
 import { parse_players } from "./parsers";

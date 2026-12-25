@@ -1,5 +1,5 @@
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { parse_match_metadata, parse_player_stats } from "@/core_data/parsers";
 import { createFotMobClient, FotMobAccessError, RateLimitedError } from "./client";
 import { PlayerPageUnavailable, readPublicPlayerPage, type PublicProfile } from "./public-player-page";
@@ -100,22 +100,47 @@ export function historyRows(playerId: bigint, payload: unknown, now: Date) {
   }));
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export async function missingPlayerHistory(db: PrismaClient, scopes: { leagueId: bigint; season: string }[]) {
+  if (!scopes.length) return [];
+  // Prisma 5 translates stats.none to NOT IN over the entire match history.
+  // Keep the 1,000 membership limit before any deduplication or freshness checks.
+  const keys = scopes.map(s => Prisma.sql`(${s.leagueId}, ${s.season})`);
+  return db.$queryRaw<{ leagueId: bigint; playerId: bigint; verifiedHistory: Prisma.JsonValue }[]>`
+    SELECT gaps.league_id AS "leagueId", gaps.player_id AS "playerId", a.verified_history AS "verifiedHistory"
+    FROM (
+      SELECT t.league_id, t.player_id
+      FROM team_player_seasons t JOIN players p ON p.id = t.player_id
+      WHERE t.active AND (t.league_id, t.season) IN (${Prisma.join(keys)}) AND p.source = 'fotmob'
+        AND NOT EXISTS (SELECT 1 FROM match_player_stats m WHERE m.player_id = t.player_id)
+      ORDER BY t.league_id, t.player_id LIMIT 1000
+    ) gaps
+    LEFT JOIN player_archive_fetch_states a ON a.player_id = gaps.player_id
+    ORDER BY gaps.league_id, gaps.player_id`;
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export async function verifiedHistoryWithoutStats(db: PrismaClient, playerIds: bigint[]) {
+  if (!playerIds.length) return [];
+  // Players outside the selected window may still have detailed history in another league.
+  return db.$queryRaw<{ playerId: bigint; verifiedHistory: Prisma.JsonValue }[]>`
+    SELECT a.player_id AS "playerId", a.verified_history AS "verifiedHistory"
+    FROM player_archive_fetch_states a
+    WHERE a.player_id IN (${Prisma.join(playerIds)}) AND a.verified_history IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM match_player_stats m WHERE m.player_id = a.player_id)`;
+}
+
 /** @spec spec://common/INFRA-006-continuous-deployment#heavy-jobs */
 export async function recoverMissingPlayerHistory(db: PrismaClient, scopes: { leagueId: bigint; season: string }[], apply: boolean) {
   const client = createFotMobClient();
   const summary = { checked: 0, recovered: 0, matches: 0, errors: 0, stopped: false };
   if (!client.getKnownMatchPage || !scopes.length) return summary;
   const now = new Date();
-  const gaps = await db.teamPlayerSeason.findMany({
-    where: { active: true, OR: scopes.map(({leagueId, season}) => ({ leagueId, season })),
-      player: { source: "fotmob", stats: { none: {} } } },
-    select: { playerId: true, leagueId: true, player: { select: { archiveFetchState: { select: { verifiedHistory: true } } } } },
-    orderBy: [{ leagueId: "asc" }, { playerId: "asc" }], take: 1000
-  });
+  const gaps = await missingPlayerHistory(db, scopes);
   const pending = new Map<bigint, typeof gaps[number]>();
   const size = new Map<bigint, number>();
   for (const row of gaps) {
-    const previous = record(row.player.archiveFetchState?.verifiedHistory);
+    const previous = record(row.verifiedHistory);
     if (Date.parse(String(previous.checkedAt)) >= +now - 7 * day || pending.has(row.playerId)) continue;
     pending.set(row.playerId, row);
     size.set(row.leagueId, (size.get(row.leagueId) ?? 0) + 1);
@@ -132,7 +157,7 @@ export async function recoverMissingPlayerHistory(db: PrismaClient, scopes: { le
       const games = await confirmedHistory(profile, now, key => client.getKnownMatchPage!(key));
       if (games.length) { summary.recovered++; summary.matches += games.length; }
       if (!apply) continue;
-      const previous = record(row.player.archiveFetchState?.verifiedHistory);
+      const previous = record(row.verifiedHistory);
       if (!games.length && historyRows(playerId, previous, now).length) continue;
       const verifiedHistory: Prisma.InputJsonValue = { player: String(playerId), checkedAt: now.toISOString(), games };
       await db.playerArchiveFetchState.upsert({

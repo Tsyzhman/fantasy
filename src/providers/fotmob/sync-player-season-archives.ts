@@ -51,26 +51,25 @@ export async function syncMissingFotMobPlayerSeasonArchives(
   });
   const uniqueRoster = new Map(rosterRows.map((row) => [String(row.playerId), row]));
   const playerIds = [...uniqueRoster.values()].map((row) => row.playerId);
+  if (!playerIds.length) return { candidates: 0, deferred: 0, fetched: 0, archived: 0, skipped: 0, failed: 0 };
   const [fetchStates, currentStats] = await Promise.all([
     prisma.playerArchiveFetchState.findMany({
       where: { playerId: { in: playerIds } }, select: { playerId: true, lastSuccessAt: true }
     }),
-    prisma.matchPlayerStat.findMany({
+    prisma.matchPlayerStat.groupBy({
+      by: ["playerId"],
       where: {
         playerId: { in: playerIds },
+        minutes: { gt: 0 },
         match: {
           OR: currentScopes.map((scope) => ({ leagueId: scope.leagueId, season: scope.season }))
         }
       },
-      select: { playerId: true, minutes: true }
+      _sum: { minutes: true }
     })
   ]);
   const stateByPlayer = new Map(fetchStates.map((state) => [String(state.playerId), state]));
-  const currentMinutesByPlayer = new Map<string, number>();
-  for (const stat of currentStats) {
-    const key = String(stat.playerId);
-    currentMinutesByPlayer.set(key, (currentMinutesByPlayer.get(key) ?? 0) + Math.max(0, stat.minutes ?? 0));
-  }
+  const currentMinutesByPlayer = new Map(currentStats.map(row => [String(row.playerId), row._sum.minutes ?? 0]));
 
   const candidates = [...uniqueRoster.values()]
     .filter((row) => {
@@ -96,25 +95,14 @@ export async function syncMissingFotMobPlayerSeasonArchives(
         ? await client.getPlayerSeasonAggregates(providerPlayerId)
         : extractPlayerSeasonAggregates((await client.getPlayer(providerPlayerId)).raw, providerPlayerId);
       const stored = await persistPlayerSeasonAggregates(prisma, candidate.playerId, providerPlayerId, aggregates, now);
+      const success = {
+        providerPlayerId, lastAttemptAt: now, lastSuccessAt: now, lastError: null,
+        payloadHash: aggregatePayloadHash(aggregates), archivedRows: stored
+      };
       await prisma.playerArchiveFetchState.upsert({
         where: { playerId: candidate.playerId },
-        create: {
-          playerId: candidate.playerId,
-          providerPlayerId,
-          lastAttemptAt: now,
-          lastSuccessAt: now,
-          lastError: null,
-          payloadHash: aggregatePayloadHash(aggregates),
-          archivedRows: stored
-        },
-        update: {
-          providerPlayerId,
-          lastAttemptAt: now,
-          lastSuccessAt: now,
-          lastError: null,
-          payloadHash: aggregatePayloadHash(aggregates),
-          archivedRows: stored
-        }
+        create: { playerId: candidate.playerId, ...success },
+        update: success
       });
       fetched += 1;
       archived += stored;

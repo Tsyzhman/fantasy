@@ -6,7 +6,6 @@ import { reportedLineup } from "../fixture-recovery";
 import {
   asRecord,
   type JsonRecord,
-  type LeagueData,
   type MatchData,
   type MatchEventData,
   type MatchShotData,

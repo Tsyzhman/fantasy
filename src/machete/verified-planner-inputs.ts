@@ -1,11 +1,13 @@
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { ExpiringPromiseCache } from "@/lib/expiring-promise-cache";
+import { fplRequiredSnapshotAt } from "@/lib/providers/fpl-schedule";
 import { FPL_LEAGUE_ID, FPL_PROVIDER, FPL_SEASON } from "@/lib/providers/fpl";
 import { plannerReadinessBlocksForecastActions, type PlannerReadiness, type VerifiedPlannerInputs } from "./planner_readiness";
 import { sportsRuFantasyPriceHealthThresholds } from "./sports_ru_fantasy_config";
 
+type InputsReader = Pick<PrismaClient, "$queryRaw">;
 type Scope = { contestId: string; leagueId: bigint; season: string };
 type ObservedInputs = {
   scheduleRevision: string | null;
@@ -19,10 +21,9 @@ type ObservedInputs = {
 };
 
 const inputsCache = new ExpiringPromiseCache<string, ObservedInputs | null>(16);
-const fplMaximumInputAgeHours = 26;
 
 export function withSportsRuPlannerInputs(
-  db: PrismaClient,
+  db: InputsReader,
   readiness: PlannerReadiness,
   scope: Scope,
   snapshot?: Pick<VerifiedPlannerInputs, "scheduleRevision" | "matchStatsAt"> | null
@@ -30,13 +31,13 @@ export function withSportsRuPlannerInputs(
   return withVerifiedPlannerInputs(db, readiness, scope, "SPORTS_RU", snapshot);
 }
 
-export function withFplPlannerInputs(db: PrismaClient, readiness: PlannerReadiness, scope: Scope) {
+export function withFplPlannerInputs(db: InputsReader, readiness: PlannerReadiness, scope: Scope) {
   if (scope.leagueId !== FPL_LEAGUE_ID || scope.season !== FPL_SEASON) return Promise.resolve(readiness);
   return withVerifiedPlannerInputs(db, readiness, scope, FPL_PROVIDER);
 }
 
 async function withVerifiedPlannerInputs(
-  db: PrismaClient,
+  db: InputsReader,
   readiness: PlannerReadiness,
   scope: Scope,
   provider: "SPORTS_RU" | typeof FPL_PROVIDER,
@@ -72,12 +73,16 @@ async function withVerifiedPlannerInputs(
   };
 }
 
-async function readVerifiedPlannerInputs(db: PrismaClient, scope: Scope, provider: "SPORTS_RU" | typeof FPL_PROVIDER) {
-  const now = new Date();
+async function readVerifiedPlannerInputs(db: InputsReader, scope: Scope, provider: "SPORTS_RU" | typeof FPL_PROVIDER) {
+  // Prisma stores these fields as UTC timestamp without time zone. Cross-type
+  // comparisons with a timestamptz parameter otherwise use the connection zone.
+  const instant = Date.now();
+  const utc = (ms: number) => Prisma.sql`${new Date(ms).toISOString()}::timestamp`;
+  const now = utc(instant);
   const isFpl = provider === FPL_PROVIDER;
-  const maximumAgeHours = isFpl ? fplMaximumInputAgeHours : sportsRuFantasyPriceHealthThresholds().maximumAgeHours;
-  const oldest = new Date(+now - maximumAgeHours * 3_600_000);
-  const overdue = new Date(+now - 6 * 3_600_000);
+  const oldest = utc(isFpl ? +fplRequiredSnapshotAt(new Date(instant))
+    : instant - sportsRuFantasyPriceHealthThresholds().maximumAgeHours * 3_600_000);
+  const overdue = utc(instant - 6 * 3_600_000);
   const openStatus = isFpl ? "SCHEDULED" : "NOT_STARTED";
   const closedStatus = isFpl ? "FINISHED" : "CLOSED";
   const [observed] = await db.$queryRaw<ObservedInputs[]>`

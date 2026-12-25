@@ -174,11 +174,15 @@ test("multiple tournament windows resolving to the same season run once", async 
   assert.equal(scopes.length, monthDay >= 605 && monthDay <= 901 ? 0 : 1);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 test("archive denial defers the rest without clearing a successful state", async () => {
   const writes: {update: Record<string, unknown>}[] = [];
   const db = {
-    teamPlayerSeason: { findMany: async () => [1n, 2n].map(playerId => ({ playerId, player: {rawRef: String(playerId)} })) },
-    matchPlayerStat: { findMany: async () => [] },
+    teamPlayerSeason: { findMany: async () => [1n, 2n, 3n].map(playerId => ({ playerId, player: {rawRef: String(playerId)} })) },
+    matchPlayerStat: { groupBy: async (query: { where: { minutes: unknown } }) => {
+      assert.deepEqual(query.where.minutes, { gt: 0 });
+      return [{ playerId: 3n, _sum: { minutes: 900 } }];
+    } },
     playerArchiveFetchState: { findMany: async () => [{playerId: 1n, lastSuccessAt: new Date(0)}],
       upsert: async (data: typeof writes[number]) => { writes.push(data); } }
   } as unknown as PrismaClient;
@@ -187,6 +191,7 @@ test("archive denial defers the rest without clearing a successful state", async
   assert.equal(result.failed, 1);
   assert.equal(result.fetched, 0);
   assert.equal(result.deferred, 1);
+  assert.equal(result.skipped, 1);
   assert.equal(writes.length, 1);
   assert.equal("lastSuccessAt" in writes[0].update, false);
 });

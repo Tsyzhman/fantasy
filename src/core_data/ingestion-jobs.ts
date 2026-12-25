@@ -25,8 +25,7 @@ import {
   INITIAL_BACKFILL_SEASON_WINDOW,
   scopesForCurrentSeasonLeagueBackfill,
   scopesForInitialBackfill,
-  scopesForIncrementalUpdate,
-  type LeagueIngestionConfig
+  scopesForIncrementalUpdate
 } from "./league-season-policy";
 import { sourceIdToBigInt, SPORTS_RU_MATCH_SOURCE } from "./models";
 import { mergeDataQualityTotals } from "./payload-normalization";
@@ -98,6 +97,11 @@ export async function getIngestionAdminStatus(prisma: PrismaClient) {
   const initialScopes = await scopesForInitialBackfillMode(prisma, "full");
 
   return {
+    last_complete_daily_calendar_at: (await prisma.ingestionJob.findFirst({
+      where: { jobType: "incremental_update", status: { in: ["completed", "completed_with_errors"] },
+        totalScopes: configs.length, metadata: { path: ["source_health", "missing"], equals: 0 } },
+      select: { finishedAt: true }, orderBy: { finishedAt: "desc" }
+    }))?.finishedAt ?? null,
     initial_backfill_completed: Boolean(latestInitialBackfill),
     initial_backfill_completed_at: latestInitialBackfill?.finishedAt ?? null,
     total_configured_leagues: configs.length,
@@ -273,6 +277,8 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
   );
   const scopeAttempts = new Map<number, ScopeAttemptProgress>();
   const processedIds = new Set<string>();
+  const access = new CalendarAccessWindow();
+  const daily = jobType === "incremental_update";
 
   try {
     await prisma.ingestionJob.update({
@@ -336,6 +342,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
 
       try {
         console.info(`[ingestion] Scope ${scopeOrdinal}/${scopes.length}: syncing rosters.`);
+        if (daily && access.paused()) throw new Error("CALENDAR_ACCESS_PAUSED");
         await sync_league_season_rosters(prisma, client, {
           leagueId: scope.league_id,
           canonicalLeagueId,
@@ -367,9 +374,12 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
       console.info(`[ingestion] Scope ${scopeOrdinal}/${scopes.length}: discovering fixtures.`);
       let discoveredMatches: DiscoveredScopeFixture[];
       try {
+        if (daily && access.paused()) throw new Error("CALENDAR_ACCESS_PAUSED");
         discoveredMatches = await discover_matches_for_scope(client, scope);
+        access.reset();
         if (!discoveredMatches.length) throw new Error("Empty FotMob calendar");
       } catch (discoveryError) {
+        if (daily && !access.paused()) access.observe(scope.league_id, discoveryError);
         // Keep the discovery failure (including zero fixture_ids) even if
         // every known match was verified. Aliases share the canonical queue.
         if (jobType === "incremental_update" && !isAliasScope && client.getKnownMatchPage
@@ -722,6 +732,11 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
     );
     if (sequence.stopped) return;
 
+    const scopeRows = metadataRecord(jobMetadata).completed_scopes;
+    const sourceHealth = calendarHealth(Array.isArray(scopeRows) ? scopeRows as unknown as CompletedScopeMetadata[] : []);
+    if (sourceHealth.missing || sourceHealth.rostersMissing) {
+      console.warn(JSON.stringify({ scope: "fotmob-coverage", ...sourceHealth }));
+    }
     const completedCanonicalScopes = aggregateCompletedCanonicalScopes(scopes, metadataRecord(jobMetadata).completed_scopes);
     const finalHasScopeErrors = completedCanonicalScopes.some((scope) => scope.status !== "completed");
     await prisma.ingestionJob.update({
@@ -738,6 +753,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
           current_scope_processed_matches: null,
           current_scope_status: "completed",
           has_scope_errors: finalHasScopeErrors,
+          source_health: sourceHealth,
           completed_canonical_scopes: completedCanonicalScopes
         })
       }
@@ -1117,4 +1133,36 @@ export function aggregateCompletedCanonicalScopes(scopes: IngestionScope[], valu
       finished_at: rows.map((row) => row?.finished_at).filter((item): item is string => Boolean(item)).sort().at(-1) ?? null
     };
   });
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export class CalendarAccessWindow {
+  private denied = new Set<number>();
+  private until = 0;
+  reset() { this.denied.clear(); this.until = 0; }
+  paused(now = Date.now()) {
+    if (this.until && now >= this.until) this.reset();
+    return this.until > now;
+  }
+  observe(league: number, error: unknown, now = Date.now()) {
+    if (!(error instanceof FotMobAccessError) || error.status !== 403 || !error.path.startsWith("/data/leagues")) {
+      this.reset();
+      return;
+    }
+    this.denied.add(league);
+    if (this.denied.size >= 3) this.until = now + 5 * 60_000;
+  }
+}
+
+export function calendarHealth(scopes: CompletedScopeMetadata[]) {
+  const missing = scopes.filter(s => s.error_stage === "discovering_fixtures" ||
+    s.fixtures_discovered < s.minimum_fixtures_required).length;
+  return {
+    total: scopes.length, missing, discovered: scopes.length - missing,
+    rostersMissing: scopes.filter(s => !s.roster_synced).length,
+    deferred: scopes.filter(s => s.error_message === "CALENDAR_ACCESS_PAUSED").length,
+    knownVerified: scopes.reduce((n, s) => n + (s.known_fixture_recovery?.verified.length ?? 0), 0),
+    playerDetails: scopes.reduce((n, s) => n + (s.known_fixture_recovery?.detailed.length ?? 0), 0),
+    failedFixtures: scopes.reduce((n, s) => n + (s.fixture_failures ?? 0), 0)
+  };
 }

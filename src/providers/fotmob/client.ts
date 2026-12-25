@@ -1,6 +1,6 @@
 import { mockFotMobFixtures, mockFotMobLeague, mockFotMobTeams } from "./mock-data";
 import { createXMasHeader, xMasSigningPath } from "./signing";
-import type { FotMobFixture, FotMobFixtureDetails, FotMobLeague, FotMobPlayer, FotMobPlayerMatchStat, FotMobPlayerSeasonAggregate, FotMobTeam } from "./types";
+import type { FotMobFixture, FotMobFixtureDetails, FotMobLeague, FotMobPlayer, FotMobPlayerSeasonAggregate, FotMobTeam } from "./types";
 
 import { createLogger } from "@/lib/logger";
 

@@ -1,8 +1,4 @@
-import {
-  FOTMOB_PITCH_LENGTH_METERS as FOTMOB_PITCH_LENGTH,
-  FOTMOB_PITCH_WIDTH_METERS as FOTMOB_PITCH_WIDTH,
-  normalize_fotmob_pitch_coordinates
-} from "@/lib/shot-coordinates";
+import { normalize_fotmob_pitch_coordinates } from "@/lib/shot-coordinates";
 
 export type FotMobShotRow = {
   match_id: number | null;

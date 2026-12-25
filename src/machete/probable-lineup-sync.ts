@@ -15,6 +15,7 @@ import {
   parseFantasyCoachAvailableGameweeks,
   parseFantasyCoachLigue1Lineups,
   parseFantasyFootballScoutLineups,
+  LineupsNotPublishedError,
   parseGazzettaProbableLineups,
   parseLigaInsiderTeamDirectory,
   parseLigaInsiderTeamLineup,
@@ -372,7 +373,7 @@ async function fetchParsedProbableLineupResource<T>(
       lastError = controller.signal.aborted
         ? new Error(`${label} timed out after ${options.timeoutMs} ms.`)
         : error;
-      if (error instanceof NonRetryableProbableLineupError) throw error;
+      if (error instanceof NonRetryableProbableLineupError || error instanceof LineupsNotPublishedError) throw error;
       if (attempt === options.maxAttempts - 1) throw lastError;
       await options.sleep(retryDelay(attempt));
     } finally {

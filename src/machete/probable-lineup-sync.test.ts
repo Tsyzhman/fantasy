@@ -1,3 +1,6 @@
+/** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
+import { LineupsNotPublishedError } from "./probable-lineup-parsers";
+import { PROBABLE_LINEUP_SOURCE_DEFINITIONS as lineupSources } from "./probable-lineup-sync";
 import assert from "node:assert/strict";
 import { activeForecast, hasUpcomingLineup } from "./sorareinside-protection";
 import test from "node:test";
@@ -698,4 +701,21 @@ test("Le Havre homonyms remain ambiguous outside the reviewed midfield slot", ()
   const page = parseFantasyCoachLigue1Lineups(JSON.stringify({ equipes: [{ equipe: "Le Havre", formation: "4-2-3-1", joueurs }] }), 3, FANTASY_COACH_LIGUE_1_API_URL);
   assert.equal(page.lineups[0].players[2].fullName, null);
   assert.equal(page.lineups[0].players[5].fullName, "Rassoul Ndiaye");
+});
+
+test("explicit Gazzetta notice means not published and never retries, unrelated markup still fails", async () => {
+  const definition = lineupSources.find(source => source.source === "GAZZETTA")!;
+  let calls = 0;
+  const fetchPage = (body: string) => fetchProbableLineupPage(definition, {
+    fetchImpl: async () => {
+      calls++;
+      return new Response(body, { headers: { "content-type": "text/html" } });
+    },
+    sleep: async () => {}, maxAttempts: 2
+  });
+  const notice = '<div class="probabiliFormazioni"><p class="box-not-found-match">Non sono ancora disponibili.</p></div>';
+  await assert.rejects(fetchPage(notice), LineupsNotPublishedError);
+  assert.equal(calls, 1);
+  await assert.rejects(fetchPage("<div>unknown</div>"), ProbableLineupParseError);
+  assert.equal(calls, 3);
 });

@@ -1,3 +1,4 @@
+/** @spec spec://common/structure#root */
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -70,3 +71,13 @@ function fixture(overrides: Partial<FonbetFixtureOdds> = {}): FonbetFixtureOdds 
     ...overrides
   };
 }
+
+test("inclusive kickoff bounds, invalid timestamps, source order and single use", () => {
+  const match = { id: 1n, leagueId: 63n, matchDate: new Date("2026-07-24T17:00:00Z"), homeTeam: { name: "CSKA" }, awayTeam: { name: "Baltika" } };
+  const duplicate = { ...match, id: 2n };
+  for (const offset of [-900000, 900000]) {
+    const inside = fixture({ startsAt: new Date(+match.matchDate + offset).toISOString() });
+    const outside = fixture({ startsAt: new Date(+match.matchDate + offset + Math.sign(offset)).toISOString(), eventId: "2" });
+    assert.deepEqual(matchFonbetOddsToMatches([match, duplicate], [outside, fixture({ startsAt: "bad" }), inside]), [{ match, event: inside }]);
+  }
+});
