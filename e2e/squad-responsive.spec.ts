@@ -111,7 +111,7 @@ test("squad controls stay usable without page-level horizontal clipping", async 
     await expect(bookmakerFavorites).toBeVisible();
     const noLines = bookmakerFavorites.getByRole("status");
     if (!(await noLines.isVisible())) break;
-    await expect(noLines).toHaveText("No fresh complete bookmaker lines for this round.");
+    await expect(noLines).toHaveText("No fresh complete bookmaker lines for this round.", { useInnerText: true });
     await expect(bookmakerFavorites.getByRole("table")).toHaveCount(0);
     await assertInsideViewport(bookmakerFavorites, page);
     testInfo.annotations.push({ type: "no-lines", description: `League ${leagueId}` });
