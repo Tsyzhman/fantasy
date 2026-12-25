@@ -2,7 +2,7 @@
 
 import { onCLS, onLCP, onINP, onFCP, onTTFB, type Metric } from "web-vitals";
 import { onFID, type Metric as LegacyMetric } from "web-vitals-legacy";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { betaWebVitalNames, betaWebVitalRatings, type BetaWebVitalName, type BetaWebVitalRating } from "@/beta/user-test";
@@ -42,6 +42,7 @@ function startWebVitals() {
 export function BetaTelemetryReporter() {
   const language = useLanguage();
   const pathname = usePathname();
+  const router = useRouter();
   const [session, setSession] = useState<StoredBetaTestSession | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [ending, setEnding] = useState(false);
@@ -102,7 +103,7 @@ export function BetaTelemetryReporter() {
       if (sent) {
         if (completionReached) {
           rememberBetaTestSubmissionReceipt(runId);
-          window.location.assign("/beta-test");
+          router.push("/beta-test");
         }
         return;
       }

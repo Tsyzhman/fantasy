@@ -134,7 +134,7 @@ export function TelegramSettings() {
   }, [overview, challenge, issueCode]);
 
   useEffect(() => {
-    if (!challenge || overview?.state === "PENDING") return;
+    if (challenge?.slot == null || overview?.state === "PENDING") return;
     const rotate = () => {
       if (document.visibilityState !== "visible") return;
       void issueCode();

@@ -1,5 +1,6 @@
 "use client";
 /** @spec spec://modules/franchises/FEAT-005-franchise-analytics#ui */
+import { localizedText, useLanguage } from "@/components/localized-option";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Analytics, Summary } from "@/franchises/analytics";
 import { calendarRangeError, number } from "@/franchises/analytics";
@@ -53,6 +54,7 @@ function Table({
   onSelect?: (id: string) => void;
   initialSort?: string;
 }) {
+  const language = useLanguage();
   const [sort, setSort] = useState(initialSort ?? "");
   const [descending, setDescending] = useState(true);
   const [search, setSearch] = useState("");
@@ -82,7 +84,7 @@ function Table({
     <div className={styles.tableBlock}>
       <div className={styles.tableTools}>
         <input
-          aria-label="Поиск по таблице"
+          aria-label={localizedText(language, "Search the table", "Поиск по таблице")}
           placeholder="Найти имя…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -139,7 +141,7 @@ function Table({
         </table>
       </div>
       {!visible.length && (
-        <p className={styles.note}>На выбранной дистанции нет данных.</p>
+        <p className={styles.note}>{localizedText(language, "No data for this interval.", "На выбранной дистанции нет данных.")}</p>
       )}
     </div>
   );
@@ -195,6 +197,7 @@ function Scatter({
   ylabel: string;
   onSelect: (id: string) => void;
 }) {
+  const language = useLanguage();
   const plotHeight = rows.length > 40 ? 490 : 390;
   const plotBottom = plotHeight - 40;
   const plotSpan = plotHeight - 80;
@@ -479,7 +482,7 @@ function Scatter({
               )}
             </svg>
           ) : (
-            <p className={styles.emptyPlot}>Недостаточно данных для графика.</p>
+            <p className={styles.emptyPlot}>{localizedText(language, "Not enough data for a chart.", "Недостаточно данных для графика.")}</p>
           )}
         </div>
         <div className={styles.axisCaption}>{xlabel} →</div>
@@ -492,7 +495,7 @@ function Scatter({
                   className={styles.textButton}
                   onClick={() => onSelect(active.id)}
                 >
-                  Открыть профиль →
+                  {localizedText(language, "Open profile →", "Открыть профиль →")}
                 </button>
               </div>
               <dl>
@@ -508,24 +511,23 @@ function Scatter({
             </>
           ) : (
             <p>
-              Выберите точку или название в списке.
+              {localizedText(language, "Select a point or a name in the list.", "Выберите точку или название в списке.")}
               <br />
-              <span>Здесь появятся точные значения и переход в профиль.</span>
+              <span>{localizedText(language, "Exact values and a link to the profile will appear here.", "Здесь появятся точные значения и переход в профиль.")}</span>
             </p>
           )}
         </div>
         <p className={styles.plotHint}>
-          Точка и её подпись одного цвета. Полное название — при наведении. На
-          узком экране график можно прокрутить вбок.
+          {localizedText(language, "Each point matches its label colour. Hover to see the full name. Scroll sideways on narrow screens.", "Точка и её подпись одного цвета. Полное название — при наведении. На узком экране график можно прокрутить вбок.")}
         </p>
       </div>
       <details className={styles.plotDirectory}>
-        <summary>Полные названия, поиск и CSV</summary>
+        <summary>{localizedText(language, "Full names, search and CSV", "Полные названия, поиск и CSV")}</summary>
         <div className={styles.directoryTools}>
           <input
             type="search"
             aria-label={`Найти франшизу: ${xlabel}`}
-            placeholder="Найти франшизу…"
+            placeholder={localizedText(language, "Find a franchise…", "Найти франшизу…")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -537,7 +539,7 @@ function Scatter({
               onChange={(e) => setSort(e.target.value)}
             >
               <option value="name">По названию</option>
-              <option value="name:desc">По названию Я–А</option>
+              <option value="name:desc">{localizedText(language, "Name Z to A", "По названию Я–А")}</option>
               <option value={x}>{xlabel} ↓</option>
               <option value={`${x}:asc`}>{xlabel} ↑</option>
               <option value={y}>{ylabel} ↓</option>
@@ -554,7 +556,7 @@ function Scatter({
                 setHover(null);
               }}
             >
-              Снять выделение
+              {localizedText(language, "Clear selection", "Снять выделение")}
             </button>
           )}
         </div>
@@ -579,7 +581,7 @@ function Scatter({
             </button>
           ))}
           {!matches.length && (
-            <p className={styles.note}>Франшиза не найдена. Измените поиск.</p>
+            <p className={styles.note}>{localizedText(language, "No franchise found. Try a different search.", "Франшиза не найдена. Измените поиск.")}</p>
           )}
         </div>
         <button
@@ -602,9 +604,9 @@ function Scatter({
           Скачать CSV
         </button>
         <p className={styles.directoryKey}>
-          Значения: горизонталь / вертикаль.
+          {localizedText(language, "Horizontal and vertical values", "Значения: горизонталь / вертикаль.")}
           <br />
-          «—» — нет данных; такая точка не строится.
+          {localizedText(language, "A dash means missing data. These points are omitted.", "«—» — нет данных; такая точка не строится.")}
         </p>
       </details>
     </div>
@@ -642,6 +644,7 @@ export function FranchiseAnalytics({
 }: {
   initialQuery?: string;
 }) {
+  const language = useLanguage();
   const initial = new URLSearchParams(initialQuery);
   const [data, setData] = useState<Analytics | null>(null);
   const [settled, setSettled] = useState<{
@@ -775,11 +778,10 @@ export function FranchiseAnalytics({
   return (
     <main className={styles.page}>
       <div className={styles.hero}>
-        <span className={styles.eyebrow}>FANTASY · СЕЗОН 2026/27</span>
+        <span className={styles.eyebrow}>{localizedText(language, "FANTASY · 2026/27 SEASON", "FANTASY · СЕЗОН 2026/27")}</span>
         <h1>Франшизы</h1>
         <p>
-          Как выбирают игроков, когда покупают и что получают по качеству
-          моментов.
+          {localizedText(language, "Player choices, transfer timing and chance quality.", "Как выбирают игроков, когда покупают и что получают по качеству моментов.")}
         </p>
         {data && (
           <small>
@@ -825,7 +827,7 @@ export function FranchiseAnalytics({
             checked={completed}
             onChange={(e) => setCompleted(e.target.checked)}
           />
-          Только завершённые
+          {localizedText(language, "Completed only", "Только завершённые")}
         </label>
         {data && (
           <fieldset className={styles.leagues}>
@@ -833,13 +835,13 @@ export function FranchiseAnalytics({
             <div className={styles.leagueTools}>
               <span>Выбрано {leagues.length || Object.keys(data.leagues).length} из {Object.keys(data.leagues).length}</span>
               <select
-                aria-label="Выбрать одну лигу"
+                aria-label={localizedText(language, "Choose one league", "Выбрать одну лигу")}
                 value={leagues.length === 1 ? leagues[0] : ""}
                 onChange={(e) => {
                   if (e.target.value) setLeagues([e.target.value]);
                 }}
               >
-                <option value="" disabled>Выбрать одну лигу…</option>
+                <option value="" disabled>{localizedText(language, "Choose one league…", "Выбрать одну лигу…")}</option>
                 {Object.entries(data.leagues).map(([slug, name]) => (
                   <option key={slug} value={slug}>{name}</option>
                 ))}
@@ -877,20 +879,19 @@ export function FranchiseAnalytics({
           </fieldset>
         )}
         <button className="ui-button" type="submit" disabled={Boolean(dateError)}>
-          Показать дистанцию
+          {localizedText(language, "Show interval", "Показать дистанцию")}
         </button>
       </form>
       <p className={styles.note} id="franchise-filter-note">
-        Лиги и даты применяются автоматически. Можно выбрать несколько лиг; минимум одну. {" "}
-        Общий календарный отрезок для всех чемпионатов. Обе даты включены. Тур
-        входит целиком по дате первого матча в Москве.
+        {localizedText(language, "League and date changes apply automatically. Choose at least one league.", "Лиги и даты применяются автоматически. Можно выбрать несколько лиг; минимум одну.")} {" "}
+        {localizedText(language, "The same date range applies to all leagues, including both endpoints. A whole round counts on the date of its first match in Moscow time.", "Общий календарный отрезок для всех чемпионатов. Обе даты включены. Тур входит целиком по дате первого матча в Москве.")}
       </p>
       {(dateError || error) && (
         <div role="alert" className={styles.error} id="franchise-filter-error">
           {dateError || error}
         </div>
       )}
-      {busy && <p role="status">Считаем выбранную дистанцию…</p>}
+      {busy && <p role="status">{localizedText(language, "Calculating the selected interval…", "Считаем выбранную дистанцию…")}</p>}
       {data && !busy && !error && !dateError && (
         <>
           <div className={styles.context}>
@@ -901,7 +902,7 @@ export function FranchiseAnalytics({
                 value={selected}
                 onChange={(e) => select(e.target.value)}
               >
-                <option value="">Все франшизы · сравнение</option>
+                <option value="">{localizedText(language, "Compare all franchises", "Все франшизы · сравнение")}</option>
                 {data.franchises.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name}
@@ -911,29 +912,27 @@ export function FranchiseAnalytics({
             </label>
             <span>
               {dateLabel(data.filters.from)}–{dateLabel(data.filters.to)} ·{" "}
-              {data.rounds} туров чемпионатов ·{" "}
+              {data.rounds} {localizedText(language, "league rounds ·", "туров чемпионатов ·")}{" "}
               {data.squads.toLocaleString("ru-RU")} составов
             </span>
           </div>
           {!data.personalHistory && (
             <p className={styles.note}>
-              Полная личная история менеджеров ещё обновляется.
+              {localizedText(language, "Full manager histories are still being updated.", "Полная личная история менеджеров ещё обновляется.")}
             </p>
           )}
           {data.undatedRounds > 0 && (
             <p className={styles.note}>
-              Туров без известной даты: {data.undatedRounds}. Они не включены в
-              календарный отрезок.
+              {localizedText(language, "Rounds without a known date", "Туров без известной даты:")} {data.undatedRounds}{localizedText(language, ". These rounds are excluded from the date range.", ". Они не включены в календарный отрезок.")}
             </p>
           )}
           {f?.virtual && (
             <p className={styles.note}>
-              «{f.name}» — группа отдельных участников. Здесь учитываются все их
-              личные туры. Основы, резерва и заморозок у группы нет.
+              «{f.name}{localizedText(language, "» groups individual managers. All their personal rounds count. This group has no starting lineup, reserves or freezes.", "» — группа отдельных участников. Здесь учитываются все их личные туры. Основы, резерва и заморозок у группы нет.")}
             </p>
           )}
           <details className={styles.coverage}>
-            <summary>Какие чемпионаты вошли в расчёт</summary>
+            <summary>{localizedText(language, "Leagues included in the calculation", "Какие чемпионаты вошли в расчёт")}</summary>
             <ul>
               {Object.entries(data.leagues)
                 .filter(
@@ -956,7 +955,7 @@ export function FranchiseAnalytics({
                 })}
             </ul>
           </details>
-          <nav className={styles.tabs} aria-label="Разделы аналитики">
+          <nav className={styles.tabs} aria-label={localizedText(language, "Analytics sections", "Разделы аналитики")}>
             {[
               ["choices", "Выборы и форма"],
               ["xfo", "Рейтинг xФО"],
@@ -976,7 +975,7 @@ export function FranchiseAnalytics({
           {f && <h2 className={styles.franchiseTitle}>{f.name}</h2>}
           {!data.squads ? (
             <div className={styles.card}>
-              В этом диапазоне составы не найдены. Измените даты или чемпионаты.
+              {localizedText(language, "No squads were found. Try different dates or leagues.", "В этом диапазоне составы не найдены. Измените даты или чемпионаты.")}
             </div>
           ) : (
             <>
@@ -1020,7 +1019,7 @@ export function FranchiseAnalytics({
                   </Section>
                   {!f && (
                     <Section
-                      title="Каждая точка — франшиза"
+                      title={localizedText(language, "Each point represents a franchise", "Каждая точка — франшиза")}
                       description="Сравните стиль выбора всех франшиз. Найдите свою в списке и выделите её на графике."
                     >
                       <div className={styles.charts}>
@@ -1028,8 +1027,7 @@ export function FranchiseAnalytics({
                           <div className={styles.card} key={group.title}>
                             <h3>{group.title}</h3>
                             <p className={styles.note}>
-                              Группа по владению основы (горизонтальная ось).
-                              Шкалы подстроены под её значения.
+                              {localizedText(language, "Group by starting XI ownership on the horizontal axis. Scales fit the group.", "Группа по владению основы (горизонтальная ось). Шкалы подстроены под её значения.")}
                             </p>
                             <Scatter
                               rows={group.rows}
@@ -1045,7 +1043,7 @@ export function FranchiseAnalytics({
                           (r) => metric(r, "own") === null,
                         ) && (
                           <div className={styles.note}>
-                            Нет оценки владения основы:{" "}
+                            {localizedText(language, "Starting XI ownership unavailable", "Нет оценки владения основы:")}{" "}
                             {data.franchises
                               .filter((r) => metric(r, "own") === null)
                               .map((r) => (
@@ -1063,8 +1061,7 @@ export function FranchiseAnalytics({
                           <div className={styles.card} key={group.title}>
                             <h3>{group.title}</h3>
                             <p className={styles.note}>
-                              Группа по H2h-Δ покупки (горизонтальная ось).
-                              Шкалы подстроены под её значения.
+                              {localizedText(language, "Group by purchase H2H delta on the horizontal axis. Scales fit the group.", "Группа по H2h-Δ покупки (горизонтальная ось). Шкалы подстроены под её значения.")}
                             </p>
                             <Scatter
                               rows={group.rows}
@@ -1080,7 +1077,7 @@ export function FranchiseAnalytics({
                           (r) => metric(r, "buy_delta") === null,
                         ) && (
                           <div className={styles.note}>
-                            Нет оценки H2h-Δ покупки:{" "}
+                            {localizedText(language, "Purchase H2H delta unavailable", "Нет оценки H2h-Δ покупки:")}{" "}
                             {data.franchises
                               .filter((r) => metric(r, "buy_delta") === null)
                               .map((r) => (
@@ -1099,20 +1096,15 @@ export function FranchiseAnalytics({
                   )}
                   <div className={styles.explanation}>
                     <p>
-                      <b>Δ формы +0,50:</b> купленные игроки до тура набирали на
-                      пол-очка за матч больше, чем ориентир покупок поля. Это
-                      разница средних за последние 5 сыгранных матчей.
+                      <b>{localizedText(language, "Form Δ +0.50", "Δ формы +0,50:")}</b> {localizedText(language, "before the round, the players bought averaged half a point per game more than the field benchmark for purchases. This compares the last five games played.", "купленные игроки до тура набирали на пол-очка за матч больше, чем ориентир покупок поля. Это разница средних за последние 5 сыгранных матчей.")}
                     </p>
                     <p>
-                      <b>На росте формы 30%:</b> примерно 3 покупки из 10
-                      сделаны после роста средних очков минимум на 2: последние
-                      3 матча против предыдущих 3–7. Будущий результат сюда не
-                      входит.
+                      <b>{localizedText(language, "30% bought on rising form", "На росте формы 30%:")}</b> {localizedText(language, "about three in ten purchases followed a gain of at least two points per game in the last three matches compared with the previous three to seven. Future scores are excluded.", "примерно 3 покупки из 10 сделаны после роста средних очков минимум на 2: последние 3 матча против предыдущих 3–7. Будущий результат сюда не входит.")}
                     </p>
                   </div>
                   {f && (
                     <Section
-                      title="Владение относительно общего поля H2H"
+                      title={localizedText(language, "Ownership compared with the H2H field", "Владение относительно общего поля H2H")}
                       description="Положительная разница означает более популярных игроков. Ориентир поля учитывает все 15 мест ростера и позиции; это приближение к сравнению основ."
                     >
                       <Table
@@ -1128,7 +1120,7 @@ export function FranchiseAnalytics({
                     </Section>
                   )}
                   <Section
-                    title="Капитаны и покупки относительно поля"
+                    title={localizedText(language, "Captains and signings compared with the field", "Капитаны и покупки относительно поля")}
                     description="Плюс означает более массовый выбор или более высокую форму, чем у общего поля H2H. Покупки слабее рынка — форма до тура ниже ориентира минимум на 1 очко; это не доказательство предвидения."
                   >
                     <Table
@@ -1169,7 +1161,7 @@ export function FranchiseAnalytics({
                     />
                   </Section>
                   <Section
-                    title="Менеджеры: склонность к редким выборам"
+                    title={localizedText(language, "Managers who favour less popular picks", "Менеджеры: склонность к редким выборам")}
                     description="Все личные туры на выбранных датах, включая резерв и заморозку. Учитываются и личные лиги вне заявки франшизы. Доступные чемпионаты имеют равный вес."
                   >
                     <Table
@@ -1211,7 +1203,7 @@ export function FranchiseAnalytics({
                     />
                   </Section>
                   <Section
-                    title="Согласие с ALT, ФО и FFO"
+                    title={localizedText(language, "Agreement with ALT, FP and FFO", "Согласие с ALT, ФО и FFO")}
                     description="Оценка выбранных футболистов внутри своей позиции: 90 означает выше примерно 90% доступного пула. Только снимки до начала тура."
                   >
                     <Table
@@ -1236,7 +1228,7 @@ export function FranchiseAnalytics({
                     />
                   </Section>
                   <Section
-                    title="Текущие ALT, ФО и FFO выбранных игроков"
+                    title={localizedText(language, "Current ALT, FP and FFO for selected players", "Текущие ALT, ФО и FFO выбранных игроков")}
                     description="Средние текущие прогнозы для последнего выбранного XI каждого менеджера в заданном диапазоне. Они показывают сегодняшнюю оценку этих игроков и не объясняют прошлые решения."
                   >
                     <Table
@@ -1251,7 +1243,7 @@ export function FranchiseAnalytics({
                   </Section>
                   {f && (
                     <Section
-                      title="Что сопровождает покупки вопреки трём прогнозам"
+                      title={localizedText(language, "Factors behind purchases that go against all three forecasts", "Что сопровождает покупки вопреки трём прогнозам")}
                       description="Сравнение с другими покупками той же позиции, лиги и тура. Повтор одного футболиста в туре считается один раз. Это гипотезы, а не установленные мотивы."
                     >
                       <Table
@@ -1282,8 +1274,7 @@ export function FranchiseAnalytics({
               )}
               {tab === "xfo" && data.xfoCaptainMultiplier !== 1 && (
                 <p role="status" className={styles.explanation}>
-                  Пересчитываем xФО и реальные ФО без капитанского удвоения.
-                  Остальные разделы доступны.
+                  {localizedText(language, "Recalculating xFP and actual FP without the captain multiplier. Other sections are available.", "Пересчитываем xФО и реальные ФО без капитанского удвоения. Остальные разделы доступны.")}
                 </p>
               )}
               {tab === "xfo" && data.xfoCaptainMultiplier === 1 && (
@@ -1291,30 +1282,19 @@ export function FranchiseAnalytics({
                   <div className={styles.explanation}>
                     <p>
                       <b>
-                        xФО — оценка сыгранного матча по созданным моментам.
+                        {localizedText(language, "xFP estimates a completed match from chance quality.", "xФО — оценка сыгранного матча по созданным моментам.")}
                       </b>{" "}
-                      xG и xA заменяют голы и передачи; остальные компоненты —
-                      по формуле Excel. Это не прогноз ФО перед туром.
+                      {localizedText(language, "xG and xA replace goals and assists. Other components follow the Excel formula. The estimate describes a completed match.", "xG и xA заменяют голы и передачи; остальные компоненты — по формуле Excel. Это не прогноз ФО перед туром.")}
                     </p>
                     <p>
-                      Основной рейтинг использует только завершённые туры с
-                      оценкой всех 11 игроков и известным фактическим
-                      результатом выбранного XI. И xФО, и реальные ФО считаются
-                      без капитанского удвоения: каждый из 11 игроков
-                      учитывается один раз. Пустые компоненты при наличии
-                      подробной статистики матча считаются нулями по правилу
-                      Excel, их количество показано отдельно. При низком
-                      покрытии сравнение относится лишь к доступной части
-                      дистанции.
+                      {localizedText(language, "The main ranking includes completed rounds with estimates for all 11 starters and a known XI result. Both xFP and actual FP count each starter once, with no captain multiplier. With detailed match stats, missing components count as zero under the Excel rule. Their count is shown separately. When coverage is low, the comparison only represents the covered games.", "Основной рейтинг использует только завершённые туры с оценкой всех 11 игроков и известным фактическим результатом выбранного XI. И xФО, и реальные ФО считаются без капитанского удвоения: каждый из 11 игроков учитывается один раз. Пустые компоненты при наличии подробной статистики матча считаются нулями по правилу Excel, их количество показано отдельно. При низком покрытии сравнение относится лишь к доступной части дистанции.")}
                     </p>
                     <p>
-                      ФО − xФО: плюс означает, что игроки набрали больше
-                      реальных очков, чем оценка по моментам; минус — меньше.
-                      Это не сравнение с прогнозом ФО перед туром.
+                      {localizedText(language, "A positive FP − xFP means players scored more than their chances suggested. A negative value means fewer. This comparison uses completed matches.", "ФО − xФО: плюс означает, что игроки набрали больше реальных очков, чем оценка по моментам; минус — меньше. Это не сравнение с прогнозом ФО перед туром.")}
                     </p>
                   </div>
                   <Section
-                    title="Рейтинг франшиз по xФО XI"
+                    title={localizedText(language, "Franchise ranking by XI xFP", "Рейтинг франшиз по xФО XI")}
                     description="Выше — больше ожидаемых очков по моментам за один полностью покрытый состав. Факт и разница рассчитаны по тем же выбранным XI, до автозамен."
                   >
                     <Table
@@ -1356,7 +1336,7 @@ export function FranchiseAnalytics({
                     />
                   </Section>
                   <Section
-                    title="Менеджеры по xФО"
+                    title={localizedText(language, "Managers by xFP", "Менеджеры по xФО")}
                     description="Все личные туры менеджера, включая резерв и заморозку. Неполный XI футболистов не получает место по сумме доступных оценок."
                   >
                     <Table
@@ -1410,7 +1390,7 @@ export function FranchiseAnalytics({
                   </Section>
                   {f && (
                     <Section
-                      title="xФО по чемпионатам"
+                      title={localizedText(language, "xFP by league", "xФО по чемпионатам")}
                       description="Туры входят по дате начала в общем календарном отрезке. Прочерк означает, что для xФО нет полного XI с известной статистикой и фактическими очками; составы этой лиги остаются в остальных разделах."
                     >
                       <Table
@@ -1448,7 +1428,7 @@ export function FranchiseAnalytics({
                     </Section>
                   )}
                   <Section
-                    title="Примеры оценок футболистов"
+                    title={localizedText(language, "Player estimate examples", "Примеры оценок футболистов")}
                     description="Индивидуальные очки без капитанского множителя. Список показывает доступные примеры, а не полный рейтинг футболистов."
                   >
                     <Table
@@ -1480,13 +1460,13 @@ export function FranchiseAnalytics({
               )}
               {tab === "freezes" && f?.virtual && (
                 <Section title="Заморозки">
-                  <p>У группы «{f.name}» нет основы, резерва и заморозок.</p>
+                  <p>У группы «{f.name}{localizedText(language, "» has no starting lineup, reserves or freezes.", "» нет основы, резерва и заморозок.")}</p>
                 </Section>
               )}
               {tab === "freezes" && !f?.virtual && (
                 <>
                   <Section
-                    title="Частота и успех заморозок"
+                    title={localizedText(language, "Freeze frequency and success", "Частота и успех заморозок")}
                     description="Частота — число эпизодов на H2H-дуэль с основой минимум из пяти участников. Дуэли одного футбольного тура учитываются отдельно. Успех: выпущенные фэнтезисты суммарно набрали больше замороженных. Незавершённые дуэли исключены из эффективности."
                   >
                     <Table
@@ -1522,7 +1502,7 @@ export function FranchiseAnalytics({
                       onSelect={select}
                     />
                   </Section>
-                  <Section title="Кого заморозили и кого выпустили">
+                  <Section title={localizedText(language, "Frozen players and replacements", "Кого заморозили и кого выпустили")}>
                     <div className={styles.events}>
                       {events.map((e, i) => (
                         <div className={styles.card} key={i}>
@@ -1558,7 +1538,7 @@ export function FranchiseAnalytics({
                             target="_blank"
                             rel="noreferrer"
                           >
-                            Доска матча ↗
+                            {localizedText(language, "Match board ↗", "Доска матча ↗")}
                           </a>
                         </div>
                       ))}
@@ -1569,86 +1549,42 @@ export function FranchiseAnalytics({
             </>
           )}
           {tab === "method" && (
-            <Section title="Определения и границы сравнения">
+            <Section title={localizedText(language, "Definitions and comparison limits", "Определения и границы сравнения")}>
               <div className={styles.method}>
-                <h3>Только информация, доступная до тура</h3>
+                <h3>{localizedText(language, "Information available before each round", "Только информация, доступная до тура")}</h3>
                 <p>
-                  История футболиста обрывается перед первым матчем тура. Для
-                  формы используются завершённые матчи с запасом 3 часа от их
-                  начала. Текущие пересчёты прогнозов не подставляются в
-                  прошлое. xФО относится к результатам сыгранного тура и не
-                  участвует в форме до покупки.
+                  {localizedText(language, "Player history ends before the first match of the round. Form uses completed games whose kickoffs were at least three hours earlier. Past rounds retain their original forecasts. xFP describes the completed round and is excluded from pre-purchase form.", "История футболиста обрывается перед первым матчем тура. Для формы используются завершённые матчи с запасом 3 часа от их начала. Текущие пересчёты прогнозов не подставляются в прошлое. xФО относится к результатам сыгранного тура и не участвует в форме до покупки.")}
                 </p>
-                <h3>Общее поле H2H</h3>
+                <h3>{localizedText(language, "H2H field", "Общее поле H2H")}</h3>
                 <p>
-                  Владение основы — среднее владение 11 футболистами. Ориентир
-                  поля взвешен владением и позициями, но исходное владение
-                  относится ко всему ростеру из 15 мест. Ориентир капитана
-                  взвешен частотой его назначения. Покупки поля приближены
-                  положительным приростом владения: полный журнал всех
-                  трансферов недоступен.
+                  {localizedText(language, "Starting XI ownership averages all 11 players. The field benchmark weights ownership and position using shares from the full 15-player roster. The captain benchmark weights appointment frequency. Positive ownership changes approximate field purchases because a complete transfer log is unavailable.", "Владение основы — среднее владение 11 футболистами. Ориентир поля взвешен владением и позициями, но исходное владение относится ко всему ростеру из 15 мест. Ориентир капитана взвешен частотой его назначения. Покупки поля приближены положительным приростом владения: полный журнал всех трансферов недоступен.")}
                 </p>
-                <h3>Дистанция и рейтинги</h3>
+                <h3>{localizedText(language, "Time range and rankings", "Дистанция и рейтинги")}</h3>
                 <p>
-                  Один календарный отрезок применяется ко всем чемпионатам по
-                  дате первого матча тура в Москве. Обе границы включены.
-                  Сначала считаются показатели состава в туре, затем средние
-                  внутри лиги, затем выбранные лиги получают одинаковый вес.
-                  Редкость выбора: 40% ранг низкого владения, 30% редкого
-                  капитана и 30% низкой H2h-Δ покупки. Рейтинг не измеряет
-                  результаты менеджера.
+                  {localizedText(language, "All leagues use the first kickoff date of each round in Moscow time, including both endpoints. We calculate squad results per round, average within each league, then give selected leagues equal weight. Pick rarity combines ranks for low ownership (40%), unusual captains (30%) and low purchase H2H delta (30%). This ranks choices independently of manager performance.", "Один календарный отрезок применяется ко всем чемпионатам по дате первого матча тура в Москве. Обе границы включены. Сначала считаются показатели состава в туре, затем средние внутри лиги, затем выбранные лиги получают одинаковый вес. Редкость выбора: 40% ранг низкого владения, 30% редкого капитана и 30% низкой H2h-Δ покупки. Рейтинг не измеряет результаты менеджера.")}
                 </p>
                 <p>
-                  В рейтинге франшизы XI учитывается один раз за футбольный тур,
-                  если был в основе хотя бы одной H2H-дуэли. Заморозка в другой
-                  дуэли не исключает его из рейтинга.
+                  {localizedText(language, "The franchise ranking counts an XI once per football round if it started at least one H2H duel. Being frozen in another duel does not remove it.", "В рейтинге франшизы XI учитывается один раз за футбольный тур, если был в основе хотя бы одной H2H-дуэли. Заморозка в другой дуэли не исключает его из рейтинга.")}
                 </p>
                 <p>
-                  Личные сравнения включают все доступные туры менеджера: в
-                  основе, резерве, при заморозке и в личных лигах вне заявки
-                  франшизы. «шизы» объединяет отдельных участников без турнирной
-                  основы и заморозок.
+                  {localizedText(language, "Manager comparisons include all available rounds, covering starts, reserves, freezes and individual leagues outside the franchise roster. «шизы» groups independent managers without a tournament starting lineup or freezes.", "Личные сравнения включают все доступные туры менеджера: в основе, резерве, при заморозке и в личных лигах вне заявки франшизы. «шизы» объединяет отдельных участников без турнирной основы и заморозок.")}
                 </p>
-                <h3>Формула xФО из Excel</h3>
+                <h3>{localizedText(language, "Excel xFP formula", "Формула xФО из Excel")}</h3>
                 <p>
-                  xФО = xG × цена гола + 3 × xA + очки времени + карточки +
-                  возвраты / сейвы + ожидаемые очки обороны. Гол стоит 6 для
-                  вратаря и защитника, 5 для полузащитника, 4 для нападающего.
-                  Выход: +1; от 60 минут: ещё +1; полный матч
-                  полузащитника/нападающего: ещё +1. Каждые три возврата или
-                  сейва: +1. Жёлтая: −1, красная: −3.
+                  {localizedText(language, "xFP = xG × points per goal + 3 × xA + minutes + cards + recoveries or saves + expected defensive points. A goal scores 6 for goalkeepers and defenders, 5 for midfielders and 4 for forwards. Playing earns 1, reaching 60 minutes earns 1 more, and midfielders or forwards completing the match earn another 1. Every three recoveries or saves score 1. Yellow cards cost 1 and red cards cost 3.", "xФО = xG × цена гола + 3 × xA + очки времени + карточки + возвраты / сейвы + ожидаемые очки обороны. Гол стоит 6 для вратаря и защитника, 5 для полузащитника, 4 для нападающего. Выход: +1; от 60 минут: ещё +1; полный матч полузащитника/нападающего: ещё +1. Каждые три возврата или сейва: +1. Жёлтая: −1, красная: −3.")}
                 </p>
                 <p>
-                  При игре меньше 60 минут оборонный компонент равен нулю. Иначе
-                  для вратаря/защитника: 4P(0) − P(2) − P(3) − 2P(4); для
-                  полузащитника: P(0). P(k) — вероятность k пропущенных по
-                  Пуассону с параметром xG соперника. Как в исходной формуле
-                  Excel, хвост 5+ не включён. Для двойного тура складываются
-                  отдельные матчи.
+                  {localizedText(language, "Playing under 60 minutes gives zero defensive points. Otherwise goalkeepers and defenders receive 4P(0) − P(2) − P(3) − 2P(4), and midfielders receive P(0). P(k) is the Poisson probability of conceding k goals given the opposing xG. The Excel formula omits 5 or more. Double rounds add individual matches.", "При игре меньше 60 минут оборонный компонент равен нулю. Иначе для вратаря/защитника: 4P(0) − P(2) − P(3) − 2P(4); для полузащитника: P(0). P(k) — вероятность k пропущенных по Пуассону с параметром xG соперника. Как в исходной формуле Excel, хвост 5+ не включён. Для двойного тура складываются отдельные матчи.")}
                 </p>
                 <p>
-                  В исходном Excel сохранённый оборонный компонент расходился с
-                  формулой в 72 из 107 строк. Использована формула. Пустые
-                  xG/xA, возвраты и сейвы заполняются нулями по правилу IFERROR
-                  из Excel только при наличии минут игрока и xG соперника за
-                  матч. Количество таких оценок указано отдельно. Матчи без
-                  подробной статистики не получают выдуманной оценки. Нет
-                  полного покрытия XI — нет суммарной оценки и места по xФО.
-                  Карточки без зарегистрированного события считаются нулевыми,
-                  как в текущем нормализованном подсчёте проекта.
+                  {localizedText(language, "In 72 of 107 original Excel rows the saved defensive value differed from the formula. We use the formula. Excel IFERROR fills missing xG, xA, recoveries and saves with zero only when player minutes and opponent match xG are available. The count is shown separately. Matches without detailed stats remain unrated. XI totals and xFP ranks require full coverage. As in the normalized scoring system, unrecorded cards count as zero.", "В исходном Excel сохранённый оборонный компонент расходился с формулой в 72 из 107 строк. Использована формула. Пустые xG/xA, возвраты и сейвы заполняются нулями по правилу IFERROR из Excel только при наличии минут игрока и xG соперника за матч. Количество таких оценок указано отдельно. Матчи без подробной статистики не получают выдуманной оценки. Нет полного покрытия XI — нет суммарной оценки и места по xФО. Карточки без зарегистрированного события считаются нулевыми, как в текущем нормализованном подсчёте проекта.")}
                 </p>
                 <h3>Заморозки</h3>
                 <p>
-                  Учитывается явная отметка exchange. Выпущенные определяются по
-                  последним местам игровой шестёрки и проверяются по доске.
-                  Эффект — очки выпущенных минус очки замороженных; он не равен
-                  числу дополнительных командных побед.
+                  {localizedText(language, "We use explicit exchange markers. Replacements come from the last positions in the playing six and are checked against the board. The effect measures replacement points minus frozen points. Team wins are counted separately.", "Учитывается явная отметка exchange. Выпущенные определяются по последним местам игровой шестёрки и проверяются по доске. Эффект — очки выпущенных минус очки замороженных; он не равен числу дополнительных командных побед.")}
                 </p>
                 <p>
-                  Источник формулы: резы2.xlsx, Лист1, столбцы G, N, P.
-                  Источники составов: fantasy-h2h.ru; история, прогнозы и
-                  компоненты xФО: база Fantasy. Расчёты выполняются алгоритмами
-                  без обращения к ИИ.
+                  {localizedText(language, "Formula from резы2.xlsx, Лист1, columns G, N and P. Squads from fantasy-h2h.ru. History, forecasts and xFP components from the Fantasy database. Calculations use deterministic algorithms.", "Источник формулы: резы2.xlsx, Лист1, столбцы G, N, P. Источники составов: fantasy-h2h.ru; история, прогнозы и компоненты xФО: база Fantasy. Расчёты выполняются алгоритмами без обращения к ИИ.")}
                 </p>
               </div>
             </Section>
