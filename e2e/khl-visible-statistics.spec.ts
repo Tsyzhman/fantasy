@@ -1,8 +1,16 @@
+import {unpackKhlPool} from '../src/khl/player-pool-wire';
 import {test,expect,type Page,type Response} from '@playwright/test';
 import {formatToi,formatKhlNumber,historicalTableStats,type KhlPlayer} from '../src/khl/contracts';
 import {KHL_SYNC_SOURCE_LIMIT} from '../src/khl/sync-status';
 import ExcelJS from 'exceljs';
 import {readFile} from 'node:fs/promises';
+
+// @spec spec://modules/khl/FEAT-012-khl-squad#layout
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("fantasy-language", "ru"));
+});
+
+test.use({ actionTimeout: 20000 });
 
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#sync-status
  * @spec spec://modules/khl/FEAT-012-khl-squad#layout
@@ -47,6 +55,7 @@ test('KHL visible statistics survive partial matches and history switches',async
  test.skip(process.env.KHL_PRODUCTION_SMOKE!=='true','Explicit production statistics check');
  test.setTimeout(240000);
  await page.goto('/machete/khl/players');
+ await expect(page.getByRole('region',{name:'Обновление данных КХЛ'})).toBeVisible();
  const poolCount=Number((await page.locator('caption').innerText()).match(/Каталог · (\d+)/)?.[1]);
  expect(poolCount).toBeGreaterThan(50);
  expect(await page.locator('th,td').evaluateAll(cells=>cells.filter(cell=>!cell.getAttribute('title')).length)).toBe(0);
@@ -166,7 +175,10 @@ test('KHL visible statistics survive partial matches and history switches',async
  await expect(card).toContainText(`Прошлый сезон ${cardPlayer.previousSeasonStats!.seasonKey}`);
  await card.screenshot({path:`output/playwright-test-results/khl-statistics-card-${testInfo.project.name}.png`});
  await page.getByRole('button',{name:'Закрыть карточку',exact:true}).click();
- const squadPlayer=(await refreshStatistics(page,5,()=>page.getByRole('link',{name:'Состав',exact:true}).click())).find(player=>player.id===id)!;
+ // A fresh tab switch intentionally reuses the loaded pool.
+ await page.getByRole('link',{name:'Состав',exact:true}).click();
+ await expect(page.getByRole('link',{name:'Состав',exact:true})).toHaveAttribute('aria-current','page');
+ const squadPlayer=(await refreshStatistics(page,5)).find(player=>player.id===id)!;
  expect(squadPlayer,'Squad catalog must contain the selected player').toBeTruthy();
  await expect(row.getByRole('button',{name:'Убрать',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'Импортировать состав Sports',exact:true})).toBeVisible();
@@ -200,7 +212,15 @@ async function refreshStatistics(page: Page, historyWindow: 5 | 10 | 20 = 5, upd
   const capture=(response:Response)=>{
    const url=new URL(response.url());
    if(url.pathname==='/api/machete/khl/players' && url.searchParams.get('historyWindow')===String(historyWindow) && response.request().method()==='GET') {
-    pages.push(response.json().then(body=>body.data.players as KhlPlayer[]));
+    pages.push(response.json().then(({data})=>{
+     if(data.packed){
+      const contestId=url.searchParams.get('contestId');
+      if(!contestId)throw new Error('Missing KHL contest ID');
+      return unpackKhlPool(data.packed,contestId);
+     }
+     if(!Array.isArray(data.players))throw new Error('Missing KHL player rows');
+     return data.players as KhlPlayer[];
+    }));
    }
   };
   page.on('response',capture);

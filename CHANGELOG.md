@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.49 - 2026-12-25
+
+- Verify both KHL player response formats in browser checks. Select Russian for localized checks and refresh explicitly after switching to a fresh tab.
+
 ## 0.4.48 - 2026-12-25
 
 - Read a single KHL planner revision per refresh, share response-local facts and reuse verified archive data after roster changes.

@@ -1,5 +1,10 @@
 /** @spec spec://modules/khl/FEAT-011-khl-module-and-rules#navigation */
 import { test, expect } from "@playwright/test";
+// @spec spec://modules/khl/FEAT-012-khl-squad#layout
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("fantasy-language", "ru"));
+});
+
 test("KHL 17 active slots and bounded mobile layout", async ({ page }, testInfo) => {
   test.skip(process.env.KHL_E2E_ENABLED !== "true", "Requires explicitly seeded local KHL test contest");
   await page.goto(`/machete/khl/squad?contestId=${process.env.KHL_E2E_CONTEST_ID}&new=1`);
@@ -195,7 +200,11 @@ test("direct KHL calendar reads players only when opening the player tab", async
   await switchTab("Игроки");
   await expect(page.getByText(/Тестовый игрок/).first()).toBeVisible();
   expect(calls).toHaveLength(1);
+  const manual = page.waitForResponse(r => new URL(r.url()).pathname === "/api/machete/khl/players");
   await refresh.click();
+  const response = await manual;
+  expect(response.status()).toBe(200);
+  expect(await response.finished()).toBeNull();
   await expect.poll(() => calls.length).toBe(2);
   await expect(refresh).toBeEnabled();
   await expect(page.getByText("Статистика обновлена.", { exact: true }).first()).toBeVisible();

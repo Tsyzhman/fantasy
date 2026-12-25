@@ -1,5 +1,10 @@
 import { test, expect } from "@playwright/test";
 
+// @spec spec://modules/khl/FEAT-012-khl-squad#layout
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("fantasy-language", "ru"));
+});
+
 test("production KHL catalog and local planning are available", async ({ page }) => {
   test.skip(process.env.KHL_PRODUCTION_SMOKE !== "true", "Explicit real production catalog check");
   const response = await page.goto("/machete/khl/squad");
