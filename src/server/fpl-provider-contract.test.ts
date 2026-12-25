@@ -13,7 +13,8 @@ const fplImport = readFileSync(new URL("../machete/fpl-squad-import.ts", import.
 const fplImportRoute = readFileSync(new URL("../app/api/machete/squads/import-fpl/route.ts", import.meta.url), "utf8");
 const chipRoute = readFileSync(new URL("../app/api/machete/fpl/chips/route.ts", import.meta.url), "utf8");
 const healthRoute = readFileSync(new URL("../app/api/health/fpl/route.ts", import.meta.url), "utf8");
-const planner = readFileSync(new URL("../machete/squad_planner.ts", import.meta.url), "utf8");
+const planner = ["squad-planner-data.ts", "squad-fixtures.ts", "squad-pool-cache.ts"]
+  .map(file => readFileSync(new URL("../machete/" + file, import.meta.url), "utf8")).join("\n");
 const squadsRoute = readFileSync(new URL("../app/api/machete/squads/route.ts", import.meta.url), "utf8");
 const fantasyRepositories = readFileSync(new URL("../machete/fantasy_repositories.ts", import.meta.url), "utf8");
 
@@ -110,6 +111,7 @@ test("FPL imports use the public profile gate, contest scope, and chip ledger", 
 test("FPL planner, API, and health checks retain provider in their scopes", () => {
   assert.match(planner, /provider.*league\.leagueId|provider.*leagueId/);
   assert.match(planner, /provider:/);
+  assert.match(planner, /where:\s*\{\s*provider,\s*leagueId: league\.leagueId,\s*season: isFpl \? FPL_SEASON/);
   assert.match(squadsRoute, /provider/);
   assert.match(healthRoute, /FPL_PROVIDER/);
   assert.match(healthRoute, /contestId/);

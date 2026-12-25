@@ -31,7 +31,11 @@ function squadSelection(playerId: string, isStarter: boolean, slotIndex: number)
 
 const squadPlannerSource = ["FantasySquadPlanner.tsx", "PlayerPool.tsx", "SquadPlayerPhoto.tsx", "planner-explanations.tsx", "ColumnResizeHandle.tsx", "planner-squad-commands.ts", "planner-data.ts"]
   .map(file => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
-const squadPlannerBackendSource = ["squad_planner.ts", "squad-price-roster.ts", "squad-team-strength.ts", "squad-projection.ts"]
+const squadPlannerBackendSource = [
+  "squad_planner.ts", "squad-price-roster.ts", "squad-team-strength.ts", "squad-projection.ts",
+  "squad-planner-data.ts", "squad-fixtures.ts", "squad-formulas.ts", "squad-roster.ts",
+  "squad-pool-cache.ts", "squad-fpl-forecast.ts", "squad-player-history.ts"
+]
   .map(file => readFileSync(new URL(`../../machete/${file}`, import.meta.url), "utf8")).join("\n");
 const squadPageSource = readFileSync(new URL("../../app/machete/squad/page.tsx", import.meta.url), "utf8");
 const fantasySquadPageSource = readFileSync(new URL("../../app/machete/fantasy-squad-page.tsx", import.meta.url), "utf8");
@@ -101,8 +105,8 @@ test("player pool loads saved squads first, then complete snapshot forecasts in 
 });
 
 test("Sports.ru page renders a persisted-squad shell without forecast work on the SSR path", () => {
-  const shellSource = squadPlannerBackendSource.split("export async function loadSportsRuFantasySquadPlannerShellData")[1]
-    ?.split("async function loadLatestFoontasyForecastRevision")[0] ?? "";
+  const shellSource = readFileSync(new URL("../../machete/squad_planner.ts", import.meta.url), "utf8")
+    .split("export async function loadSportsRuFantasySquadPlannerShellData")[1] ?? "";
 
   assert.match(
     fantasySquadPageSource,

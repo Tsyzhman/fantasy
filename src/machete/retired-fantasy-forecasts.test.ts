@@ -71,13 +71,17 @@ test("saved player filters keep the surviving criteria when retired criteria are
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#retired-projections */
 test("planner and shared history no longer load adaptation models, features, shots or breakdown caches", () => {
-  const planner = ["squad_planner.ts", "squad-price-roster.ts", "squad-team-strength.ts", "squad-projection.ts"]
+  const planner = [
+  "squad_planner.ts", "squad-price-roster.ts", "squad-team-strength.ts", "squad-projection.ts",
+  "squad-planner-data.ts", "squad-fixtures.ts", "squad-formulas.ts", "squad-roster.ts",
+  "squad-pool-cache.ts", "squad-fpl-forecast.ts", "squad-player-history.ts"
+]
     .map(file => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
   const history = readFileSync(new URL("./shared_read_model.ts", import.meta.url), "utf8");
   assert.doesNotMatch(planner, /formula_adaptations|FormulaAdaptation|formulaAdaptation/);
   assert.doesNotMatch(history, /formula_adaptations|FormulaAdaptation|formulaAdaptation/);
   const start = planner.indexOf("async function loadTeamStrengthMatches(");
-  const end = planner.indexOf("export function fillTeamStrengthStatsFromScore(", start);
+  const end = planner.indexOf("async function loadLegacyMacheteUpcomingRoundFixtures(", start);
   assert.ok(start >= 0 && end > start);
   const teamQuery = planner.slice(start, end);
   assert.doesNotMatch(teamQuery, /shots:|normalizedY|possession:|passes:|passAccuracy:/);

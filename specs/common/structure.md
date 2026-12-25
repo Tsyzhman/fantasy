@@ -4,6 +4,12 @@
 
 The public squad functions in `src/machete/squad_logic.ts` dispatch to `squad-core.ts` and `global-strategy-planner.ts`. Shared analysis types live in `global-strategy-analysis.ts`. `squad-pool-wire.ts` owns the optional compact response. `player-photo-requests.ts` bounds request concurrency and confirmed misses. `src/lib/providers/fpl-schedule.ts` supplies FPL freshness cutoffs. The scheduled football sources share `src/server/football-source-health.ts`.
 
+The public football planner and its lightweight shell stay in `src/machete/squad_planner.ts`.
+Under `src/machete/`, `squad-planner-data.ts` loads inputs, calculates player rows without database access, then assembles the requested squad.
+`squad-player-history.ts` reads historical features and `squad-fpl-forecast.ts` handles official FPL points.
+`squad-roster.ts` resolves the contest and roster. `squad-fixtures.ts` builds the calendar and team strengths.
+`squad-formulas.ts` calculates point components and explanations. `squad-pool-cache.ts` owns the shared pool and separate user overlays.
+
 Runtime monitoring and restore checks live in `ops/monitoring/storage-report.sh`, `scripts/audit-runtime.sql`, `scripts/check-squad-replay.sql` and `scripts/verify-restored-data.sql`. Use the operating instructions in `docs/reference/PERFORMANCE_CHECKS.md`.
 
 The football identity registry in `src/machete/reviewed-sports-identities.ts` and the operator repair in `scripts/reconcile-reviewed-football.ts` implement the Machete player identity contract. Preview is the default. Reviewed corrections never promote a footballer to the active roster.

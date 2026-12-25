@@ -55,7 +55,7 @@ test("all Sports.ru contest writers and Squad fallback share the ID-based limit"
   for (const relativePath of [
     "./sports_ru_fantasy_sync.ts",
     "./fantasy_price_sheet_import.ts",
-    "./squad_planner.ts"
+    "./squad-planner-data.ts"
   ]) {
     const source = readFileSync(new URL(relativePath, import.meta.url), "utf8");
     assert.match(source, /sportsRuMaxPlayersPerTeamForLeague/);
