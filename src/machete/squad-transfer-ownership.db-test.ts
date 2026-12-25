@@ -12,9 +12,17 @@ test("transfer ownership uses current contest prices and one observation per pla
   const leagueId = BigInt("0x" + token.slice(0, 8));
   const playerId = leagueId + 1n;
   const season = "2026/2027";
-  const reader = new PrismaClient({ log: [{ emit: "event", level: "query" }] });
-  let queries = 0;
-  reader.$on("query", () => { queries += 1; });
+  // Engine events may arrive after the promises resolve. Count each operation
+  // before dispatch, including raw SQL, and keep the real PostgreSQL reads.
+  const operations: string[] = [];
+  const reader = new PrismaClient().$extends({
+    query: {
+      $allOperations({ operation, args, query }) {
+        operations.push(operation);
+        return query(args);
+      }
+    }
+  });
   t.after(() => reader.$disconnect());
   await prisma.coreLeague.create({ data: { id: leagueId, name: token, source: "test" } });
   t.after(() => prisma.coreLeague.delete({ where: { id: leagueId } }));
@@ -61,5 +69,8 @@ test("transfer ownership uses current contest prices and one observation per pla
   assert.deepEqual(parallel, results);
   assert.equal(other[0].ownershipPercent, 90);
   assert.equal(other[0].historicalOwnershipPercent, null);
-  assert.equal(queries, 2);
+  assert.deepEqual(operations, ["$queryRaw", "$queryRaw"]);
+  assert.deepEqual(await read(sports.id, "SPORTS_RU"), results);
+  assert.deepEqual(await read(fpl.id, "FPL"), other);
+  assert.equal(operations.length, 2);
 });

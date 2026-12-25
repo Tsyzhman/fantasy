@@ -13,7 +13,7 @@ const ownershipCache = new ExpiringPromiseCache<string, Map<string, TransferOwne
 });
 const ownershipCacheTtlMs = 10 * 60 * 1000;
 
-async function loadTransferOwnership(db: PrismaClient, scope: OwnershipScope) {
+async function loadTransferOwnership(db: Pick<PrismaClient, "$queryRaw">, scope: OwnershipScope) {
   const rows = await db.$queryRaw<({ providerPlayerId: string } & TransferOwnership)[]>`
     WITH snapshots AS (
       SELECT DISTINCT ON (s.first_kickoff_at) s.id, s.first_kickoff_at, s.players
@@ -52,7 +52,7 @@ async function loadTransferOwnership(db: PrismaClient, scope: OwnershipScope) {
   return new Map(rows.map(({ providerPlayerId, current, historical }) => [providerPlayerId, { current, historical }]));
 }
 
-export async function withSquadTransferOwnership(db: PrismaClient, scope: OwnershipScope, players: FantasyPlannerPlayer[]) {
+export async function withSquadTransferOwnership(db: Pick<PrismaClient, "$queryRaw">, scope: OwnershipScope, players: FantasyPlannerPlayer[]) {
   if (players.length === 0 || !["SPORTS_RU", "FPL"].includes(scope.provider)) return players;
   const key = JSON.stringify([scope.provider, scope.contestId, String(scope.leagueId), scope.season]);
   const ownership = await ownershipCache.getOrCreate(key, ownershipCacheTtlMs, () => loadTransferOwnership(db, scope)).catch(() => null);
