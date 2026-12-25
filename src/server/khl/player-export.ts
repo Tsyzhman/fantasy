@@ -66,6 +66,9 @@ export async function buildKhlWorkbook(input:{players:KhlPlayer[];season:string;
  for(const [key,value]of Object.entries(khlStatHelp))help.addRow([key,value]);help.addRow(['Снимок',`${input.season}; ревизия ${input.revision}; ${input.asOf}; ${input.players.length} уникальных игроков. Фильтры и страница не ограничивают экспорт.`]);help.addRow(['Периоды',`Текущий/прошлый сезон — суммы. Последние матчи — средние по окну ${input.historyWindow} сыгранных матчей. FP — среднее этого окна; EP — будущие 7 дней. Отсутствие — пустая ячейка, известный ноль — число 0. Время — минуты:секунды.`]);
  help.addRow(['Ожидания','База — за сыгранный матч без поправки соперника. Итог — сумма будущих матчей с участием ровно один раз. Входы доступны в примечаниях ячеек базы; окно модели фиксировано: последние 10 записей PLAYED/DNP, в отличие от выбранного окна табличных средних. Нет событийной разбивки — пустые ячейки. Поправка атаки — фиксированное beta-допущение, не обученная xG-модель.']);
  help.commit();
+ const finishStart = performance.now();
  await book.commit();
- return Buffer.concat(chunks);
+ const bytes = Buffer.concat(chunks);
+ if (process.env.NODE_ENV === "production") console.info(JSON.stringify({scope: "khl-export-finish", ms: Math.round(performance.now()-finishStart), bytes: bytes.length}));
+ return bytes;
 }

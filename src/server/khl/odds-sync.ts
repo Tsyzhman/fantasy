@@ -37,7 +37,10 @@ export async function refreshKhlOdds(db: PrismaClient, contestId: string, force 
       const event = await db.khlOddsEventMap.upsert({ where: { provider_externalId: { provider: 'FONBET', externalId: e.id } }, create: { provider: 'FONBET', externalId: e.id, matchId: candidates[0].id, dictionaryVersion: KHL_LINE_VERSION, verifiedAt: observedAt }, update: { dictionaryVersion: KHL_LINE_VERSION, verifiedAt: observedAt } });
       const stored = await storeHockeyOdds(db, { eventId: event.id, dictionaryVersion: KHL_LINE_VERSION, markets: e.markets, complete: false, success: true, observedAt, batchId: randomUUID() });
       if (stored.stale) continue;
-      const snapshots = await db.khlOddsSnapshot.findMany({ where: { eventId: event.id }, orderBy: [{ observedAt: 'desc' }, { revision: 'desc' }], distinct: ['marketKey'], take: 10 });
+      const snapshots = await db.khlOddsSnapshot.findMany({
+        where: { eventId: event.id }, orderBy: [{ observedAt: 'desc' }, { revision: 'desc' }],
+        distinct: ['marketKey'], take: 10, select: { id: true }
+      });
       await db.$transaction(async tx => {
         await lockValidLease(tx, { id: job.id, token: job.leaseToken });
         const key = { provider, scope: event.id, jobType: 'LINE' };

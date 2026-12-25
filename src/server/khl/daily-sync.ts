@@ -24,6 +24,9 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
   const running = { completedAt: previous.lastAttempt ? new Date(previous.lastAttempt.completedAt) : startedAt, cursor: khlRunningCursor(previous, startedAt) };
   await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, ...running }, update: running });
   const deadline = startedAt.getTime() + 15 * 60000;
+  // Leave a bounded window for corrections and archive progress even on a busy matchday.
+  const historyDeadline = startedAt.getTime() + 7 * 60000;
+  const protocolDeadline = deadline - 2 * 60000;
   async function step(source: string, action: () => Promise<unknown>) {
     try { const detail = await action(); const pending = detail && typeof detail === 'object' && 'remaining' in detail && Number(detail.remaining) > 0; results.push({ source, status: pending ? 'PENDING' : 'DONE', detail }); }
     catch (error) { results.push({ source, status: 'FAILED', detail: error instanceof Error ? error.message : 'SYNC_FAILED' }); }
@@ -52,7 +55,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
   });
   await step('KHL Mobile + Sports: текущая история', async () => {
     let last: { remaining?: number; failedProfiles?: number; incompleteProfiles?: number } = {};
-    for (let batch = 0; batch < 20 && Date.now() < deadline; batch++) {
+    for (let batch = 0; batch < 20 && Date.now() < historyDeadline; batch++) {
       const result = await refreshKhlHistory(db, contestId);
       if (!result || result.status !== 'DONE') throw new Error(result && 'error' in result ? String(result.error) : `HISTORY_${result?.status ?? 'BUSY'}`);
       const job = await db.khlSyncJob.findUniqueOrThrow({ where: { id: result.id } });
@@ -72,7 +75,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
   await step('Sports: календарь', () => refreshKhlFantasyCalendar(db, contestId));
   await step('КХЛ: текущие протоколы', async () => {
     let last: { accessError?: string; remaining?: number; deferredMatches?: number } | null = null;
-    for (let batch = 0; batch < 12 && Date.now() < deadline; batch++) {
+    for (let batch = 0; batch < 40 && Date.now() < protocolDeadline; batch++) {
       const r = await refreshKhlProtocols(db, contestId);
       if (r && r.status !== 'DONE') throw new Error('error' in r ? String(r.error) : r.status);
       const source = await db.khlSourceContract.findUnique({ where: { provider: 'KHL_PROTOCOL' } });
@@ -94,7 +97,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
   });
   await step('КХЛ: архивные протоколы', async () => {
     if (Date.now() >= deadline) return { remaining: 1, deferred: 'DAILY_BUDGET' };
-    return refreshOfficialArchive(db, contestId);
+    return refreshOfficialArchive(db, contestId, { deadline });
   });
   await step('Фонбет: линия КХЛ', async () => { const r = await refreshKhlOdds(db, contestId, true); if (!r || 'skipped' in r && r.skipped === 'SOURCE_BACKOFF' || 'status' in r && r.status !== 'DONE') throw new Error('ODDS_NOT_REFRESHED'); return r; });
   await step('КХЛ: травмированные', () => refreshKhlInjuries(db, contestId));

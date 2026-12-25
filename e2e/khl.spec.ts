@@ -1,3 +1,4 @@
+/** @spec spec://modules/khl/FEAT-011-khl-module-and-rules#navigation */
 import { test, expect } from "@playwright/test";
 test("KHL 17 active slots and bounded mobile layout", async ({ page }, testInfo) => {
   test.skip(process.env.KHL_E2E_ENABLED !== "true", "Requires explicitly seeded local KHL test contest");
@@ -10,6 +11,8 @@ test("KHL 17 active slots and bounded mobile layout", async ({ page }, testInfo)
   await page.getByRole("textbox", { name: "Название варианта" }).fill(`${testInfo.project.name}-${Date.now()}`);
   await expect(page.getByRole("button", { name: /captain|bench/i })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  // The leading player in the ALL view depends on the latest forecast. This test needs a goalkeeper.
+  await page.getByRole("combobox", { name: "Позиция", exact: true }).selectOption("G");
   await page.getByRole("button", { name: "Выбрать", exact: true }).first().click();
   await expect(page.getByText("Сохранить в подборе", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "Сохранить план" }).click();
@@ -32,7 +35,9 @@ test("50 KHL and FPL transitions retain bounded browser memory", async ({ page }
   test.setTimeout(180000);
   await page.goto("/machete/khl/squad?contestId=khl-e2e&new=1");
   async function transition() {
-    await page.getByRole("link", { name: "FPL", exact: true }).first().click();
+    const fpl = page.getByRole("link", { name: "FPL", exact: true }).first();
+    if (!await fpl.isVisible()) await page.locator("header details.header-tools > summary").first().click();
+    await fpl.click({ timeout: 5000 });
     await expect(page.locator("[data-fantasy-squad-planner]")).toHaveCount(1);
     await page.getByRole("link", { name: /^(КХЛ|KHL)$/ }).first().click();
     await expect(page.getByRole("heading", { name: /Fantasy КХЛ/ })).toBeVisible();
@@ -164,4 +169,20 @@ test("cancel terminates an active KHL worker without applying its proposal", asy
   await expect(page.getByRole("button", { name: "Подобрать состав", exact: true })).toBeEnabled();
   await expect(page.getByRole("status").filter({ hasText: "Локальный подбор:" })).toHaveCount(0);
   await expect(page.getByText("Сохранить в подборе", { exact: true })).toHaveCount(17);
+});
+
+// @spec spec://modules/khl/FEAT-011-khl-module-and-rules#navigation
+test("direct KHL calendar reads players only when opening the player tab", async ({ page }) => {
+  test.skip(process.env.KHL_E2E_ENABLED !== "true", "Requires explicitly seeded local KHL test contest");
+  const calls: string[] = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname === "/api/machete/khl/players") calls.push(r.url());
+  });
+  const html = await page.goto("/machete/khl/calendar?contestId=khl-e2e");
+  await expect(page.getByRole("heading", { name: /Fantasy КХЛ/ })).toBeVisible();
+  expect(await html!.text()).not.toContain("khl-e2e-canonical-1");
+  expect(calls).toHaveLength(0);
+  await page.getByRole("navigation", { name: "Разделы КХЛ" }).getByRole("link", { name: "Игроки" }).click();
+  await expect(page.getByText(/Тестовый игрок/).first()).toBeVisible();
+  expect(calls).toHaveLength(1);
 });

@@ -68,6 +68,8 @@ Source contract `SPORTS_RU_STATS` использует `PUBLIC_READ` и толь
 
 ## Match reports as a source of statistics {#protocols}
 
+The previous-season archive keeps a sorted match ID manifest separately from the transient HTML. Versioned, checksummed normalized records are keyed by contest, season and match. Each bounded pass resumes missing matches after the last successful publication, including after a transport failure or a change of roster. Validate the entire manifest in groups of 40 before import. Reject missing or substituted IDs and retry a damaged record without overwriting a concurrent repair. The raw payload retains its seven-day limit.
+
 After checking the official season, match, six position groups and unique identities, a REST protocol with 61 to 100 entries may represent expanded rosters. Only explicit participants count in that case. Omit unused reserves without assigning an absence. Isolate a zero-game row containing nonzero statistics without modifying its previous observation. For either exception each side must retain 15 to 24 participants with a goalie, defenders and forwards. Reject inconsistent coverage as a whole. Persist the counts of omitted reserves and quarantined rows in the match checkpoint. Leave unavailable ice time unknown and keep the daily collection budget.
 
 At the request of 2026-09-11, seasonal indicators are calculated from unique player-match protocols. The season page is not the source of amounts. The official protocol stores TOI, PP/PK, time on attack (TBA), G/A, SOG, blocks, shifts, PIM, +/− and goalie SV/GA. Sports.ru remains the source of official fantasy FP. Priority of match fields: full KHL protocol, then limited Sports.ru history; Sports.ru replay does not overwrite the proven protocol.
@@ -113,6 +115,8 @@ Without XG-01 the catalog and local options can work. The forecast is marked `XG
 <a name="sync-status"></a>
 
 ## Visible refresh status {#sync-status}
+
+History processing prioritizes missing profiles and then the oldest checks. Keep separate deadlines for history, current protocols and the previous season. A batch that still has work reports the remaining count or a deferred state. Keep the last complete status visible across failed or partial attempts.
 
 The KHL header reads the persisted, contest-scoped `KHL_DAILY / ALL_SOURCES` checkpoint. It distinguishes the latest completed attempt (`DONE`, `PARTIAL`, `PENDING`) from an active run, preserves the previous completed result during a new run, and labels a run older than 35 minutes as interrupted. It never uses the request time as the data refresh time.
 

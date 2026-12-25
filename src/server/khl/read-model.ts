@@ -53,6 +53,14 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
   ]);
   const detailMap = new Map(details.map(p => [p.id, p]));
   const totalMap = new Map(seasonTotals.map(s => [s.playerId, s]));
+  const matchesByTeam = new Map<string, typeof matches>();
+  for (const match of matches) {
+    for (const teamId of new Set([match.homeId, match.awayId])) {
+      const teamMatches = matchesByTeam.get(teamId) ?? [];
+      teamMatches.push(match);
+      matchesByTeam.set(teamId, teamMatches);
+    }
+  }
   const forecastsByPlayer = groupHistory(forecast?.players ?? [], p => p.playerId);
   return rows.map(row => {
     const dto = playerDto(row, contest.catalogCheckedAt), detail = row.playerId ? detailMap.get(row.playerId) : undefined;
@@ -80,10 +88,13 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
     }
     const injury = detail.availability.find(a => a.field === "injury");
     if (injury && (typeof injury.value === "string" || injury.value === null)) dto.injury = { value: injury.value as string | null, quality: injury.quality === "FACT" ? "FACT" : injury.quality === "ESTIMATE" ? "ESTIMATE" : "UNKNOWN", source: injury.source, asOf: injury.observedAt.toISOString() };
-    dto.fixtures = matches.flatMap(match => {
+    const forecastsByMatch = new Map(playerForecasts.map(p => [p.matchId, p]));
+    // Multi-club histories use the original chronological scan for transfers.
+    const candidates = detail.memberships.length === 1 ? matchesByTeam.get(detail.memberships[0].teamId) ?? [] : matches;
+    dto.fixtures = candidates.flatMap(match => {
       const membership = detail.memberships.find(m => m.startsAt <= match.startsAt && (!m.endsAt || m.endsAt > match.startsAt));
       if (!membership || membership.teamId !== match.homeId && membership.teamId !== match.awayId || !["SCHEDULED", "LIVE", "FINAL", "POSTPONED", "CANCELLED"].includes(match.status)) return [];
-      const projection = playerForecasts.find(p => p.matchId === match.id);
+      const projection = forecastsByMatch.get(match.id);
       return [{ isHome: membership.teamId === match.homeId, forecast: projection?.components ? (projection.components as unknown as KhlForecastExplanation).match : undefined, id: match.id, weekId: match.weeks[0]?.weekId ?? "", startsAt: match.startsAt.toISOString(), opponent: membership.teamId === match.homeId ? match.away.name : match.home.name, status: match.status as KhlPlayer["fixtures"][number]["status"], expectedPoints: projection?.expectedPoints != null ? { value: projection.expectedPoints, quality: "ESTIMATE" as const, source: forecast!.modelVersion, asOf: forecast!.asOf.toISOString(), reason: "Суточный прогноз на момент расчёта · " + forecast!.quality } : unknown<number>("Прогноз матча не готов"), startProbability: projection?.participationProbability != null ? { value: projection.participationProbability, quality: "ESTIMATE" as const, source: forecast!.modelVersion, asOf: forecast!.asOf.toISOString() } : unknown<number>("Нет подтверждённой вероятности участия") }];
     });
     const fixtureIds = new Set(dto.fixtures.filter(f => f.status === "SCHEDULED" && forecast && new Date(f.startsAt) < forecast.horizonEnd).map(f => f.id));

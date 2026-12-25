@@ -36,8 +36,14 @@ export const GET = withApiHandler(async (request: Request, context: Context) => 
   if (path.length === 1 && path[0] === "players-export") {
     const historyWindow = Number(params.get("historyWindow") ?? 10);
     if (![5, 10, 20].includes(historyWindow)) throw apiError("INVALID_INPUT", "Окно истории: 5, 10 или 20 матчей", 400);
+    const started = performance.now();
     const snapshot = await loadKhlExport(prisma, contestId, historyWindow as 5 | 10 | 20);
+    const hydrated = performance.now();
     const bytes = await buildKhlWorkbook(snapshot);
+    if (process.env.NODE_ENV === "production") console.info(JSON.stringify({
+      scope: "khl-export", players: snapshot.players.length, bytes: bytes.length,
+      loadMs: Math.round(hydrated - started), workbookMs: Math.round(performance.now() - hydrated), rss: process.memoryUsage.rss()
+    }));
     return new Response(new Uint8Array(bytes), { headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "Content-Disposition": `attachment; filename="khl-all-players-${snapshot.asOf.slice(0, 10)}.xlsx"`,
