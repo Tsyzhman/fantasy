@@ -196,6 +196,27 @@ comparison in admin ingestion and log aggregate counts on daily runs.
 Access challenges stop retries for the affected resource. Preserve archive
 success timestamps and existing rosters on provider failure.
 
+When a current league listing fails, the default FotMob client may read the
+published calendar subscription once per competition in that job. Bound the
+decoded feed to 1 MiB and 700 unique events. Pause further subscription
+reads after access refusal or three consecutive failures. Support disabling
+this source with `MACHETE_FOTMOB_CALENDAR_SYNC_ENABLED=false`. Respect
+the existing scope, skip list and date span. The UID and both official match
+links must identify the same game. Treat the season's ending year as a cup
+label only with an existing match from the same competition and season.
+Never switch active seasons from calendar evidence. A partial subscription
+cannot certify full league coverage or remove missing fixtures.
+
+Feed new IDs and kickoff disagreements into the existing per-match verification
+queue, with at most 800 extra checks per run. Only publish a new UID from a
+matching header with confirmed competition, ordered registered clubs and
+kickoff. A delayed final may be confirmed on the same UTC day. Reject
+conflicting teams, duplicate pairings on the day, a final before kickoff, or
+an unconfirmed new fixture. Reserve a new final ID and store its verified
+protocol in a single transaction. An intervening insert must win. Report
+feed totals, deferred seasons and the actual numbers added and updated
+separately from primary listing success, roster status and player coverage.
+
 After the scheduled football pipeline, independently observe public Sports.ru
 calendars for enabled current seasons. Use the fixed tournament page and at
 most one linked month for a classic table. Limit each decoded page to 5 MiB,

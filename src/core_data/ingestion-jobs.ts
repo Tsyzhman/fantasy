@@ -7,7 +7,8 @@ import { applyStartingXiFromCompletedMatch } from "@/machete/starting-xi-from-ma
 
 import { createFotMobClient, type FotMobClient } from "./fotmob_client";
 import { FotMobAccessError } from "@/providers/fotmob/client";
-import { knownFixtureCandidates, protocolCounts, verifyKnownFixture, type RecoveryEvidence } from "./fixture-recovery";
+import { PublishedCalendarReader, publishedFixture, type SubscriptionEvidence } from "./subscription-recovery";
+import { knownFixtureCandidates, protocolCounts, verifyKnownFixture, type KnownFixture, type RecoveryEvidence } from "./fixture-recovery";
 import {
   ingest_match,
   persist_match_payload,
@@ -124,6 +125,8 @@ export async function getIngestionAdminStatus(prisma: PrismaClient) {
 
   return {
     provider_calendar: { observations: comparisons.reduce((sum, row) => sum + row.observations, 0), alerts: comparisons.filter(calendarNeedsReview) },
+    subscription: latestJob?.jobType === "incremental_update" && Array.isArray(metadataRecord(latestJob.metadata).completed_scopes)
+      ? subscriptionHealth(metadataRecord(latestJob.metadata).completed_scopes as unknown as CompletedScopeMetadata[]) : null,
     last_complete_daily_calendar_at: await lastCompleteDailyCalendar(prisma, configs.map(c => c.league_id)),
     calendar_health: latestJob?.jobType === "incremental_update" && Array.isArray(metadataRecord(latestJob.metadata).completed_scopes)
       ? calendarHealth(metadataRecord(latestJob.metadata).completed_scopes as unknown as CompletedScopeMetadata[]) : null,
@@ -272,6 +275,7 @@ type DiscoveredScopeFixture = Awaited<ReturnType<typeof discover_matches_for_sco
 
 type ScopeAttemptProgress = {
   recovery?: RecoveryEvidence;
+  subscription?: SubscriptionEvidence;
   failedIds?: string[];
   stage: string;
   rosterSynced: boolean;
@@ -303,6 +307,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
       .map((scope) => scope.canonical_league_id)
   );
   const scopeAttempts = new Map<number, ScopeAttemptProgress>();
+  const subscriptions = new PublishedCalendarReader();
   const processedIds = new Set<string>();
   const daily = jobType === "incremental_update";
 
@@ -410,7 +415,11 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
         // every known match was verified. Aliases share the canonical queue.
         if (jobType === "incremental_update" && !isAliasScope && client.getKnownMatchPage
           && !(discoveryError instanceof ScopeTooBroadError)) {
-          const candidates = (await knownFixtureCandidates(prisma, scope, new Date())).filter(row => !processedIds.has(String(row.id)));
+          const subscription = await subscriptions.read(prisma, client, scope);
+          if (subscription) attempt.subscription = subscription.evidence;
+          const known = await knownFixtureCandidates(prisma, scope, new Date(), subscription?.changed);
+          const fresh = subscription?.missing.map(game => ({ id: game.id, game })) ?? [];
+          const candidates = [...known, ...fresh].filter(row => !processedIds.has(String(row.id)));
           const recovery: RecoveryEvidence = {
             expected: candidates.map(row => String(row.id)), verified: [], detailed: [], promoted_sports: [],
             fixture_only: [], provisional: [], unresolved: [], failed: [], protocol_counts: {}
@@ -424,14 +433,15 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
                 current_scope_total_matches: candidates.length, current_scope_processed_matches: 0 })
             }
           });
-          for (const [index, row] of candidates.entries()) {
+          for (const [index, candidate] of candidates.entries()) {
             if (await isCancelled(prisma, jobId)) return "stop";
-            const id = String(row.id);
+            const id = String(candidate.id);
             processedIds.add(id);
             let blocked = false;
             let fetched = false;
             try {
               const page = await client.getKnownMatchPage(id);
+              const row: KnownFixture = "game" in candidate ? await publishedFixture(prisma, scope, candidate.game, page) : candidate;
               const { provisional, ...match } = verifyKnownFixture(row, page);
               recovery.verified.push(id);
               if (provisional) recovery.provisional.push(id);
@@ -441,6 +451,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
                   expectedFixture: row, leagueId: canonicalLeagueId, season: scope.season, fetched: true, rawReceivedAt: new Date()
                 });
                 fetched = true;
+                if (row.fromSubscription) subscription?.evidence.added.push(id);
                 if (row.rawPayload?.source === SPORTS_RU_MATCH_SOURCE) recovery.promoted_sports.push(id);
                 if (result.playerStatsParsed > 0) {
                   recovery.detailed.push(id);
@@ -454,6 +465,13 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
                 if (row.rawPayload?.source === SPORTS_RU_MATCH_SOURCE) throw new Error("Cannot replace Sports.ru with summary");
                 if (!match.finished && !match.cancelled && +match.utcTime < Date.now() - 4 * 3_600_000) {
                   recovery.unresolved.push(id);
+                } else if (row.fromSubscription) {
+                  // A concurrent insert fails closed. Never update an unseen revision.
+                  await prisma.coreMatch.create({ data: {
+                    id: row.id, leagueId: row.leagueId, season: row.season, homeTeamId: row.homeTeamId,
+                    awayTeamId: row.awayTeamId, source: "fotmob", ...match
+                  } });
+                  subscription?.evidence.added.push(id);
                 } else {
                   const saved = await prisma.coreMatch.updateMany({
                     where: { id: row.id, updatedAt: row.updatedAt, leagueId: row.leagueId, season: row.season,
@@ -461,6 +479,8 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
                     data: match
                   });
                   if (saved.count !== 1) throw new Error("Match changed during reconciliation");
+                  if (subscription?.evidence.changed.includes(id) && row.utcTime && +match.utcTime !== +row.utcTime)
+                    subscription.evidence.corrected.push(id);
                 }
                 recovery.fixture_only.push(id);
               }
@@ -474,7 +494,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
             await prisma.ingestionJob.update({
               where: { id: jobId },
               data: {
-                currentMatchId: row.id,
+                currentMatchId: candidate.id,
                 ...(fetched ? { fetchedMatches: { increment: 1 } } : {}),
                 ...(recovery.failed.at(-1)?.id === id ? { failedMatches: { increment: 1 } } : {}),
                 metadata: mergeJobMetadata({
@@ -708,6 +728,7 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
           fixture_failures: attempt.fixtureFailures,
           failed_fixture_ids: attempt.failedIds ?? [],
           ...(attempt.recovery ? { known_fixture_recovery: attempt.recovery } : {}),
+          ...(attempt.subscription ? { calendar_subscription: attempt.subscription } : {}),
           fixtures_discovered: attempt.discoveredMatches.length,
           upcoming_fixtures_discovered: attempt.discoveredMatches.filter((fixture) => fixture.status === "SCHEDULED").length,
           fixture_ids: attempt.discoveredMatches.map((fixture) => String(fixture.id)),
@@ -760,6 +781,8 @@ async function runIngestionJob(prisma: PrismaClient, jobId: string, jobType: Ing
 
     const scopeRows = metadataRecord(jobMetadata).completed_scopes;
     const sourceHealth = calendarHealth(Array.isArray(scopeRows) ? scopeRows as unknown as CompletedScopeMetadata[] : []);
+    const published = subscriptionHealth(Array.isArray(scopeRows) ? scopeRows as unknown as CompletedScopeMetadata[] : []);
+    if (published) console.info(JSON.stringify({ scope: "fotmob-subscriptions", ...published }));
     if (sourceHealth.missing || sourceHealth.rostersMissing) {
       console.warn(JSON.stringify({ scope: "fotmob-coverage", ...sourceHealth }));
     }
@@ -1079,6 +1102,7 @@ function metadataBoolean(metadata: Record<string, unknown>, key: string) {
 
 type CompletedScopeMetadata = {
   known_fixture_recovery?: RecoveryEvidence;
+  calendar_subscription?: SubscriptionEvidence;
   failed_fixture_ids?: string[];
   source_league_id: number;
   canonical_league_id: number;
@@ -1190,6 +1214,22 @@ export class CalendarAccessWindow {
     this.denied.add(league);
     if (this.denied.size >= 3) this.until = now + 5 * 60_000;
   }
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+export function subscriptionHealth(scopes: CompletedScopeMetadata[]) {
+  const sources = scopes.flatMap(s => s.calendar_subscription ? [s.calendar_subscription] : []);
+  if (!sources.length) return null;
+  const accepted = sources.filter(r => r.status === "read");
+  return {
+    read: accepted.length, attempts: sources.length,
+    events: accepted.reduce((n, r) => n + r.total, 0),
+    otherSeason: sources.filter(r => r.status === "different-season").reduce((n, r) => n + r.total, 0),
+    missing: accepted.reduce((n, r) => n + r.missing.length, 0),
+    changed: accepted.reduce((n, r) => n + r.changed.length, 0),
+    added: accepted.reduce((n, r) => n + r.added.length, 0),
+    corrected: accepted.reduce((n, r) => n + r.corrected.length, 0)
+  };
 }
 
 export function calendarHealth(scopes: CompletedScopeMetadata[]) {

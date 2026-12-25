@@ -1,3 +1,4 @@
+import { fetchPublishedCalendar } from "./published-calendar";
 import { mockFotMobFixtures, mockFotMobLeague, mockFotMobTeams } from "./mock-data";
 import { createXMasHeader, xMasSigningPath } from "./signing";
 import type { FotMobFixture, FotMobFixtureDetails, FotMobLeague, FotMobPlayer, FotMobPlayerSeasonAggregate, FotMobTeam } from "./types";
@@ -12,6 +13,7 @@ export interface FotMobClient {
   getFixtures(leagueId: string, season?: string): Promise<FotMobFixture[]>;
   getFixtureDetails(fixtureId: string): Promise<FotMobFixtureDetails>;
   getKnownMatchPage?(fixtureId: string): Promise<unknown>;
+  getPublishedCalendar?: typeof fetchPublishedCalendar;
   getPlayer(playerId: string): Promise<FotMobPlayer>;
   getPlayerSeasonAggregates?(playerId: string): Promise<FotMobPlayerSeasonAggregate[]>;
 }
@@ -63,6 +65,8 @@ export class UnofficialFotMobClient implements FotMobClient {
   private readonly denied = new Map<string, FotMobAccessError>();
   protected readonly baseUrl = process.env.MACHETE_FOTMOB_BASE_URL || "https://www.fotmob.com/api";
   protected readonly siteUrl = process.env.MACHETE_FOTMOB_SITE_URL || "https://www.fotmob.com";
+  readonly getPublishedCalendar = this.baseUrl === "https://www.fotmob.com/api" && this.siteUrl === "https://www.fotmob.com"
+    ? fetchPublishedCalendar : undefined;
   protected readonly ccode3 = process.env.MACHETE_FOTMOB_CCODE3 || "GBR";
   protected readonly timezone = process.env.MACHETE_FOTMOB_TIMEZONE || "Europe/London";
   protected readonly requestTimeoutMs = integerEnv("MACHETE_FOTMOB_REQUEST_TIMEOUT_MS", 20_000, { min: 1 });

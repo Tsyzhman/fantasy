@@ -536,7 +536,11 @@ async function persistParsedPayloadAndMaybeRaw(
 ) {
   const operation = async (tx: PrismaIngestionClient) => {
     const expected = raw.expected;
-    if (expected) {
+    if (expected?.fromSubscription) {
+      // Reserve the new UID inside the same transaction as the verified final.
+      // An existing result wins the race. Never replace it with a new import.
+      await tx.coreMatch.create({ data: { id: expected.id, source: FOTMOB_SOURCE } });
+    } else if (expected) {
       // Lock the observed revision before replacing any fallback rows. A
       // concurrent Sports.ru publication changes updatedAt and wins this race.
       const locked = await tx.coreMatch.updateMany({

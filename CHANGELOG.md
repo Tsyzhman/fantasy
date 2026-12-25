@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.60 - 2026-12-25
+
+- Recover new and rescheduled football fixtures from FotMob calendar subscriptions when listing fails. Check match identities, ordered teams, season and times before publication. Keep the failed primary import, roster coverage and calendar deltas visible separately.
+
 ## 0.4.59 - 2026-12-25
 
 - Check published Sports.ru fixture cards and monthly tables after the daily football run. Review changes, postponed games and unresolved links in admin ingestion. Keep successful observations isolated from match identities and forecasts.

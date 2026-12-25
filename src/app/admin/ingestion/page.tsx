@@ -92,6 +92,18 @@ export default async function AdminIngestionPage({ searchParams }: { searchParam
               {" · "}<I18nText en="Paused" ru="Отложено" /> {calendar.deferred}
             </p>
           ) : null}
+          {status.subscription && (
+            <p className="mt-1">
+              <I18nText en="FotMob subscriptions for this season" ru="Подписки FotMob текущего сезона" />
+              {" "}{status.subscription.read}/{status.subscription.attempts} · {formatNumber(status.subscription.events)}
+              {" "}<I18nText en="events" ru="событий" />
+              {" · "}<I18nText en="Added from new IDs" ru="Добавлено из новых ID" />
+              {" "}{status.subscription.added}/{status.subscription.missing}
+              {" · "}<I18nText en="Updated after kickoff review" ru="Обновлено после сверки времени" />
+              {" "}{status.subscription.corrected}/{status.subscription.changed}
+              {" · "}<I18nText en="Other seasons" ru="Другие сезоны" /> {status.subscription.otherSeason}
+            </p>
+          )}
           <p className="mt-1">
             <I18nText en="Upcoming fixture reports from Sports.ru and FPL" ru="Записи Sports.ru и FPL о будущих матчах" /> · {formatNumber(status.provider_calendar.observations)}
           </p>

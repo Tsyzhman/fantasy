@@ -11,6 +11,7 @@ const day = 86_400_000;
 export type KnownFixture = Pick<CoreMatch, "id" | "leagueId" | "season" | "homeTeamId" | "awayTeamId"
   | "homeScore" | "awayScore" | "finished" | "round" | "updatedAt" | "utcTime"> & {
   rawPayload: { source: string; payloadHash: string } | null;
+  fromSubscription?: true;
 };
 
 export type RecoveryEvidence = {
@@ -87,7 +88,7 @@ export function disputedKickoff(fixture: {
 
 // This is a work list, never a substitute for provider discovery. Fetch no
 // payloads here. Recheck near kickoffs and retry incomplete final protocols.
-export async function knownFixtureCandidates(db: PrismaClient, scope: IngestionScope, now: Date) {
+export async function knownFixtureCandidates(db: PrismaClient, scope: IngestionScope, now: Date, changed: bigint[] = []) {
   const leagueId = BigInt(scopeCanonicalLeagueId(scope));
   const cap = scope.max_matches ?? 700;
   const scopeFilter = { leagueId, season: scope.season, source: FOTMOB_SOURCE };
@@ -107,7 +108,7 @@ export async function knownFixtureCandidates(db: PrismaClient, scope: IngestionS
     where: {
       ...scopeFilter,
       OR: [
-        { id: { in: disputed }, finished: false, cancelled: false },
+        { id: { in: [...disputed, ...changed] }, finished: false, cancelled: false },
         { finished: false, OR: [{ cancelled: false }, { status: "POSTPONED" }],
           utcTime: { lte: new Date(+now + 2 * day) } },
         { rawPayload: { is: { source: SPORTS_RU_MATCH_SOURCE } } },

@@ -1,4 +1,5 @@
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+import { boundedText } from "@/lib/providers/bounded-text";
 import { parse, type HTMLElement } from "node-html-parser";
 
 export const sportsCalendarSlugs: Readonly<Record<number, string>> = {
@@ -149,24 +150,9 @@ export async function fetchSportsCalendar(url: string, signal: AbortSignal) {
     redirect: "error", cache: "no-store", signal
   });
   const denied = [401, 403, 429].includes(response.status);
-  if (!response.ok || !response.body || !response.headers.get("content-type")?.toLowerCase().startsWith("text/html")
-      || Number(response.headers.get("content-length")) > calendarByteLimit) {
+  if (!response.ok || !response.headers.get("content-type")?.toLowerCase().startsWith("text/html")) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error(denied ? "DENIED" : "RESPONSE");
   }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return Buffer.concat(chunks, length).toString("utf8");
-      length += value.byteLength;
-      if (length > calendarByteLimit) throw new Error("SIZE");
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
+  return boundedText(response, calendarByteLimit);
 }
