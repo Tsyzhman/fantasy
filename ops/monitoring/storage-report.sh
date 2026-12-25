@@ -16,6 +16,36 @@ if [[ -r $backup_root && -x $backup_root ]]; then
     awk '{total+=$1; if ($2>latest) {latest=$2; bytes=$1}} END {printf "local_dumps=%d bytes=%.0f newest_bytes=%.0f newest_unix=%.0f\n",NR,total,bytes,latest}'
 fi
 if command -v journalctl >/dev/null; then journalctl -q --disk-usage || printf 'journal=unavailable\n'; fi
-docker exec fantasy-scout-postgres sh -c 'psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "BEGIN READ ONLY; SET LOCAL statement_timeout = 2000; SELECT pg_database_size(current_database()); ROLLBACK;"' |
-  awk '{print "database_bytes=" $1}'
+awk '/^MemAvailable:/ {print "host_memory_available_kib=" $2}' /proc/meminfo
+for role in web worker postgres; do
+  docker inspect --format 'role={{.Name}} image={{.Config.Image}} running={{.State.Running}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}' "fantasy-scout-$role"
+done
+# Only bounded aggregates and object names go to the rotating system journal.
+docker exec -i fantasy-scout-postgres psql -XAtq -v ON_ERROR_STOP=1 -U fantasy_app -d fantasy_scout <<'SQL'
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout = '4s';
+SET LOCAL lock_timeout = '400ms';
+SET LOCAL max_parallel_workers_per_gather=0;
+SET LOCAL work_mem='8MB';
+SELECT 'database_bytes='||pg_database_size(current_database()),stats_reset,temp_files,temp_bytes,deadlocks,
+  current_setting('track_io_timing'),EXISTS(SELECT 1 FROM pg_extension WHERE extname='pg_stat_statements')
+FROM pg_stat_database WHERE datname=current_database();
+SELECT 'table',relname,pg_total_relation_size(relid),pg_indexes_size(relid),n_live_tup,n_dead_tup,
+  n_tup_ins,n_tup_upd,n_tup_del,last_autovacuum,last_autoanalyze
+FROM pg_stat_user_tables WHERE schemaname='public' ORDER BY 3 DESC LIMIT 25;
+WITH definitions AS (
+  SELECT i.indrelid,i.indexrelid,i.indisunique,i.indisexclusion,s.idx_scan,
+    substr(pg_get_indexdef(i.indexrelid),strpos(pg_get_indexdef(i.indexrelid),' USING ')) AS definition
+  FROM pg_index i JOIN pg_stat_user_indexes s ON s.indexrelid=i.indexrelid
+  WHERE i.indisvalid AND i.indisready AND s.schemaname='public'
+)
+SELECT 'pair',a.indrelid::regclass,a.indexrelid::regclass,b.indexrelid::regclass,a.idx_scan,b.idx_scan,pg_relation_size(b.indexrelid)
+FROM definitions a JOIN definitions b USING(indrelid,definition,indisunique,indisexclusion)
+WHERE a.indexrelid<b.indexrelid ORDER BY a.indrelid,a.indexrelid LIMIT 20;
+SELECT 'queue',count(*),count(DISTINCT (league_id,season,team_id)),count(*) FILTER(WHERE attempts>0),
+  min(requested_at) FROM fantasy_player_pool_refresh_requests;
+SELECT 'protocols',count(*),count(*) FILTER(WHERE "completedAt" < (now() AT TIME ZONE 'UTC')-interval '7 days')
+FROM khl_provider_checkpoints WHERE provider='KHL_PROTOCOL' AND "jobType"='MATCH';
+ROLLBACK;
+SQL
 docker ps -a --filter label=purpose=fs-isolated-test --format '{{.ID}}' | awk 'END {print "isolated_test_containers=" NR}'

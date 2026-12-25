@@ -1,0 +1,24 @@
+# @spec spec://common/INFRA-006-continuous-deployment#observability
+[Unit]
+Description=Sample Fantasy Scout storage and database counters
+After=docker.service
+ConditionPathExists=/var/www/fantasy-scout-current/ops/monitoring/storage-report.sh
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+UMask=0077
+ExecStart=/bin/bash /var/www/fantasy-scout-current/ops/monitoring/storage-report.sh
+TimeoutStartSec=45
+MemoryMax=128M
+CPUQuota=30%
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true

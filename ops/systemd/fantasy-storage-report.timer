@@ -1,0 +1,11 @@
+# @spec spec://common/INFRA-006-continuous-deployment#observability
+[Unit]
+Description=Hourly Fantasy Scout resource sample
+
+[Timer]
+OnCalendar=*-*-* *:23:00
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

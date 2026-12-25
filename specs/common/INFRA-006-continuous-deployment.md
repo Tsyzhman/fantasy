@@ -131,6 +131,9 @@ Retain exactly one completed full PostgreSQL custom-format dump in `/var/backups
 
 ## Verification and observability {#observability}
 
+Hourly storage monitoring follows the current release through `fantasy-storage-report.timer`. It records host space, latest backup size, memory, restarts, bounded table and duplicate-index counters, and aggregate queue progress in the existing rotating journal. A sample runs as deploy with a 45-second limit and read-only database access. It does not publish identities, change PostgreSQL configuration or delete files. The promoter updates the verified backup script only where the operator already installed the backup service. Scheduling and backup destinations remain operator-owned.
+
+
 Emit one additive SQL summary per completed five-minute window. Include totals for the top 20 and remaining fingerprints. Named cache counters are cumulative per process and contain no keys. The worker samples table and index sizes and direct and cross-competition XI requests daily. A size sample taken after a worker restart starts a new series for that process.
 
 `ops/monitoring/storage-report.sh` reads filesystem capacity, visible journals, local dumps and database size. `scripts/audit-runtime.sql` reports index definitions, constraints, write activity, provider gaps and queues in a bounded read-only transaction. Both write to stdout. Capture snapshots outside the serving host to compare across time. A zero scan count alone never authorizes removal.
