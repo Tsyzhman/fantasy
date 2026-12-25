@@ -86,6 +86,8 @@ export async function runDailyStages(stages: readonly DailyStage[]) {
   const failed: string[] = [];
   for (const [name, run] of stages) {
     const start = performance.now();
+    const cpu = process.cpuUsage();
+    const rss = process.memoryUsage.rss();
     try {
       const result = await run();
       if (result === false || result === null) throw new Error("Stage did not complete");
@@ -94,7 +96,8 @@ export async function runDailyStages(stages: readonly DailyStage[]) {
       logger.error("Daily football stage failed.", { name, error });
     } finally {
       logger.info("Daily football stage ended.", {
-        name, durationMs: Math.round(performance.now() - start), rss: process.memoryUsage.rss(), failed: failed.includes(name)
+        name, durationMs: Math.round(performance.now() - start), cpuDeltaUs: process.cpuUsage(cpu),
+        rssBefore: rss, rss: process.memoryUsage.rss(), failed: failed.includes(name)
       });
     }
   }

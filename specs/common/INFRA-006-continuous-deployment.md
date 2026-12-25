@@ -117,6 +117,8 @@ An explicit current-run prestaged transport mode may wait for the same artifact 
 
 ## Rollout and recovery {#recovery}
 
+After restoring the dump on an isolated verifier, use `scripts/verify-restored-data.sql` to check READY counts and player IDs, the aggregate digest, unique catalog identities, completed lineups, trend entries and forecasts. A restore on the same host verifies the dump. Independent recovery requires a separate backup location and evidence from that location.
+
 The host runs `fantasy-temp-clean.timer` daily at 06:35 Europe/Moscow. Under the deployment lock, `scripts/clean-production-temp.py` removes only exact Fantasy Scout image and source upload archives in `/tmp` owned by the deployment user. Both the release and the unchanged regular file must be at least 48 hours old. Retained releases, hard links, symbolic links, busy files, partial transfers, database storage, backups, user uploads and other projects remain untouched. Preview is the default, deletion requires `--apply`. A busy promotion takes priority.
 
 Keep the prior web, worker and relay until the candidate has passed internal and public health. If promotion fails, restore the old Caddy upstream before deleting the candidate, restore canonical container names and restart only the old worker. The old web must remain available. Retain the current and one stopped rollback release; remove only unused project relay volumes and bounded candidate/extraction containers. Never prune another application's resources.
@@ -126,6 +128,10 @@ Retain exactly one completed full PostgreSQL custom-format dump in `/var/backups
 <a name="observability"></a>
 
 ## Verification and observability {#observability}
+
+Emit one additive SQL summary per completed five-minute window. Include totals for the top 20 and remaining fingerprints. Named cache counters are cumulative per process and contain no keys. The worker samples table and index sizes and direct and cross-competition XI requests daily. A size sample taken after a worker restart starts a new series for that process.
+
+`ops/monitoring/storage-report.sh` reads filesystem capacity, visible journals, local dumps and database size. `scripts/audit-runtime.sql` reports index definitions, constraints, write activity, provider gaps and queues in a bounded read-only transaction. Both write to stdout. Capture snapshots outside the serving host to compare across time. A zero scan count alone never authorizes removal.
 
 Caddy assigns a request UUID and records it with upstream and release commit; application errors include the same ID, PID and commit. Every minute, bounded process diagnostics record CPU, RSS/heap/external memory and event-loop delay. SQL is represented by at most 128 hashed fingerprints and top 20 summaries in a five-minute window, without parameter values. PostgreSQL slow-query/temporary-file logging is bounded and redacts bind parameters; runtime diagnostics report actual interval deltas for temp files, never cumulative counters as a short-window result. The operational SLO is a rolling 24 hours with retained start/end coverage and unchanged <1% 5xx threshold. Fixed beta evidence remains a separate historical artifact and an explicit beta acceptance mode.
 

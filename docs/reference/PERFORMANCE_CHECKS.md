@@ -1,0 +1,44 @@
+# Performance and recovery checks
+
+Run the following on an isolated checkout with the same Node build and lockfile for both revisions.
+
+```sh
+npm run typecheck
+npm test
+npm run lint
+npm run build
+npm run benchmark:squad-interactions
+npm exec --offline -- tsx scripts/benchmark-football.ts
+```
+
+Compare the complete selection digests for each strategy before interpreting timings. The generated inputs cover 603 fixtures, 618 bookmaker events and a 640-player pool. The first odds run includes warm-up. Measure peak RSS in separate processes with the same CPU and memory limits. The interaction benchmark compares isolated checks to a shared evaluator in one revision.
+
+For browser checks, use an isolated database, synthetic identities and a local-only web server. Disable `INGESTION_WORKER_IN_PROCESS`, `FPL_PRICE_SYNC_ENABLED` and `PROBABLE_LINEUP_SYNC_ENABLED`. Enable `KHL_ENABLED` for the seeded KHL tests. The keyboard suite uses its own local fixture.
+
+```sh
+npm exec --offline -- playwright test --config e2e/ui-keyboard.config.ts
+```
+
+## Read-only sampling
+
+Use an existing PostgreSQL connection configured for the intended database. These reports do not start migrations, collect raw SQL text or reschedule work.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f scripts/audit-runtime.sql
+psql -X -v ON_ERROR_STOP=1 -v league=63 -f scripts/check-squad-replay.sql
+bash ops/monitoring/storage-report.sh
+```
+
+The replay compares successive publications within the same contest and settings. It reuses equal historical statistics and projection details, retains changed values, and checks a digest over all rows in canonical player ID order. A false result or missing predecessor is insufficient evidence for reuse. The component byte count is a logical estimate. It does not account for compression, references, indexes or retention. Ranking and pricing still use the full application path.
+
+Compare disk readings in bytes on the same filesystem. Capacity for a restore includes the decompressed database, indexes, WAL and temporary space. Check the target filesystem, available bytes, inodes and the size of the most recent database before starting. During a test, compare the free space to the pre-test sample. Stop the isolated verifier if reserve is at risk. Capture the disposable container and anonymous volume IDs. Check that both disappeared and that free space returned after cleanup. Keep unrelated volumes, release images and all backup files intact.
+
+## Isolated restore
+
+Use only the disconnected verifier after restoring an existing dump. Execute the following against that verifier before disposing of it.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f scripts/verify-restored-data.sql
+```
+
+Require zero invalid READY sets. Compare the digest and row counts with a manifest at the same backup boundary where available. Later live counts can legitimately differ. A successful local restore does not verify any off-host copy or a traffic switch.
