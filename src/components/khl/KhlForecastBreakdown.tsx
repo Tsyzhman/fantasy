@@ -1,10 +1,63 @@
 /** @spec spec://modules/khl/FEAT-012-khl-squad#cards
  * @spec spec://modules/khl/FEAT-013-khl-projections-and-optimizer#rolling-beta */
+import { useEffect, useState } from "react";
 import { localizedText, useLanguage } from "@/components/localized-option";
-import { expectedStatKeys, formatKhlNumber as n, type KhlPlayer } from '@/khl/contracts';
+import { expectedStatKeys, formatKhlNumber as n, type KhlPlayer, type KhlForecastExplanation } from '@/khl/contracts';
 import { expectedStatLabels, expectedTotals, forecastFixtures, goalCalculation, rateCalculation } from '@/khl/forecast-explanation';
 
-export function KhlForecastBreakdown({ player, period }: { player: KhlPlayer; period: string }) {
+type ForecastProps = { player: KhlPlayer; period: string };
+
+// Weak keys tie the cache lifetime to the displayed pool. Only the exact
+// published record can populate it. Errors and cancelled reads never do.
+const opened = new WeakMap<KhlForecastExplanation, KhlForecastExplanation>();
+
+export function KhlForecastBreakdown(props: ForecastProps) {
+  const summary = props.player.forecastExplanation;
+  const id = summary?.deferred?.projectionId;
+  if (!id || !summary || !props.player.playerId) return <ForecastTable {...props}/>;
+  return <PublishedForecast key={id} {...props} summary={summary} projectionId={id} playerId={props.player.playerId}/>;
+}
+
+function PublishedForecast({ player, period, summary, projectionId, playerId }: ForecastProps & {
+  summary: KhlForecastExplanation; projectionId: string; playerId: string;
+}) {
+  const language = useLanguage();
+  const contestId = player.contestId;
+  const [detail, setDetail] = useState(() => opened.get(summary));
+  const [attempt, retry] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (detail) return;
+    const controller = new AbortController();
+    async function read() {
+      const params = new URLSearchParams({ contestId, projectionId, playerId });
+      const response = await fetch(`/api/machete/khl/players/forecast?${params}`, {
+        signal: controller.signal, cache: "no-store"
+      });
+      if (!response.ok) throw new Error("FORECAST_UNAVAILABLE");
+      const { data } = await response.json();
+      if (data?.id !== projectionId || data.playerId !== playerId || data.components?.details?.version !== 1) {
+        throw new Error("FORECAST_MISMATCH");
+      }
+      if (!controller.signal.aborted) {
+        opened.set(summary, data.components);
+        setDetail(data.components);
+      }
+    }
+    void read().catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [attempt, contestId, detail, playerId, projectionId, summary]);
+  if (detail) return <ForecastTable player={{ ...player, forecastExplanation: detail }} period={period}/>;
+  if (!failed) return <p role="status">{localizedText(language, "Loading forecast details…", "Загружаем расчёт прогноза…")}</p>;
+  return <div role="alert">
+    <p>{localizedText(language, "Could not load this forecast. Retry or refresh the statistics.", "Не удалось получить расчёт. Повторите попытку или обновите статистику.")}</p>
+    <button type="button" className="min-h-11 underline" onClick={() => { setFailed(false); retry(n => n + 1); }}>
+      {localizedText(language, "Retry forecast", "Повторить загрузку прогноза")}
+    </button>
+  </div>;
+}
+
+function ForecastTable({ player, period }: ForecastProps) {
   const language = useLanguage();
   const e = player.forecastExplanation, d = e?.details;
   if (!e) return <p>{localizedText(language, "Expected stats are still being calculated.", "Ожидаемые показатели: прогноз ещё не готов.")}</p>;

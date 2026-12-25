@@ -8,7 +8,7 @@ export function rateCalculation(r: KhlRateInput) {
   return `Текущие: ${n(r.currentSum)} / ${r.currentCount} матчей; прошлые: ${n(r.previousSum)} / ${r.previousCount} = ${n(pastMean)} за матч. Вес прошлого: min(20; ${r.previousCount}) = ${r.previousWeight}. Среднее = (${n(r.currentSum)} + ${r.previousWeight} × ${n(pastMean ?? 0)}) / (${r.currentCount} + ${r.previousWeight}) = ${n(r.mean)}.`;
 }
 export function goalCalculation(e: KhlForecastExplanation) {
-  const d = e.details;
+  const d = e.details ?? e.deferred?.preview;
   if (!d || d.mode !== 'events') return 'Событийная разбивка недоступна; использовано среднее официальных FP.';
   const c = d.conversion;
   if (!c) return `Нет броскового сигнала: ожидание голов = ${n(d.rates.goals.mean)} по темпу голов.`;
@@ -27,10 +27,23 @@ export function expectedTotals(player: KhlPlayer): KhlExpectedStats {
 }
 export function expectedTooltip(player: KhlPlayer) {
   const e = player.forecastExplanation;
-  if (!e?.details) return 'Разбор исходных ожиданий ещё не опубликован.';
+  const preview = e?.details ?? e?.deferred?.preview;
+  if (!e || !preview) return 'Разбор исходных ожиданий ещё не опубликован.';
   const total = expectedTotals(player);
-  return ['Ожидаемые показатели: база за сыгранный матч → выбранный период с участием и соперниками', ...expectedStatKeys.map(k => `${expectedStatLabels[k]}: ${n(e.details!.expected[k])} → ${n(total[k])}`), goalCalculation(e), 'Окно модели: последние 10 записей PLAYED/DNP; табличное окно 5/10/20 его не меняет.', 'Нажмите EP, чтобы открыть исходные средние и прогноз каждого матча.'].join('\n');
+  return ['Ожидаемые показатели: база за сыгранный матч → выбранный период с участием и соперниками', ...expectedStatKeys.map(k => `${expectedStatLabels[k]}: ${n(preview.expected[k])} → ${n(total[k])}`), goalCalculation(e), 'Окно модели: последние 10 записей PLAYED/DNP; табличное окно 5/10/20 его не меняет.', 'Нажмите EP, чтобы открыть исходные средние и прогноз каждого матча.'].join('\n');
 }
+/** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api
+ * The match-specific forecast stays on its fixture. Preserve the exact data
+ * needed by the table tooltip even when the detailed calculation is deferred. */
+export function forecastPreview(e: KhlForecastExplanation, projectionId: string): KhlForecastExplanation {
+  const { details, match, ...summary } = e;
+  if (!projectionId || details?.version !== 1 || !details.rates?.goals || !details.rates.shotsOnGoal) return e;
+  return { ...summary, deferred: { projectionId, preview: {
+    mode: details.mode, expected: details.expected, conversion: details.conversion,
+    rates: { goals: { mean: details.rates.goals.mean }, shotsOnGoal: { mean: details.rates.shotsOnGoal.mean } }
+  } } };
+}
+
 export function applyOpponent(e: KhlForecastExplanation, adjustment: KhlMatchExpectation['adjustment']): KhlMatchExpectation {
   const expected = { ...e.details!.expected };
   if (e.details?.mode !== 'events') return { expected, perGame: e.perGame, adjustment: { ...adjustment, factor: 1, reason: 'Прогноз по официальным FP: поправка атаки неприменима.' } };

@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { apiError, requiredStringParam, withApiHandler } from "@/lib/api-handler";
 import { readKhlBody, requireKhlUser } from "@/server/khl/access";
-import { envelope, KHL_READINESS, playerDto, hydratePlayers, playerScope, readiness } from "@/server/khl/read-model";
+import { envelope, KHL_READINESS, playerDto, hydratePlayers, playerScope, readiness, readKhlForecastDetail } from "@/server/khl/read-model";
 import { packKhlPool } from "@/khl/player-pool-wire";
 import { validateRoster } from "@/khl/rules";
 import { createTransferPreview, saveTransferPlan } from "@/server/khl/transfer-plans";
@@ -38,7 +38,8 @@ async function readPlayers(params: URLSearchParams, contestId: string) {
     const rows = await tx.khlFantasyPlayer.findMany({ where, orderBy: { id: "asc" }, take: limit + 1 });
     if (pool && rows.length > limit) throw apiError("INVALID_INPUT", "Каталог превышает 1000 игроков", 422);
     const players = await hydratePlayers(tx, rows.slice(0, limit), {
-      contest, weekId: params.get("weekId") ?? undefined, historyWindow
+      contest, weekId: params.get("weekId") ?? undefined, historyWindow,
+      deferForecast: pool && params.get("explain") === "on-open"
     });
     return { contest, players, nextCursor: rows.length > limit ? rows[limit - 1].id : null };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: pool ? 15000 : 5000 });
@@ -54,6 +55,14 @@ export const GET = withApiHandler(async (request: Request, context: Context) => 
   const params = new URL(request.url).searchParams;
   if (path.length === 1 && path[0] === "contests") return response({ apiVersion: 1, data: await prisma.khlContest.findMany({ include: { season: true }, take: 100 }), readiness: KHL_READINESS });
   const contestId = requiredStringParam(params.get("contestId"), "contestId");
+  // @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api
+  if (path.length === 2 && path[0] === "players" && path[1] === "forecast") {
+    const playerId = requiredStringParam(params.get("playerId"), "playerId");
+    const projectionId = requiredStringParam(params.get("projectionId"), "projectionId");
+    const data = await readKhlForecastDetail(prisma, contestId, playerId, projectionId);
+    if (!data) throw apiError("NOT_FOUND", "Обновите статистику, чтобы получить текущий прогноз", 404);
+    return response({ apiVersion: 1, data });
+  }
   if (path[0] === "players" && !path[1]) return readPlayers(params, contestId);
   const contest = await prisma.khlContest.findUnique({ where: { id: contestId } });
   if (!contest) throw apiError("NOT_FOUND", "Турнир не найден", 404);

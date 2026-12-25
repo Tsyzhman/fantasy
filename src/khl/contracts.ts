@@ -62,7 +62,13 @@ export interface KhlForecastDetails {
   appearance: KhlRateInput;
   conversion?: { currentGoals: number; currentShots: number; previousGoals: number; previousShots: number; previousGames: number; previousWeight: number; leagueGoals: number; leagueShots: number; leagueWeight: number; value: number };
 }
+/** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api */
+export type KhlForecastPreview = Pick<KhlForecastDetails, "mode" | "expected" | "conversion"> & {
+  rates: Record<"goals" | "shotsOnGoal", Pick<KhlRateInput, "mean">>;
+};
+
 export interface KhlForecastExplanation {
+  deferred?: { projectionId: string; preview: KhlForecastPreview };
   perGame: number; appearanceRate: number; currentGames: number; previousGames: number;
   previousSeason: string | null; priorWeight: number;
   components: Record<string, number>; warnings: string[];

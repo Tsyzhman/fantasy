@@ -11,7 +11,9 @@ import {importCalendar} from '@/server/khl/data-layer';
 import {importHockeyHistory} from '@/server/khl/history-import';
 import {importProtocols} from '@/server/khl/observations';
 import {publishRollingForecast} from '@/server/khl/rolling-forecast';
-import {hydratePlayers} from '@/server/khl/read-model';
+import {hydratePlayers, readKhlForecastDetail} from '@/server/khl/read-model';
+import {khlCellHelp} from '@/khl/stat-help';
+import {readKhlPlannerSnapshot} from '@/server/khl/planner-snapshot';
 const db=new PrismaClient();
 const enabled=process.env.KHL_TEST_DATABASE==='true'&&Boolean(process.env.DATABASE_URL?.match(/127\.0\.0\.1:(55439|45439)\/khl_test/));
 after(()=>db.$disconnect());
@@ -78,6 +80,23 @@ test('public hockey history: exact matches, nulls, repeat and played-to-DNP corr
  assert.equal(projected.ep.quality,'ESTIMATE'); assert.equal(projected.ep.value,12);
  assert.equal(projected.fixtures.filter(f=>f.expectedPoints?.value!==null).length,1);
  assert.equal(projected.ixg.value,null);
+ // @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api
+ const preview=(await hydratePlayers(db,[player],{now,deferForecast:true}))[0];
+ const projectionId=preview.forecastExplanation?.deferred?.projectionId;
+ assert.ok(projectionId);
+ assert.equal(preview.forecastExplanation?.details,undefined);
+ assert.ok(JSON.stringify(preview).length < JSON.stringify(projected).length);
+ assert.equal(khlCellHelp(preview,"ep","7 дней"),khlCellHelp(projected,"ep","7 дней"));
+ const full=await readKhlForecastDetail(db,contest.id,preview.playerId!,projectionId);
+ assert.deepEqual({...preview,forecastExplanation:full?.components},projected);
+ assert.equal(await readKhlForecastDetail(db,"other",preview.playerId!,projectionId),null);
+ assert.equal(await readKhlForecastDetail(db,contest.id,"other",projectionId),null);
+ assert.equal(await readKhlForecastDetail(db,contest.id,preview.playerId!,"expired"),null);
+ const calendar=await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id},true);
+ assert.deepEqual(calendar?.hydrated,[]);
+ const planner=await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id},false);
+ assert.deepEqual(planner?.hydrated.map(p=>p.id),[player.id]);
+ assert.equal(await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id,squadId:"another-owner"},false),null);
  const late=(await hydratePlayers(db,[player],{now:new Date(now.getTime()+(24*60+36)*60_000+1)}))[0];
  assert.equal(late.ep.value,null);
 

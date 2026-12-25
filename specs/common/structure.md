@@ -19,6 +19,8 @@ Under `spec://modules/franchises/FEAT-005-franchise-analytics#data`, `scripts/fr
 
 ## Sports trends и Telegram deadline
 
+KHL planner page reads share one database snapshot in `src/server/khl/planner-snapshot.ts`. Published forecast details use `src/server/khl/read-model.ts` under `spec://modules/khl/INFRA-002-khl-storage-and-api#api`.
+
 Squad saves, contest validation, saved round plans and transfer baselines live in `src/machete/squad-persistence.ts` under `spec://modules/agents/FEAT-017-squad-workflows#squads`. The planner re-exports its previous public API.
 
 Sports.ru price membership, player positions, base cards and bounded load-order cache: `src/machete/squad-price-roster.ts` under `spec://modules/machete/FEAT-001-global-ranking-strategy#contracts`.

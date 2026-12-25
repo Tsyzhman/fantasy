@@ -111,7 +111,10 @@ export function KhlSquadPlanner({ contestId, season, players: input, weeks, init
         if (cursor) {
           params.set("cursor", cursor);
           params.set("limit", "100");
-        } else params.set("layout", "pool-v1");
+        } else {
+          params.set("layout", "pool-v1");
+          params.set("explain", "on-open");
+        }
         const r = await fetch(`/api/machete/khl/players?${params}`, { signal: abort.signal, cache: "no-store" });
         const result = await r.json(); if (abort.signal.aborted) return; if (!r.ok) throw new Error(result.error?.message ?? "Ошибка загрузки игроков");
         if (result.data.packed) {

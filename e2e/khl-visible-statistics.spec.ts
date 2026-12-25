@@ -143,12 +143,27 @@ test('KHL visible statistics survive partial matches and history switches',async
  expect(cardPlayer,'Refreshed catalog must contain the selected player').toBeTruthy();
  await expect(page.getByRole('textbox',{name:'Поиск игрока',exact:true})).toHaveValue('Грегуар');
  await expect(row.getByRole('button',{name:'Убрать',exact:true})).toBeVisible();
+ const reference=cardPlayer.forecastExplanation?.deferred;
+ const opened=reference ? page.waitForResponse(response=>{
+  const u=new URL(response.url());
+  return u.pathname==='/api/machete/khl/players/forecast' && u.searchParams.get("projectionId")===reference.projectionId;
+ }) : null;
  await row.getByRole('button',{name:'Разобрать прогноз: Грегуар',exact:true}).click();
  const card=page.getByRole('region',{name:'Карточка Грегуар'});
  await expect(card).toBeVisible();
  expect(cardPlayer.attackZoneSeconds!.totalGames).toBeLessThanOrEqual(5);
  await expect(card).toContainText(`Данные: ${cardPlayer.attackZoneSeconds!.knownGames} из ${cardPlayer.attackZoneSeconds!.totalGames} матчей`);
- const explanation=cardPlayer.forecastExplanation;
+ let explanation=cardPlayer.forecastExplanation;
+ if(opened && reference){
+  const response=await opened;
+  expect(response.status()).toBe(200);
+  expect(response.headers()['cache-control']).toContain("no-store");
+  const {data}=await response.json();
+  expect(data.id).toBe(reference.projectionId);
+  expect(data.playerId).toBe(cardPlayer.playerId);
+  expect(data.components.details.expected).toEqual(reference.preview.expected);
+  explanation=data.components;
+ }
  if(explanation?.details) {
   testInfo.annotations.push({type:'forecast-state',description:'Published formula verified against the displayed snapshot'});
   await expect(row.locator('td').nth(10)).toHaveAttribute('title',/За сыгранный матч:/);

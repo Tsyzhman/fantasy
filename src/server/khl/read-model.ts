@@ -1,3 +1,4 @@
+import { forecastPreview } from "@/khl/forecast-explanation";
 import { dailyForecastWindow } from "@/khl/daily-forecast";
 /** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api */
 import type { KhlFantasyPlayer, Prisma } from "@prisma/client";
@@ -40,6 +41,7 @@ export function readKhlMatches(db: Prisma.TransactionClient, { id: contestId, se
 }
 
 type HydrationOptions = {
+  deferForecast?: boolean;
   now?: Date;
   weekId?: string;
   historyWindow?: 5 | 10 | 20;
@@ -73,7 +75,7 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
     db.khlForecastRevision.findFirst({ where: { contestId, dataRevision: contest.revision, status: "PUBLISHED", asOf: dailyForecastWindow(now), horizonEnd: { gt: now } }, orderBy: { asOf: "desc" }, select: {
       modelVersion: true, asOf: true, horizonEnd: true, quality: true,
       players: { where: { playerId: { in: ids } }, take: 40000, select: {
-        playerId: true, matchId: true, components: true, expectedPoints: true, participationProbability: true
+        id: true, playerId: true, matchId: true, components: true, expectedPoints: true, participationProbability: true
       } }
     } }),
     db.khlPlayerMatchStat.groupBy({ by: ["playerId"], where: { playerId: { in: ids }, participationStatus: "PLAYED", availableAt: { lte: now }, match: { seasonId: contest.seasonId, status: "FINAL", startsAt: { lte: now } } },
@@ -103,7 +105,10 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
     if (archive) dto.previousSeasonStats = archive;
     const playerForecasts = forecastsByPlayer.get(detail.id) ?? [];
     const explained = playerForecasts[0]?.components;
-    if (explained && typeof explained === "object" && !Array.isArray(explained) && "perGame" in explained) dto.forecastExplanation = explained as unknown as KhlForecastExplanation;
+    if (explained && typeof explained === "object" && !Array.isArray(explained) && "perGame" in explained) {
+      const full = explained as unknown as KhlForecastExplanation;
+      dto.forecastExplanation = options.deferForecast ? forecastPreview(full, playerForecasts[0].id) : full;
+    }
     const xg = [...new Map([...detail.xgObservations].reverse().map(x => [x.matchId, x])).values()].slice(-historyWindow);
     if (xg.length && xg.every(x => x.value !== null) && new Set(xg.map(x => `${x.source}:${x.definitionVersion}`)).size === 1) dto.ixg = { value: xg.reduce((n, x) => n + x.value!, 0) / xg.length, quality: "FACT", source: `${xg[0].source}:${xg[0].definitionVersion}`, asOf: xg[xg.length - 1].observedAt.toISOString(), reason: `Среднее готового ixG за ${xg.length} матчей` };
     const played = playedByPlayer.get(detail.id) ?? [];
@@ -130,6 +135,15 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
     const projections = playerForecasts.filter(p => fixtureIds.has(p.matchId));
     if (fixtureIds.size && projections.length === fixtureIds.size && projections.every(p => p.expectedPoints !== null) && dto.fixtures.filter(f => fixtureIds.has(f.id)).every(f => f.expectedPoints?.value != null)) dto.ep = { value: projections.reduce((n, p) => n + p.expectedPoints!, 0), quality: "ESTIMATE", source: forecast!.modelVersion, asOf: forecast!.asOf.toISOString(), reason: `Горизонт: ${fixtureIds.size} матчей; ${forecast!.quality}` };
     return dto;
+  });
+}
+
+/** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api */
+export async function readKhlForecastDetail(db: Prisma.TransactionClient, contestId: string, playerId: string, projectionId: string) {
+  // A later publication must never silently replace the projection on screen.
+  return db.khlPlayerMatchForecast.findFirst({
+    where: { id: projectionId, playerId, forecast: { contestId, status: "PUBLISHED" } },
+    select: { id: true, playerId: true, components: true }
   });
 }
 
