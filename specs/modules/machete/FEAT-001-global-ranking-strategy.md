@@ -90,6 +90,8 @@ Sports.ru projections use historical evidence without changing formula inputs or
 
 Squad pool metadata records the component projection version. Earlier READY pools remain readable until sequential refresh publishes a full revision with the current version. Incremental team refreshes copy player rows only from a revision using that version.
 
+Resolve the current Sports.ru price roster independently of saved squads. A reviewed exclusion takes precedence over a stale foreign key. Use the same ID membership for missing-only checks and incremental refresh eligibility. A full publication retains the prior READY revision on unresolved membership or duplicate IDs. Newly confirmed players may contribute verified price cards with null forecasts until the next calculation. Preserve their saved slots when opening an older snapshot. Calculated fallbacks are scoped to the roster, and changing the price sync or schedule restarts progressive pagination.
+
 <a name="league-translation"></a>
 
 ### Attacking history across divisions {#league-translation}

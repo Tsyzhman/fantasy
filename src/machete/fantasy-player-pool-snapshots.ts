@@ -23,6 +23,8 @@ import {
 import { sportsRuTransferRules } from "@/machete/squad_logic";
 import {
   loadFantasySquadPlannerData,
+  loadPricedSportsRoster,
+  loadFantasySquadPlayerPoolBaseBatch,
   loadSportsRuAuthoritativeRosterContext,
   type FantasySquadPlannerData
 } from "@/machete/squad_planner";
@@ -109,7 +111,8 @@ export async function refreshFantasyPlayerPoolSnapshots(
             && metadata?.providerIdentityVersion === 1
             && snapshotUsesProviderSchedule(metadata, scope.scheduleRevision)
             && metadata.componentProjectionVersion === COMPONENT_PROJECTION_VERSION
-            && fantasyPlayerPoolSnapshotHasCurrentRotationRisk(existing?.metadata)) continue;
+            && fantasyPlayerPoolSnapshotHasCurrentRotationRisk(existing?.metadata)
+            && existing && await snapshotMatchesPrices(prisma, scope, existing)) continue;
         }
         const snapshot = await withFantasyPlayerPoolScopeLock(
           snapshotScopeKey(scope.league),
@@ -130,6 +133,14 @@ export async function refreshFantasyPlayerPoolSnapshots(
   }
 
   return result;
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+async function snapshotMatchesPrices(
+  prisma: PrismaClient, scope: SnapshotScope, snapshot: { id: string; playersCount: number }
+) {
+  const ids = await loadPricedSportsRoster(prisma, scope.league, scope.contestId);
+  return snapshotMembershipMatches(prisma, snapshot, ids);
 }
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
@@ -154,8 +165,25 @@ export async function buildAndPublishFantasyPlayerPoolSnapshot(
       contestId: scope.contestId
     }
   );
-  const players = data.players.map(snapshotPlayer);
-  if (players.length === 0) throw new Error("The planner returned an empty player pool.");
+  if (!data.players.length) throw new Error("The planner returned an empty player pool.");
+  const roster = await loadPricedSportsRoster(prisma, scope.league, scope.contestId);
+  const known = new Set(data.players.map(player => player.playerId));
+  const missing = roster.filter(id => !known.has(id));
+  const additions = missing.length
+    ? await loadFantasySquadPlayerPoolBaseBatch(prisma, scope.league, scope.contestId, missing)
+    : [];
+  const players = [...data.players, ...additions].map(snapshotPlayer);
+  const complete = new Set(players.map(player => player.payload.playerId));
+  if (players.length !== complete.size || complete.size !== roster.length || !roster.every(id => complete.has(id))) {
+    throw new Error("Price roster changed or could not be resolved before snapshot publication.");
+  }
+  if (additions.length) {
+    data.priceStatus = {
+      ...data.priceStatus,
+      sportsRuPrices: players.length,
+      estimatedPrices: Math.max(0, data.priceStatus.estimatedPrices - additions.length)
+    };
+  }
   const dataFreshness = await loadFantasyPlayerPoolDataFreshness(prisma, scope.league);
   return publishFullFantasyPlayerPoolSnapshot(prisma, {
     scope,
@@ -216,7 +244,8 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
     previousMetadata.providerIdentityVersion !== 1 ||
     !snapshotUsesProviderSchedule(previousMetadata, scope.scheduleRevision) ||
     previousMetadata.componentProjectionVersion !== COMPONENT_PROJECTION_VERSION ||
-    !fantasyPlayerPoolSnapshotHasCurrentRotationRisk(previous.metadata)
+    !fantasyPlayerPoolSnapshotHasCurrentRotationRisk(previous.metadata) ||
+    !await snapshotMatchesPrices(prisma, scope, previous)
   ) {
     return buildAndPublishFantasyPlayerPoolSnapshot(prisma, scope, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI);
   }

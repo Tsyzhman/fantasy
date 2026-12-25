@@ -118,7 +118,10 @@ export const GET = withApiHandler(async (request: Request) => {
   };
   const contest = await prisma.fantasyContest.findUnique({
     where: { provider_leagueId_season: { provider, leagueId, season } },
-    select: { id: true, rules: true, scheduleRevision: true }
+    select: {
+      id: true, rules: true, scheduleRevision: true, lastSyncedAt: true, updatedAt: true,
+      provider: true, leagueId: true, season: true
+    }
   });
   let ownedSquadFilters: unknown = null;
   let ownedSquadPlayerIds: string[] = [];
@@ -166,11 +169,12 @@ export const GET = withApiHandler(async (request: Request) => {
       plannerLeague,
       contest.id,
       currentSquadPlayerIds,
-      placeholderPlayers.map((player) => player.playerId)
+      placeholderPlayers.map((player) => player.playerId),
+      contest.lastSyncedAt?.toISOString()
     );
     const placeholderIds = new Set(placeholderPlayers.map(p => p.playerId));
     const expectedRoster = loadPlan.playerIds.filter(id => !placeholderIds.has(id));
-    orderRevision = progressive ? createHash("sha256").update(JSON.stringify([loadPlan.priorityPlayers, loadPlan.playerIds])).digest("hex") : null;
+    orderRevision = progressive ? createHash("sha256").update(JSON.stringify([contest.lastSyncedAt, contest.scheduleRevision, loadPlan.priorityPlayers, loadPlan.playerIds])).digest("hex") : null;
     if (progressive && params.has("orderRevision") && params.get("orderRevision") !== orderRevision) {
       return jsonError("SNAPSHOT_EXPIRED", "The player order has changed. Restart the player pool.", 409);
     }
@@ -249,9 +253,21 @@ export const GET = withApiHandler(async (request: Request) => {
           plannerLeague,
           historySettings,
           provider,
-          contest.id
+          contest.id,
+          {
+            contest,
+            // Equal memberships share the expensive calculation across different saved squads.
+            rosterRevision: createHash("sha256").update(JSON.stringify([...expectedRoster].sort())).digest("hex")
+          }
         );
-        const mergedPlayers = mergeFantasyPlannerPlayerPools(players, placeholderPlayers);
+        const known = new Set(players.map(player => player.playerId));
+        const missing = expectedRoster.filter(id => !known.has(id));
+        const supplemental = missing.length
+          ? await loadFantasySquadPlayerPoolBaseBatch(prisma, plannerLeague, contest.id, missing)
+          : [];
+        const mergedPlayers = mergeFantasyPlannerPlayerPools(
+          supplemental.length ? [...players, ...supplemental] : players, placeholderPlayers
+        );
         if (!progressive) {
           responsePayload = { players: mergedPlayers, pageInfo: null };
           batchHeader = "full-v1";
@@ -279,7 +295,8 @@ export const GET = withApiHandler(async (request: Request) => {
       plannerLeague,
       historySettings,
       provider,
-      contest.id
+      contest.id,
+      { contest }
     );
     const mergedPlayers = mergeFantasyPlannerPlayerPools(players, placeholderPlayers);
     responsePayload = progressive

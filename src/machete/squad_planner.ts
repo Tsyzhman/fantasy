@@ -308,6 +308,76 @@ const fantasyPlayerScoringOverlayCache = new ExpiringPromiseCache<string, Fantas
   maxBytes: 32 * 1024 * 1024,
   estimateBytes: jsonByteLength
 });
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
+ * Read the complete confirmed price membership without saved squads or user formulas. */
+export async function loadPricedSportsRoster(
+  prisma: PrismaClient,
+  league: Pick<SharedLeagueSeasonOption, "leagueId" | "season">,
+  contestId: string
+) {
+  const priceRows = await prisma.fantasyPlayerPrice.findMany({
+    where: {
+      provider: "SPORTS_RU",
+      contestId,
+      leagueId: league.leagueId,
+      season: { in: sportsRuSeasonAliases(league.season) },
+      playerId: { not: null },
+      teamId: { not: null }
+    },
+    select: {
+      id: true,
+      playerId: true,
+      teamId: true,
+      selectedByPercent: true,
+      lastSeenAt: true
+    },
+    orderBy: [
+      { selectedByPercent: { sort: "desc", nulls: "last" } },
+      { lastSeenAt: "desc" },
+      { id: "asc" }
+    ]
+  });
+  const activeMemberships = await prisma.teamPlayerSeason.findMany({
+    where: {
+      leagueId: league.leagueId,
+      season: league.season,
+      active: true
+    },
+    select: { playerId: true }
+  });
+  const priceMaps = await prisma.providerEntityMap.findMany({
+    where: {
+      provider: "SPORTS_RU",
+      contestId,
+      providerSeason: { in: sportsRuSeasonAliases(league.season) },
+      providerEntityType: "FANTASY_PLAYER_PRICE",
+      internalEntityType: "PLAYER",
+      status: { in: ["MATCHED", "EXCLUDED"] }
+    },
+    select: { providerEntityId: true, internalEntityId: true, status: true }
+  });
+  const activePlayerIds = new Set(activeMemberships.map((row) => String(row.playerId)));
+  const excluded = new Set(priceMaps.filter(row => row.status === "EXCLUDED").map(row => row.providerEntityId));
+  const mappedPlayerIdByPriceId = new Map(priceMaps.flatMap((row) =>
+    row.status !== "EXCLUDED" && row.internalEntityId ? [[row.providerEntityId, row.internalEntityId] as const] : []
+  ));
+  const popularityOrderedIds: string[] = [];
+  const availableIds = new Set<string>();
+  for (const row of priceRows) {
+    if (excluded.has(row.id)) continue;
+    const mappedPlayerId = mappedPlayerIdByPriceId.get(row.id);
+    const playerId = mappedPlayerId ?? (row.playerId ? String(row.playerId) : null);
+    if (
+      !playerId ||
+      (!activePlayerIds.has(playerId) && !(mappedPlayerId && row.playerId && String(row.playerId) === mappedPlayerId && row.teamId))
+    ) continue;
+    if (availableIds.has(playerId)) continue;
+    availableIds.add(playerId);
+    popularityOrderedIds.push(playerId);
+  }
+  return popularityOrderedIds;
+}
+
 type FantasyPlayerLoadOrderIndex = {
   popularityOrderedIds: string[];
   activeIds: string[];
@@ -340,7 +410,8 @@ export async function loadFantasySquadPlayerPoolLoadPlan(
   league: Pick<SharedLeagueSeasonOption, "leagueId" | "season"> & Partial<SharedLeagueSeasonOption>,
   contestId: string,
   currentSquadPlayerIds: readonly string[],
-  additionalPlayerIds: readonly string[] = []
+  additionalPlayerIds: readonly string[] = [],
+  priceRevision = ""
 ): Promise<FantasySquadPlayerPoolLoadPlan> {
   const activeSquadRevision = await prisma.userFantasySquad.aggregate({
     where: {
@@ -356,6 +427,7 @@ export async function loadFantasySquadPlayerPoolLoadPlan(
     contestId,
     league.leagueId,
     league.season,
+    priceRevision,
     activeSquadRevision._count.id,
     activeSquadRevision._max.updatedAt?.toISOString() ?? "no-squads"
   ].join(":");
@@ -365,28 +437,8 @@ export async function loadFantasySquadPlayerPoolLoadPlan(
     async () => {
       // Keep these compact reads on the already-open connection rather than
       // fanning out the cold request across additional PostgreSQL connections.
-      const priceRows = await prisma.fantasyPlayerPrice.findMany({
-        where: {
-          provider: "SPORTS_RU",
-          contestId,
-          leagueId: league.leagueId,
-          season: { in: sportsRuSeasonAliases(league.season) },
-          playerId: { not: null },
-          teamId: { not: null }
-        },
-        select: {
-          id: true,
-          playerId: true,
-          teamId: true,
-          selectedByPercent: true,
-          lastSeenAt: true
-        },
-        orderBy: [
-          { selectedByPercent: { sort: "desc", nulls: "last" } },
-          { lastSeenAt: "desc" },
-          { id: "asc" }
-        ]
-      });
+      const popularityOrderedIds = await loadPricedSportsRoster(prisma, league, contestId);
+      const availableIds = new Set(popularityOrderedIds);
       const savedSquadPlayers = await prisma.userFantasySquadPlayer.findMany({
         where: {
           squad: {
@@ -398,43 +450,6 @@ export async function loadFantasySquadPlayerPoolLoadPlan(
         },
         select: { playerId: true, addedAt: true }
       });
-      const activeMemberships = await prisma.teamPlayerSeason.findMany({
-        where: {
-          leagueId: league.leagueId,
-          season: league.season,
-          active: true
-        },
-        select: { playerId: true }
-      });
-      const priceMaps = await prisma.providerEntityMap.findMany({
-        where: {
-          provider: "SPORTS_RU",
-          contestId,
-          providerSeason: { in: sportsRuSeasonAliases(league.season) },
-          providerEntityType: "FANTASY_PLAYER_PRICE",
-          internalEntityType: "PLAYER",
-          internalEntityId: { not: null },
-          status: "MATCHED"
-        },
-        select: { providerEntityId: true, internalEntityId: true }
-      });
-      const activePlayerIds = new Set(activeMemberships.map((row) => String(row.playerId)));
-      const mappedPlayerIdByPriceId = new Map(priceMaps.flatMap((row) =>
-        row.internalEntityId ? [[row.providerEntityId, row.internalEntityId] as const] : []
-      ));
-      const popularityOrderedIds: string[] = [];
-      const availableIds = new Set<string>();
-      for (const row of priceRows) {
-        const mappedPlayerId = mappedPlayerIdByPriceId.get(row.id);
-        const playerId = mappedPlayerId ?? (row.playerId ? String(row.playerId) : null);
-        if (
-          !playerId ||
-          (!activePlayerIds.has(playerId) && !(mappedPlayerId && row.playerId && String(row.playerId) === mappedPlayerId && row.teamId))
-        ) continue;
-        if (availableIds.has(playerId)) continue;
-        availableIds.add(playerId);
-        popularityOrderedIds.push(playerId);
-      }
       const activeUsage = new Map<string, { count: number; latestAt: number }>();
       for (const row of savedSquadPlayers) {
         const playerId = String(row.playerId);
@@ -612,15 +627,19 @@ function uniqueStrings(values: readonly string[]) {
   return [...new Set(values.filter(Boolean))];
 }
 
+type ScopeContest = Pick<Prisma.FantasyContestGetPayload<object>,
+  "id" | "provider" | "leagueId" | "season" | "lastSyncedAt" | "updatedAt" | "scheduleRevision">;
+
 export async function loadCachedFantasySquadPlayerPool(
   prisma: PrismaClient,
   userId: string,
   league: SharedLeagueSeasonOption,
   historySettings: FantasyHistorySettings = defaultFantasyHistorySettings,
   provider = "SPORTS_RU",
-  contestId?: string | null
+  contestId?: string | null,
+  scope?: { contest: ScopeContest; rosterRevision?: string }
 ) {
-  const contestMetadata = await fantasyContestCacheMetadata(prisma, league, provider, contestId);
+  const contestMetadata = await fantasyContestCacheMetadata(prisma, league, provider, contestId, scope?.contest);
   const resolvedContestId = contestMetadata.contestId;
   const [preference, latestStartingXiChange, foontasyRevision] = await Promise.all([
     prisma.userScoringPreference.findUnique({
@@ -645,7 +664,7 @@ export async function loadCachedFantasySquadPlayerPool(
     preferenceKey,
     startingXiRevision,
     foontasyRevision,
-    contestMetadata.revision,
+    scope?.rosterRevision ? `${contestMetadata.revision}:roster:${scope.rosterRevision}` : contestMetadata.revision,
     provider,
     resolvedContestId
   );
@@ -1576,7 +1595,7 @@ export async function loadSportsRuFantasySquadPlannerShellData(
       ? loadFantasySquadPlayerPoolBaseBatch(prisma, league, contest.id, selectedPlayerIds)
       : Promise.resolve([]),
     contest && !options.savePlayerIds
-      ? loadFantasySquadPlayerPoolLoadPlan(prisma, league, contest.id, selectedPlayerIds)
+      ? loadFantasySquadPlayerPoolLoadPlan(prisma, league, contest.id, selectedPlayerIds, [], contest.lastSyncedAt?.toISOString())
       : Promise.resolve({ playerIds: [], priorityPlayerIds: [], priorityPlayers: 0 })
   ]);
 
@@ -1683,7 +1702,7 @@ async function loadSportsRuFantasySquadSnapshotShellData(
       status: "READY",
       historySettingsKey: defaultHistoryKey
     },
-    orderBy: [{ calculatedAt: "desc" }, { createdAt: "desc" }],
+    orderBy: [{ calculatedAt: "desc" }, { createdAt: "desc" }, { id: "asc" }],
     select: { id: true, metadata: true }
   });
   const metadata = fantasyPlayerPoolSnapshotShellMetadata(snapshot?.metadata, contest.maxPlayersPerTeam);
@@ -1706,6 +1725,14 @@ async function loadSportsRuFantasySquadSnapshotShellData(
     ...fantasySquadRoundPlansFromFilters(savedSquad?.filters, []).flatMap(plan => plan.selections.map(player => player.playerId))
   ])];
   const snapshotPlayers = await readSnapshotListPlayers(prisma, snapshot.id, selectedPlayerIds);
+  const known = new Set(snapshotPlayers.map(p => p.playerId));
+  const missing = selectedPlayerIds.filter(id => !known.has(id) && /^\d{1,20}$/.test(id));
+  // A new mapping can precede the next forecast. Keep its saved slot, with null projections.
+  if (missing.length) {
+    const roster = new Set(await loadPricedSportsRoster(prisma, league, contest.id));
+    const priced = missing.filter(id => roster.has(id));
+    if (priced.length) snapshotPlayers.push(...await loadFantasySquadPlayerPoolBaseBatch(prisma, league, contest.id, priced));
+  }
   const placeholderPlayers = fantasyProviderPlaceholdersFromFilters(savedSquad?.filters, "SPORTS_RU").map((placeholder) =>
     fantasyProviderPlaceholderPlannerPlayer(placeholder, league.displayName, metadata.rounds.length || 5)
   );
@@ -1774,7 +1801,7 @@ async function loadSportsRuFantasySquadSnapshotShellData(
     },
     priceStatus: metadata.priceStatus,
     historySeasonOptions: metadata.historySeasonOptions,
-    playerPoolSnapshotId: snapshot.id,
+    playerPoolSnapshotId: missing.length ? null : snapshot.id,
     dataFreshness: metadata.dataFreshness
   };
 }
@@ -3711,13 +3738,17 @@ async function loadProviderPlannerMatches(
   });
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 async function fantasyContestCacheMetadata(
   prisma: PrismaClient,
   league: Pick<SharedLeagueSeasonOption, "leagueId" | "season"> & Partial<SharedLeagueSeasonOption>,
   provider: string,
-  contestId?: string | null
+  contestId?: string | null,
+  resolved?: ScopeContest
 ) {
-  const contest = await fantasyContestClient(prisma).findFirst({
+  const inScope = resolved && resolved.id === contestId && resolved.provider === provider
+    && resolved.leagueId === league.leagueId && resolved.season === league.season;
+  const contest = inScope ? resolved : await fantasyContestClient(prisma).findFirst({
     where: {
       ...(contestId ? { id: contestId } : {}),
       provider,

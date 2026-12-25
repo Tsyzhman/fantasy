@@ -59,18 +59,22 @@ test("previous component projections are readable and require a full refresh bef
     rotationRiskVersion: "RR_V1", rotationRiskExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     startingXiTeamRevisions: {}
   };
-  const previous = { id: "ready", metadata };
+  const previous = { id: "ready", metadata, playersCount: 0 };
   const current = { ...previous, metadata: {
     ...metadata, componentProjectionVersion: COMPONENT_PROJECTION_VERSION,
     readiness: { sportsRuInputs: { scheduleRevision: "schedule-v1" } }
   } };
   let ready: { id: string; metadata: unknown } = previous;
   let scheduleRevision = "schedule-v1";
+  let added = false;
   const fullRefresh = new Error("reached full planner calculation");
   const prisma = {
     leagueSeason: { findMany: async () => [{ ...scope, league: { name: "Championship", country: "England" } }] },
     fantasyContest: { findMany: async () => [{ ...scope, id: "contest", scheduleRevision }] },
     fantasyPlayerPoolSnapshot: { findFirst: async () => ready },
+    fantasyPlayerPoolSnapshotPlayer: { findMany: async () => [] },
+    fantasyPlayerPrice: { findMany: async () => added ? [{ id: "new", playerId: 2506256n, teamId: 20n }] : [] },
+    providerEntityMap: { findMany: async () => added ? [{ providerEntityId: "new", internalEntityId: "2506256" }] : [] },
     teamPlayerSeason: { findMany: async () => [] },
     ingestionJob: { findMany: async () => { throw fullRefresh; } }
   } as unknown as PrismaClient;
@@ -98,6 +102,11 @@ test("previous component projections are readable and require a full refresh bef
   ready = { ...current, metadata: { ...current.metadata, providerScheduleRevision: scheduleRevision } };
   assert.equal(await refreshCurrentXiTeamsSnapshot(prisma, teamRefresh), ready);
   assert.deepEqual((await refreshFantasyPlayerPoolSnapshots(prisma, { ...scope, onlyMissing: true })).failed, []);
+  // The XI, calendar and model are unchanged. A confirmed mapping still invalidates the old roster.
+  added = true;
+  await assert.rejects(refreshCurrentXiTeamsSnapshot(prisma, teamRefresh), fullRefresh);
+  const rosterRefresh = await refreshFantasyPlayerPoolSnapshots(prisma, { ...scope, onlyMissing: true });
+  assert.match(rosterRefresh.failed[0].error, /reached full planner calculation/);
 });
 
 test("a new flag event arriving during a calculation survives acknowledgment even at the same timestamp", async () => {

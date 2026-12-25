@@ -11,6 +11,7 @@ import { loadLastPlayedClubMatch, refreshLastPlayedClubXi } from './sorareinside
 import { loadSorareStartChances, readSorareStartChances, withdrawSorareStartChances } from './sorareinside-start-chances';
 import { loadStartingXiRefreshes } from './starting-xi-freshness';
 import { loadFantasyPlayerPoolDataFreshness } from './fantasy-player-pool-snapshots';
+import { loadFantasySquadPlayerPoolBaseBatch, loadFantasySquadPlayerPoolLoadPlan, loadPricedSportsRoster } from './squad_planner';
 import { loadRosterCoverage } from './roster-coverage';
 
 const db = new PrismaClient();
@@ -336,4 +337,28 @@ test('PostgreSQL: last played XI selects the newest finished match, respects for
     await db.coreMatch.deleteMany({ where: { id: { in: [older.id, latest.id, cancelled.id] } } });
     await f.cleanup();
   }
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test('a confirmed price card is visible without forecasts and explicit exclusion survives a stale foreign key', { skip }, async () => {
+  const f = await fixture();
+  try {
+    const contestId = f.price.contestId, id = String(f.ids[1]);
+    const league = { ...f.scope, displayName: "Test" };
+    const plan = (revision: string) => loadFantasySquadPlayerPoolLoadPlan(db, league, contestId, [id], [], revision);
+    assert.deepEqual(await loadPricedSportsRoster(db, league, contestId), [id]);
+    assert.deepEqual((await plan("one")).priorityPlayerIds, [id]);
+    const cards = await loadFantasySquadPlayerPoolBaseBatch(db, league, contestId, [id, id]);
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0].playerId, id);
+    assert.equal(cards[0].price, f.price.price);
+    assert.equal(cards[0].predictedFp, null);
+    await db.teamPlayerSeason.updateMany({ where: { ...f.scope, playerId: f.ids[1] }, data: { active: true } });
+    await db.providerEntityMap.updateMany({
+      where: { provider: "SPORTS_RU", contestId, providerEntityId: f.price.id },
+      data: { status: "EXCLUDED", internalEntityId: null }
+    });
+    assert.deepEqual(await loadPricedSportsRoster(db, league, contestId), []);
+    assert.deepEqual((await plan("two")).playerIds, []);
+  } finally { await f.cleanup(); }
 });
