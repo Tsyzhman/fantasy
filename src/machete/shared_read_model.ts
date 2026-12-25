@@ -171,12 +171,13 @@ type SharedClubMembershipRow = {
 export type SharedMacheteReadContext = {
   rosterRowsByKey: Map<string, Promise<SharedRosterRow[]>>;
   clubMembershipRowsByKey: Map<string, Promise<SharedClubMembershipRow[]>>;
+  reportsByMatchSet: Map<string, Promise<Set<string>>>;
 };
 
 export function createSharedMacheteReadContext(): SharedMacheteReadContext {
   return {
     rosterRowsByKey: new Map(),
-    clubMembershipRowsByKey: new Map()
+    clubMembershipRowsByKey: new Map(), reportsByMatchSet: new Map()
   };
 }
 
@@ -660,6 +661,12 @@ export async function loadSharedMachetePlayerRows(
     for (const ref of refs) matchDateById.set(String(ref.id), ref.matchDate);
   }
   const fallbackStatsByPlayer = groupStatsByPlayer(fallbackStats);
+  const reports = clubHistory
+    ? await loadTeamReports(prisma, [
+        ...scopedMatchIds,
+        ...[...clubHistory.matchRefsByTeamId.values()].flatMap(refs => refs.map(ref => ref.id))
+      ], input.readContext)
+    : new Set<string>();
   const scoringModel = input.scoringModel ?? (input.userId
     ? await getUserScoringModelForSource(prisma, input.userId, "MACHETE")
     : await getActiveScoringModelForSource("MACHETE", prisma));
@@ -691,7 +698,8 @@ export async function loadSharedMachetePlayerRows(
               first.season,
               limitedMatchRefsByTeam.get(String(first.teamId)) ?? [],
               clubHistory.matchRefsByTeamId,
-              clubHistory?.teamNameById ?? new Map(),
+              clubHistory.teamNameById,
+              reports,
               matchDateById,
               input.matchWindow
             )
@@ -744,7 +752,8 @@ export async function loadSharedMachetePlayerRows(
             row.season,
             matchRefsByTeamScope.get(teamKey) ?? [],
             clubHistory.matchRefsByTeamId,
-            clubHistory?.teamNameById ?? new Map(),
+            clubHistory.teamNameById,
+            reports,
             matchDateById,
             input.matchWindow
           )
@@ -1471,6 +1480,33 @@ const TRANSFER_HISTORY_MATCHES = 5;
 const FORMULA_HISTORY_MATCHES = 10;
 const TRANSFER_HISTORY_PENALTY = 0.9;
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+async function loadTeamReports(prisma: PrismaClient, matchIds: bigint[], context?: SharedMacheteReadContext) {
+  // A filtered roster (or a partial recomputation for one player) cannot
+  // establish which teams have a report. Check the original match facts.
+  const ids = uniqueBigints(matchIds).sort(compareBigints);
+  return loadFromReadContext(context?.reportsByMatchSet, ids.join(","), async () => {
+    const reports = new Set<string>();
+    for (let start = 0; start < ids.length; start += 5000) {
+      const teams = await prisma.matchPlayerStat.groupBy({
+        by: ["matchId", "teamId"],
+        where: { matchId: { in: ids.slice(start, start + 5000) }, teamId: { not: null }, started: true },
+        _count: { playerId: true }
+      });
+      // (match_id, player_id) is the primary key. Do not infer a player's
+      // absence from an incomplete XI or the opponent's protocol.
+      for (const team of teams) {
+        if (team.teamId && team._count.playerId === 11) reports.add(reportKey(team.matchId, team.teamId));
+      }
+    }
+    return reports;
+  });
+}
+
+function reportKey(matchId: bigint, teamId: bigint) {
+  return `${matchId}:${teamId}`;
+}
+
 function mergeTransferPlayerStats(
   scopedStats: MatchPlayerStatRecord[],
   fallbackStats: MatchPlayerStatRecord[],
@@ -1480,6 +1516,7 @@ function mergeTransferPlayerStats(
   currentMatchRefs: SharedTeamMatchRef[],
   matchRefsByTeamId: Map<string, SharedTeamMatchRef[]>,
   teamNameById: Map<string, string>,
+  reports: ReadonlySet<string>,
   matchDateById: Map<string, Date | null>,
   matchWindow: MacheteMatchWindow
 ) {
@@ -1505,10 +1542,13 @@ function mergeTransferPlayerStats(
     matchDateById
   );
   const currentStats = selectedCurrentRefs.length > 0
-    ? clubMatchObservations(currentRawStats, selectedCurrentRefs, playerId, currentTeamId)
+    ? clubMatchObservations(currentRawStats, selectedCurrentRefs, playerId, currentTeamId, reports)
     : currentRawStats;
 
-  if (targetMatches === 0 || currentStats.length >= targetMatches || fallbackStats.length === 0) {
+  // A gap consumes its official slot. It must not move the transfer boundary
+  // or silently widen the selected window into the previous club's history.
+  const currentSlots = Math.max(currentStats.length, selectedCurrentRefs.length);
+  if (targetMatches === 0 || currentSlots >= targetMatches || fallbackStats.length === 0) {
     return {
       stats: currentStats,
       provenance: minuteHistoryProvenance(currentStats.length, 0, null)
@@ -1522,7 +1562,7 @@ function mergeTransferPlayerStats(
     };
   }
 
-  const missingMatches = targetMatches - currentStats.length;
+  const missingMatches = targetMatches - currentSlots;
   const previousTeamId = BigInt(previousTeam[0]);
   const previousMatchRefs = selectPreviousClubMatchRefs(
     matchRefsByTeamId.get(previousTeam[0]) ?? [],
@@ -1534,7 +1574,7 @@ function mergeTransferPlayerStats(
     missingMatches
   );
   const previousStats = (previousMatchRefs.length > 0
-    ? clubMatchObservations(previousTeam[1], previousMatchRefs, playerId, previousTeamId)
+    ? clubMatchObservations(previousTeam[1], previousMatchRefs, playerId, previousTeamId, reports)
     : uniquePlayerStats(previousTeam[1])
         .sort((left, right) =>
           dateMs(matchDateById.get(String(right.matchId)) ?? null) - dateMs(matchDateById.get(String(left.matchId)) ?? null) ||
@@ -1618,12 +1658,17 @@ function clubMatchObservations(
   stats: MatchPlayerStatRecord[],
   refs: SharedTeamMatchRef[],
   playerId: bigint,
-  teamId: bigint
+  teamId: bigint,
+  reports: ReadonlySet<string>
 ) {
   const statByMatchId = new Map(uniquePlayerStats(stats).map((stat) => [String(stat.matchId), stat]));
   return uniqueMatchRefs(refs)
     .sort(compareMatchRefsAscending)
-    .map((ref) => statByMatchId.get(String(ref.id)) ?? syntheticClubAbsence(ref, playerId, teamId));
+    .flatMap(ref => {
+      const actual = statByMatchId.get(String(ref.id));
+      if (actual) return [actual];
+      return reports.has(reportKey(ref.id, teamId)) ? [syntheticClubAbsence(ref, playerId, teamId)] : [];
+    });
 }
 
 function syntheticClubAbsence(ref: SharedTeamMatchRef, playerId: bigint, teamId: bigint): MatchPlayerStatRecord {

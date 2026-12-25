@@ -138,6 +138,15 @@ round contract.
 
 ### Verified inputs for football Squad {#forecast-input-readiness}
 
+Club history first selects official match slots, including matches with missing protocols.
+For a missing player row, count a zero-minute absence only if that match has eleven distinct
+starters with individual statistics for the same team. A partial team report or the opponent's
+statistics cannot establish an absence. Always retain a recorded player observation. Gaps
+stay visible in calendar coverage and must not extend the requested window or introduce
+extra previous-club matches. The rule applies to current and previous clubs, including
+domestic cup and cross-competition history. Check the original team reports independently
+of player filters and reuse coverage only within a single planner read.
+
 При постановке задания календарь не запрашивается. В пределах одного запуска проверка сезонов, составов и календаря разделяет паузу в пять минут после HTTP 403 для трёх разных лиг на /data/leagues. Перепроверка известных матчей не считается подтверждением календаря. Для даты последнего полного сбора требуется завершённая общая задача с проверкой каждой включённой лиги по фактически прочитанным матчам, включая старые задания с повторяющимися сезонами.
 
 When discovery fails, an incremental run may separately reconcile existing

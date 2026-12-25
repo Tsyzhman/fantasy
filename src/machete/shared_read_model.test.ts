@@ -531,6 +531,7 @@ test("club-minute history counts every recent club match instead of only the pla
     homeTeamId: 10n,
     awayTeamId: 20n
   }));
+  let partial = false;
   const appearance = playerStat(205n, 90);
   const prisma = {
     teamPlayerSeason: {
@@ -561,6 +562,14 @@ test("club-minute history counts every recent club match instead of only the pla
       }
     },
     matchPlayerStat: {
+      async groupBy() {
+        if (partial) return [
+          { matchId: 201n, teamId: 20n, _count: { playerId: 11 } },
+          { matchId: 202n, teamId: 10n, _count: { playerId: 9 } },
+          { matchId: 203n, teamId: 10n, _count: { playerId: 11 } }
+        ];
+        return matches.map(m => ({ matchId: m.id, teamId: 10n, _count: { playerId: 11 } }));
+      },
       async findMany(input: { include?: { match?: unknown } }) {
         return input.include?.match
           ? [{ ...appearance, match: { matchDate: matches[4].matchDate, status: "FINISHED" } }]
@@ -589,6 +598,21 @@ test("club-minute history counts every recent club match instead of only the pla
     previousClubName: null,
     previousClubPenaltyFactor: 0.9
   });
+
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+  // Only game 203 is confirmed missed. A real appearance (205) survives
+  // even when the remaining player records are incomplete.
+  partial = true;
+  const [limited] = await loadSharedMachetePlayerRows(prisma, {
+    scopes: [{ leagueId: 47n, season: "2025/2026", teamId: 10n }],
+    matchWindow: { kind: "last", matches: 5 }, combineTeamCompetitions: true,
+    fallbackToRecentClubHistory: true, scoringModel
+  });
+  assert.equal(limited.matchesPlayed, 2);
+  assert.equal(limited.minutesPlayed, 90);
+  assert.equal(limited.expectedMinutes, 45);
+  assert.equal(limited.rawMetrics?.appearance_probability, 0.5);
+  assert.equal(limited.minuteHistoryProvenance?.currentClubMatches, 2);
 });
 
 test("a new player uses the previous club's recent match calendar including matches he missed", async () => {
@@ -631,6 +655,9 @@ test("a new player uses the previous club's recent match calendar including matc
       }
     },
     matchPlayerStat: {
+      async groupBy() {
+        return previousMatches.map(m => ({ matchId: m.id, teamId: 5n, _count: { playerId: 11 } }));
+      },
       async findMany(input: { include?: { match?: unknown } }) {
         return input.include?.match
           ? [{ ...previousAppearance, match: { matchDate: previousMatches[4].matchDate, status: "FINISHED" } }]
@@ -1035,6 +1062,9 @@ test("production club fallback loads only the selected previous club and ten bou
       }
     },
     matchPlayerStat: {
+      async groupBy() {
+        return previousMatches.map(m => ({ matchId: m.id, teamId: 5n, _count: { playerId: 11 } }));
+      },
       async findMany(input: { include?: { match?: unknown } }) {
         if (input.include?.match) broadHistoryQueries += 1;
         return [];
