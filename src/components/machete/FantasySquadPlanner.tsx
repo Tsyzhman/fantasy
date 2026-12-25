@@ -1,30 +1,28 @@
 "use client";
+import { decodePool } from "@/machete/squad-pool-wire";
 import { downloadPlayerPoolXlsx, loadSquadFilterPresets, saveSquadFilterPreset, removeSquadFilterPreset, recordGlobalRecommendation } from "./planner-data";
 
 import { readStoredSquadCaptains, writeStoredSquadCaptains, withCaptainState, sanitizeCaptainRoles, normalizeInitialSelections, fantasyPlayerAtRoundOffset, cloneFantasyRoundPlans, fantasyRoundPlansFingerprint, normalizePlannerRoundPlans, promoteStarter } from "./planner-squad-commands";
 
 import { type UiLanguage, fantasyForecastTitle, foontasyForecastTitle, playerPrimaryNextForecastTitle, playerPrimaryHorizonForecastTitle, alternativePlayerForecastTitle, alternativePlayerHorizonForecastTitle, squadCardForecastTitle } from "./planner-explanations";
-import { type PlayerPoolOptionalColumn, PlayerPoolFilterPresets, PlayerPoolAdvancedFilterMenu, filterPlayerPoolByNameQuery, PlayerPoolNameSearch, CustomizablePlayerPoolTable, playerPoolOptionalColumns, playerPoolFilterValue, sortPlayerPoolRows, customPlayerPoolColumnValue, PlayerPoolTable, SquadPlayerPhoto, localizeAddBlockReason, fantasyPlayerTeamDisplayName, positionPillClass } from "./PlayerPool";
+import { PlayerPoolFilterPresets, PlayerPoolAdvancedFilterMenu, filterPlayerPoolByNameQuery, PlayerPoolNameSearch, CustomizablePlayerPoolTable, playerPoolOptionalColumns, playerPoolFilterValue, SquadPlayerPhoto, localizeAddBlockReason, fantasyPlayerTeamDisplayName, positionPillClass } from "./PlayerPool";
 
 export { filterPlayerPoolByNameQuery, sortPlayerPoolRows, PlayerPoolTable } from "./PlayerPool";
-
-
 
 import { GlobalStrategyPanel } from "./GlobalStrategyPanel";
 import { draftPrefix } from "./planner-draft";
 import { usePlannerDraft } from "./use-planner-draft";
-import { ColumnResizeHandle } from "./ColumnResizeHandle";
 import type { GlobalStrategyAnalysis, GlobalSquadResult } from "@/machete/global-strategy-planner";
 import { globalStrategyPoolEvaluation, isGlobalRecommendationCurrent } from "@/machete/global-strategy-planner";
 import type { GlobalStrategyRequestContext } from "@/machete/global-strategy";
 
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Bookmark, Check, Columns3, Crown, Download, Layers3, ListChecks, LoaderCircle, Lock, MoreHorizontal, Plus, Save, Search, SlidersHorizontal, Sparkles, Trash2, Undo2, Users, X } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Crown, Download, Layers3, ListChecks, LoaderCircle, MoreHorizontal, Save, Search, SlidersHorizontal, Sparkles, Trash2, Undo2, Users, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SetStateAction, startTransition as startPlayerPoolTransition, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type DragEvent, type ReactNode, type SetStateAction, startTransition as startPlayerPoolTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 import { I18nText } from "@/components/i18n-text";
-import { LocalizedOption, localizedText, useLanguage } from "@/components/localized-option";
+import { localizedText, useLanguage } from "@/components/localized-option";
 import { isVisibleFocusTarget, useModalFocus } from "@/components/use-modal-focus";
 import {
   fantasyAlternativeRoundPointsWithActiveChip,
@@ -32,7 +30,6 @@ import {
   fixtureChipPresentations,
   isSquadReplacementTarget,
   mergeFantasyPlayerPools,
-  orderSquadSelectionsWithBenchGoalkeeperLast,
   replaceSquadSelectionPlayer,
   startingXiAlternativeHorizonPoints,
   startingXiAlternativeRoundPoints,
@@ -41,27 +38,25 @@ import {
   swapSquadSelectionCards,
   type FantasyActiveChip
 } from "@/components/machete/fantasy-squad-ui";
-import { ProjectionFormulaHoverCard } from "@/components/machete/ProjectionFormulaHoverCard";
+import { parsePlayerPoolPageInfo, type PlayerPoolPageInfo } from "@/machete/squad-player-pool-batches";
 import { SportsTrendsPanel } from "@/components/machete/SportsTrendsPanel";
 import { PlatformTransferTrendsPanel } from "@/components/machete/PlatformTransferTrendsPanel";
 import { FantasyFixtureCalendar } from "@/components/machete/FantasyFixtureCalendar";
 import { parseFantasyFixtureCalendar, type FantasyFixtureCalendar as FixtureCalendarData } from "@/machete/squad-fixture-calendar";
 import { fantasyTransferRound, fantasyTransferStart, type FantasyTransferRound } from "@/machete/squad-transfer-ranking";
-import { SortableTable, type SortDirection } from "@/components/sortable-table";
+import { SortableTable } from "@/components/sortable-table";
 import { FdrRow } from "@/components/ui/fdr-pill";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
-import { compactPriceHeaderThreshold, responsivePriceHeaderLabel } from "@/components/machete/responsive-price-label";
 import type {
   FantasySquadWorkerRequest,
   FantasySquadWorkerResponse,
   TransferSuggestionWorkerInput
 } from "@/components/machete/fantasy-squad-worker-contract";
-import { formatCompactScore, formatDate, formatDateTime, formatForecastScore, formatNumber, formatScore } from "@/lib/format";
+import { formatCompactScore, formatDateTime, formatForecastScore, formatNumber, formatScore } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { compactPlayerDisplayName } from "@/lib/players/display-name";
 import { ClubStartIndicator } from "./ClubStartIndicator";
-import { fantasyPlayerMatchesNameQuery } from "@/machete/player-identity";
-import { compareFantasyPositions, fantasyPositionOrder, fantasyPositionRank, isFantasyPositionSortKey } from "@/lib/players/fantasy-position-order";
+import { fantasyPositionOrder, fantasyPositionRank } from "@/lib/players/fantasy-position-order";
 import {
   betaSessionHasMilestone,
   recordBetaClientError,
@@ -69,11 +64,9 @@ import {
 } from "@/lib/beta-telemetry-client";
 import {
   availableTransfersByRound,
-  canStartFantasyPlayer,
   countFantasySquadTransfers,
   createFantasyAddEvaluator,
   createFantasyFitEvaluator,
-  createFantasySquadRoundPlans,
   fantasyTransferBudget,
   nextAlternativeFantasyPoints,
   nextFantasyPoints,
@@ -83,7 +76,6 @@ import {
   calendarForecastHorizon,
   playerAlternativeHorizonPoints,
   playerHorizonPoints,
-  selectionForPlayer,
   selectionForNewPlayer,
   summarizeFantasySquad,
   transferSuggestionForecastHorizonPoints,
@@ -93,7 +85,6 @@ import {
   type FantasyPlannerPlayer,
   type FantasyPositionGroup,
   type FantasyRoundProjection,
-  type FantasyProjectionFixtureInputs,
   type FantasySquadRules,
   type FantasySquadRoundPlan,
   type FantasySquadOptimizationInput,
@@ -103,7 +94,6 @@ import {
   type TransferSuggestionForecastSource
 } from "@/machete/squad_logic";
 import { applySquadXi, type SquadXi } from "@/machete/squad-xi";
-import { forecastPointsPerPrice } from "@/machete/fantasy-value-efficiency";
 import { applySquadFoontasyUpdate, type SquadFoontasyUpdate } from "@/machete/squad-player-dto";
 import { useSportLabFun } from "./use-sportlab-fun";
 import type { FantasyBookmakerFavorite, SavedFantasySquad } from "@/machete/squad_planner";
@@ -117,9 +107,7 @@ import {
   subscribeFantasySquadLeagueNavigation
 } from "@/machete/squad-league-navigation";
 import {
-  defaultSquadTableColumns,
   emptySquadTableValueFilter,
-  moveSquadTableColumn,
   squadTableValueFilterIsActive,
   squadTableValueMatchesFilter,
   type SquadTableValueFilter
@@ -161,19 +149,6 @@ type MobileTab = "squad" | "pool" | "suggestions";
 type SportsImportNotice = {
   tone: "progress" | "waiting" | "success" | "error";
   text: string;
-};
-type PlayerPoolPageInfo = {
-  nextCursor: string | null;
-  nextStage: "BASE" | "DETAILS" | null;
-  visiblePlayers: number;
-  enrichedPlayers: number;
-  totalPlayers: number;
-  complete: boolean;
-  batchSize: number;
-  priorityPlayers: number;
-  strategy: "ACTIVE_SQUADS_THEN_POPULARITY";
-  stage: "BASE" | "DETAILS";
-  snapshotId: string | null;
 };
 type PlayerPoolProgress = {
   visiblePlayers: number;
@@ -217,45 +192,19 @@ function playerPoolProgressMessage(progress: PlayerPoolProgress) {
   };
 }
 
-function parsePlayerPoolPageInfo(value: unknown): PlayerPoolPageInfo | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const page = value as Record<string, unknown>;
-  const nextCursor = page.nextCursor;
-  const nextStage = page.nextStage;
-  const visiblePlayers = page.visiblePlayers;
-  const enrichedPlayers = page.enrichedPlayers;
-  const totalPlayers = page.totalPlayers;
-  const batchSize = page.batchSize;
-  const priorityPlayers = page.priorityPlayers;
-  const complete = page.complete;
-  const snapshotId = page.snapshotId ?? null;
-  if (nextCursor !== null && (typeof nextCursor !== "string" || !/^\d+$/.test(nextCursor))) return null;
-  if (nextStage !== null && nextStage !== "BASE" && nextStage !== "DETAILS") return null;
-  if (!Number.isSafeInteger(totalPlayers) || Number(totalPlayers) < 0) return null;
-  if (!Number.isSafeInteger(visiblePlayers) || Number(visiblePlayers) < 0 || Number(visiblePlayers) > Number(totalPlayers)) return null;
-  if (!Number.isSafeInteger(enrichedPlayers) || Number(enrichedPlayers) < 0 || Number(enrichedPlayers) > Number(totalPlayers)) return null;
-  if (!Number.isSafeInteger(batchSize) || Number(batchSize) < 1) return null;
-  if (!Number.isSafeInteger(priorityPlayers) || Number(priorityPlayers) < 0 || Number(priorityPlayers) > Number(totalPlayers)) return null;
-  if (typeof complete !== "boolean" || page.strategy !== "ACTIVE_SQUADS_THEN_POPULARITY") return null;
-  if (page.stage !== "BASE" && page.stage !== "DETAILS") return null;
-  if (snapshotId !== null && (typeof snapshotId !== "string" || snapshotId.length < 1 || snapshotId.length > 128)) return null;
-  if (complete !== (nextCursor === null && nextStage === null)) return null;
-  if (!complete && (nextCursor === null || nextStage === null)) return null;
-  if (page.stage === "BASE" && (complete || Number(enrichedPlayers) !== 0)) return null;
-  if (page.stage === "DETAILS" && Number(visiblePlayers) !== Number(totalPlayers)) return null;
-  return {
-    nextCursor,
-    nextStage,
-    visiblePlayers: Number(visiblePlayers),
-    enrichedPlayers: Number(enrichedPlayers),
-    totalPlayers: Number(totalPlayers),
-    batchSize: Number(batchSize),
-    priorityPlayers: Number(priorityPlayers),
-    complete,
-    strategy: "ACTIVE_SQUADS_THEN_POPULARITY",
-    stage: page.stage,
-    snapshotId
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+async function fetchPlayerPoolPage(batchUrl: URL, signal: AbortSignal) {
+  batchUrl.searchParams.set("layout", "columns-v1");
+  const response = await fetch(batchUrl, { cache: "no-store", headers: { Accept: "application/json" }, signal });
+  const payload = await response.json().catch(() => ({})) as {
+    players?: FantasyPlannerPlayer[];
+    packed?: Parameters<typeof decodePool>[0];
+    pageInfo?: unknown;
+    error?: { code?: string };
+    fixtureCalendar?: unknown;
   };
+  if (payload.packed) payload.players = decodePool(payload.packed);
+  return { response, payload, pageInfo: parsePlayerPoolPageInfo(payload.pageInfo) };
 }
 
 function playerPoolSnapshotIdFromHref(href: string | undefined) {
@@ -550,14 +499,14 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   }, [activeRoundOffset, players, transferSuggestionForecastSource, transferSuggestionHorizon]);
   const transferSuggestionsReady = !transferSuggestionsBlockedByReadiness && hasSelectedTransferSourceForecasts;
 
-  function setSelections(action: SetStateAction<FantasySquadSelection[]>) {
+  const setSelections = useCallback((action: SetStateAction<FantasySquadSelection[]>) => {
     setRoundPlans((current) => {
       const currentSelections = current[activeRoundOffset]?.selections ?? [];
       const nextSelections = typeof action === "function" ? action(currentSelections) : action;
       if (nextSelections === currentSelections) return current;
       return updateFantasySquadRoundPlan(current, activeRoundOffset, nextSelections);
     });
-  }
+  }, [activeRoundOffset]);
 
   function inheritPreviousRound() {
     if (activeRoundOffset === 0) return;
@@ -864,6 +813,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
       let pinnedSnapshotId = playerPoolSnapshotIdFromHref(playerPoolRequestHref);
       let stage: PlayerPoolPageInfo["stage"] | null = pinnedSnapshotId ? "DETAILS" : null;
       let expiredSnapshotRetries = 0;
+      let orderRevision: string | null = null;
       let accumulatedBasePlayers: FantasyPlannerPlayer[] = [];
       let accumulatedDetailPlayers: FantasyPlannerPlayer[] = [];
       const seenPages = new Set<string>();
@@ -874,6 +824,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         else batchUrl.searchParams.delete("cursor");
         if (stage) batchUrl.searchParams.set("stage", stage);
         else batchUrl.searchParams.delete("stage");
+        if (orderRevision) batchUrl.searchParams.set("orderRevision", orderRevision);
         if (pinnedSnapshotId) batchUrl.searchParams.set("snapshotId", pinnedSnapshotId);
         else batchUrl.searchParams.delete("snapshotId");
         if (stage === "DETAILS" && (cursor === null || cursor === "0") && (
@@ -883,19 +834,11 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         const requestedPage = `${pinnedSnapshotId ?? "live"}:${stage ?? "BASE"}:${cursor ?? "0"}`;
         if (seenPages.has(requestedPage)) throw new Error("PLAYER_POOL_CURSOR_DID_NOT_ADVANCE");
         seenPages.add(requestedPage);
-        const response = await fetch(batchUrl, {
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-          signal: controller.signal
-        });
-        const payload = await response.json().catch(() => ({})) as {
-          players?: FantasyPlannerPlayer[];
-          pageInfo?: unknown;
-          error?: { code?: string };
-          fixtureCalendar?: unknown;
-        };
+        const { response, payload, pageInfo } = await fetchPlayerPoolPage(batchUrl, controller.signal);
         if (response.status === 409 && payload.error?.code === "SNAPSHOT_EXPIRED" && expiredSnapshotRetries < 2) {
           expiredSnapshotRetries += 1;
+          orderRevision = null;
+          accumulatedBasePlayers = [];
           pinnedSnapshotId = null;
           cursor = "0";
           stage = "DETAILS";
@@ -907,9 +850,9 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
           continue;
         }
         if (!response.ok || !Array.isArray(payload.players)) throw new Error("PLAYER_POOL_LOAD_FAILED");
+        orderRevision = response.headers.get("X-Machete-Order-Revision");
         const batchPlayers = payload.players;
         const progressive = batchUrl.searchParams.get("progressive") === "1";
-        const pageInfo = parsePlayerPoolPageInfo(payload.pageInfo);
         if (progressive && !pageInfo) throw new Error("PLAYER_POOL_PAGE_INFO_INVALID");
         const effectivePageInfo = pageInfo ?? {
           nextCursor: null,
@@ -1049,6 +992,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         let cursor = "0";
         let refreshedPlayers: FantasyPlannerPlayer[] = [];
         let refreshedCalendar: FixtureCalendarData | null = null;
+        let orderRevision: string | null = null;
         const seenCursors = new Set<string>();
         while (!cancelled) {
           if (seenCursors.has(cursor)) throw new Error("PLAYER_POOL_BACKGROUND_CURSOR_DID_NOT_ADVANCE");
@@ -1057,26 +1001,18 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
           batchUrl.searchParams.set("stage", "DETAILS");
           batchUrl.searchParams.set("cursor", cursor);
           batchUrl.searchParams.set("snapshotId", targetSnapshotId);
+          if (orderRevision) batchUrl.searchParams.set("orderRevision", orderRevision);
           if (cursor === "0") batchUrl.searchParams.set("fixtureCalendar", "1");
           else batchUrl.searchParams.delete("fixtureCalendar");
-          const response = await fetch(batchUrl, {
-            cache: "no-store",
-            headers: { Accept: "application/json" },
-            signal: controller.signal
-          });
+          const { response, payload, pageInfo } = await fetchPlayerPoolPage(batchUrl, controller.signal);
           if (!response.ok) return;
-          const payload = await response.json().catch(() => ({})) as {
-            players?: FantasyPlannerPlayer[];
-            pageInfo?: unknown;
-            fixtureCalendar?: unknown;
-          };
-          const pageInfo = parsePlayerPoolPageInfo(payload.pageInfo);
           if (
             !Array.isArray(payload.players) ||
             !pageInfo ||
             pageInfo.stage !== "DETAILS" ||
             pageInfo.snapshotId !== targetSnapshotId
           ) return;
+          orderRevision = response.headers.get("X-Machete-Order-Revision");
           if (cursor === "0") refreshedCalendar = parseFantasyFixtureCalendar(payload.fixtureCalendar);
           refreshedPlayers = mergeFantasyPlayerPools(refreshedPlayers, payload.players);
           if (pageInfo.complete) break;
@@ -1329,7 +1265,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     }, 0);
 
     return () => window.clearTimeout(handle);
-  }, [captainId, captainStorageKey, selectedPlayerIds, viceCaptainId]);
+  }, [captainId, captainStorageKey, selectedPlayerIds, setSelections, viceCaptainId]);
 
   function updateCaptainState(nextCaptainId: string | null, nextViceCaptainId: string | null) {
     writeStoredSquadCaptains(captainStorageKey, { captainId: nextCaptainId, viceCaptainId: nextViceCaptainId });

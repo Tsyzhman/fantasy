@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ExpiringPromiseCache } from "./expiring-promise-cache";
+import { ExpiringPromiseCache, snapshotCacheMetrics } from "./expiring-promise-cache";
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 test("calibration misses share work but do not evict newer results or persist for six hours", async () => {
@@ -104,6 +104,39 @@ test("expiring promise cache reports hit, miss, build, byte and entry metrics", 
   assert.ok(metrics.buildMs >= 0);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("byte limits skip oversized or unmeasurable results without flushing other keys", async () => {
+  for (const size of [5, Infinity, NaN, -1, null]) {
+    const cache = new ExpiringPromiseCache<string, string>({
+      maxBytes: 4,
+      estimateBytes(value) {
+        if (value === "good") return 4;
+        if (size === null) throw new Error("unmeasurable");
+        return size;
+      }
+    });
+    await cache.getOrCreate("small", 100, async () => "good", 0);
+    const current = cache.getOrCreate("large", 100, async () => "other", 1);
+    assert.equal(cache.getOrCreate("large", 100, async () => "duplicate", 2), current);
+    assert.equal(await current, "other");
+    assert.equal(cache.size, 1);
+    assert.equal(cache.bytes, 4);
+    assert.equal(await cache.getOrCreate("small", 100, async () => "miss", 3), "good");
+    assert.equal(await cache.getOrCreate("large", 100, async () => "retry", 4), "retry");
+    assert.equal(cache.getMetrics(5).evictions, 2);
+  }
+  const noEstimate = new ExpiringPromiseCache<string, string>({ maxBytes: 4 });
+  assert.equal(await noEstimate.getOrCreate("key", 100, async () => "value", 0), "value");
+  assert.equal(noEstimate.size, 0);
+});
+
+test("entry limits also work when the oldest key is undefined", async () => {
+  const cache = new ExpiringPromiseCache<string | undefined, string>(1);
+  await cache.getOrCreate(undefined, 100, async () => "old", 0);
+  await cache.getOrCreate("new", 100, async () => "new", 1);
+  assert.equal(cache.size, 1);
+});
+
 test("idle cache frees memory without a second lookup, even after key replacement", async () => {
   const cache = new ExpiringPromiseCache<string, string>({ maxEntries: 1, estimateBytes: s => s.length });
   await cache.getOrCreate("a", 5, async () => "old");
@@ -114,4 +147,21 @@ test("idle cache frees memory without a second lookup, even after key replacemen
   assert.equal(cache.size, 0);
   assert.equal(cache.bytes, 0);
   assert.equal(cache.getMetrics().expirations, 1);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("a full cache keeps the last useful key when a shared loader is too large", async () => {
+  const cache = new ExpiringPromiseCache<string, string>({
+    name: "featurePool", maxEntries: 1, maxBytes: 2, estimateBytes: value => value.length
+  });
+  await cache.getOrCreate("private-key", 60000, async () => "ok");
+  const pending = cache.getOrCreate("large", 60000, async () => "too large");
+  assert.equal(pending, cache.getOrCreate("large", 60000, async () => "no"));
+  await pending;
+  assert.equal(await cache.getOrCreate("private-key", 60000, async () => "no"), "ok");
+  const metrics = snapshotCacheMetrics();
+  assert.equal(metrics.featurePool?.hits, 2);
+  assert.equal(metrics.featurePool?.bytes, 2);
+  assert.equal(JSON.stringify(metrics).includes("private-key"), false);
+  cache.clear();
 });

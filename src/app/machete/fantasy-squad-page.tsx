@@ -191,6 +191,7 @@ export default async function FantasySquadPage({ searchParams, mode }: FantasySq
   );
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 function squadPlayerPoolHref(
   league: SharedLeagueSeasonOption,
   historySettings: FantasyHistorySettings,
@@ -202,7 +203,8 @@ function squadPlayerPoolHref(
   const query = new URLSearchParams({
     leagueId: String(league.leagueId),
     season: league.season,
-    progressive: "1"
+    progressive: "1",
+    batch: "adaptive"
   });
   if (provider === FPL_PROVIDER) query.set("provider", FPL_PROVIDER);
   if (snapshotId) query.set("snapshotId", snapshotId);

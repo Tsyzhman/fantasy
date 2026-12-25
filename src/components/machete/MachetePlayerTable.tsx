@@ -16,7 +16,7 @@ import { SparkLine } from "@/components/ui/spark-line";
 import { FdrRow } from "@/components/ui/fdr-pill";
 import { compactPriceHeaderThreshold, responsivePriceHeaderLabel } from "@/components/machete/responsive-price-label";
 import { cn } from "@/lib/cn";
-import { formatNumber } from "@/lib/format";
+import { compareNaturalText, formatNumber } from "@/lib/format";
 import { compactPlayerDisplayName, firstKnownPlayerName } from "@/lib/players/display-name";
 import { compareFantasyPositions, isFantasyPositionSortKey } from "@/lib/players/fantasy-position-order";
 import { compactTeamDisplayName } from "@/lib/teams/display";
@@ -833,7 +833,7 @@ function compareColumnValues(left: string | number | null, right: string | numbe
   if (isFantasyPositionSortKey(sortKey)) return compareFantasyPositions(String(left ?? ""), String(right ?? ""), direction);
   const difference = typeof left === "number" && typeof right === "number"
     ? left - right
-    : String(left ?? "").localeCompare(String(right ?? ""), undefined, { numeric: true, sensitivity: "base" });
+    : compareNaturalText(String(left ?? ""), String(right ?? ""));
   return direction === "asc" ? difference : -difference;
 }
 function moveKey(keys: string[], key: string, direction: -1 | 1) { const index = keys.indexOf(key); const target = index + direction; if (index < 0 || target < 0 || target >= keys.length) return keys; const next = [...keys]; [next[index], next[target]] = [next[target], next[index]]; return next; }

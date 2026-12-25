@@ -1,7 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import {
-  FPL_BOOTSTRAP_URL,
   FPL_LEAGUE_ID,
   FPL_PROVIDER,
   FPL_SEASON,

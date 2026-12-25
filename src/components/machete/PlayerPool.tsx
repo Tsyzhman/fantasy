@@ -17,7 +17,7 @@ import { ProjectionFormulaHoverCard } from "@/components/machete/ProjectionFormu
 import { SortableTable, type SortDirection } from "@/components/sortable-table";
 import { FdrRow } from "@/components/ui/fdr-pill";
 import { compactPriceHeaderThreshold, responsivePriceHeaderLabel } from "@/components/machete/responsive-price-label";
-import { formatAlternativeScore, formatForecastScore, formatNumber, formatScore } from "@/lib/format";
+import { compareNaturalText, formatAlternativeScore, formatForecastScore, formatNumber, formatScore } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { compactPlayerDisplayName } from "@/lib/players/display-name";
 import { fantasyPlayerMatchesNameQuery } from "@/machete/player-identity";
@@ -234,9 +234,9 @@ export function CustomizablePlayerPoolTable({
   const preferencesMounted = useRef(false);
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const columnsByKey = useMemo(() => new Map(columns.map((column) => [squadResearchPreferenceColumn(column.key), column])), [columns]);
-  const visibleColumns = visibleColumnKeys
+  const visibleColumns = useMemo(() => visibleColumnKeys
     .map((key) => columnsByKey.get(key))
-    .filter((column): column is PlayerPoolOptionalColumn => Boolean(column));
+    .filter((column): column is PlayerPoolOptionalColumn => Boolean(column)), [columnsByKey, visibleColumnKeys]);
   const playerSort = supportedPlayerPoolSort(requestedSort, visibleColumns);
   const fixedColumnTitles = playerPoolFixedColumnTitles(language, props.provider);
   const widthFor = (key: string, fallback: number) => columnWidths[squadResearchPreferenceColumn(key)] ?? fallback;
@@ -246,8 +246,9 @@ export function CustomizablePlayerPoolTable({
     + widthFor("position", playerPoolFixedColumnWidths.position)
     + widthFor("price", playerPoolFixedColumnWidths.price)
     + visibleColumns.reduce((total, column) => total + widthFor(column.key, column.width), 0);
-  const sortedPlayers = sortPlayerPoolRows(players, playerSort, horizon);
-  const playerOrderKey = sortedPlayers.map((player) => player.playerId).join(",");
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
+  const sortedPlayers = useMemo(() => sortPlayerPoolRows(players, playerSort, horizon), [players, playerSort, horizon]);
+  const playerOrderKey = useMemo(() => sortedPlayers.map(player => player.playerId).join(","), [sortedPlayers]);
   const desktopRows = useFixedVirtualRows(sortedPlayers, tableContainerRef, compactViewport === false, 44, 10, playerOrderKey);
 
   useEffect(() => {
@@ -1006,7 +1007,7 @@ export function comparePlayerPoolValues(
   if (right === null) return -1;
   const result = typeof left === "number" && typeof right === "number"
     ? left - right
-    : String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: "base" });
+    : compareNaturalText(String(left), String(right));
   return direction === "asc" ? result : -result;
 }
 

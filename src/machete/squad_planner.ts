@@ -1,6 +1,5 @@
-
 import { type PlannerFixture, type TeamStrengthSide, type TeamStrengthBlock, type TeamStrengthProfile, type TeamStrengthProfiles, type TeamStrengthMatchInput, fixtureStrengthProjection, fixtureStrengthWithBookmaker, fillTeamStrengthStatsFromScore, addPromotedTeamStrengthProfiles, numericOrNull, poissonOver15Probability, fixtureOddsAreFresh, clamp } from "./squad-team-strength";
-import { buildFixtureComponentInputs, type PlannerRoundFixtures, type ComponentProjectionIndex, buildFormulaProjectionIndex, comparePlannerFixtures, countsAsFullFantasyMatch, friendStartingRows, fixtureTeamProjectionKey, fixturePlayerProjectionKey, fantasyPlannerPosition, modelForecastPointsByRound } from "./squad-projection";
+import { buildFixtureComponentInputs, type PlannerRoundFixtures, type ComponentProjectionIndex, buildFormulaProjectionIndex, comparePlannerFixtures, fixtureTeamProjectionKey, fixturePlayerProjectionKey, fantasyPlannerPosition, modelForecastPointsByRound } from "./squad-projection";
 
 export { type PlannerRoundFixtures, buildFormulaProjectionIndex, countsAsFullFantasyMatch, friendStartingRows, fantasyPlannerPosition } from "./squad-projection";
 
@@ -34,13 +33,9 @@ import {
   type ProjectionFormulaConfig
 } from "./projection-formula-config";
 import {
-  ProjectionInputError,
-  projectTeamPlayers,
   withPlayerAttackEvents,
   type PlayerFixtureProjection,
-  type PlayerFantasyPointComponents,
-  type ProbableParticipantInput,
-  type ProjectedTeamTotals
+  type PlayerFantasyPointComponents
 } from "./deterministic_fantasy_projection";
 import { loadHistoricalOpponentFactors, type OpponentAttackAdjustment } from "./historical-opponent-strength";
 
@@ -51,7 +46,7 @@ import {
   type FantasyProjectionCalibrationModel
 } from "./fantasy_projection_calibration";
 import { loadFantasyProjectionCalibration } from "./fantasy_projection_service";
-import { withoutRetiredFantasyForecasts } from "./retired-fantasy-forecasts";
+import { readSnapshotListPlayers, userCanUseCurrentXiFantasyPlayerPoolSnapshot } from "./squad-snapshot-read";
 import { buildFantasyFixtureCalendar } from "./squad-fixture-calendar-builder";
 import { fixtureDifficultyFromSignal, parseFantasyFixtureCalendar, type FantasyFixtureCalendar } from "./squad-fixture-calendar";
 import { FANTASY_MODEL_VERSION } from "./foontasy_style_model";
@@ -59,11 +54,8 @@ import { researchForecastableRounds, scoreSquadResearchRound } from "./squad-res
 import { prepareSquadFivePlus, scoreSquadFivePlusRound } from "./squad-research-five-plus";
 import { calibratedSquadFixturePoints, squadPointCalibration, squadPointHistory, type SquadPointCalibration } from "./squad-point-calibration";
 import {
-  archivedExpectedMinutes,
-  blendArchivedEventRate,
   feederLeagueIdFor,
-  leagueAttackTranslationFactor,
-  positionEventPriorPer90
+  leagueAttackTranslationFactor
 } from "./player-season-prior";
 import { loadPlannerReadinessByScope, plannerReadinessKey, type PlannerReadiness } from "./planner_readiness";
 import { withFplPlannerInputs, withSportsRuPlannerInputs } from "./verified-planner-inputs";
@@ -86,7 +78,6 @@ import {
   defaultFantasySquadRules,
   countFantasySquadTransfers,
   fantasyTransferBudget,
-  fantasyTransferLimitForHorizon,
   nextBankedTransfers,
   fantasyProviderPlaceholderPlannerPlayer,
   fantasyProviderPlaceholdersFromFilters,
@@ -101,7 +92,6 @@ import {
   summarizeFantasySquad,
   createFantasySquadRoundPlans,
   validateFantasySquadForSave,
-  type FantasyProjectionFixtureInputs,
   type FantasyPlannerPlayer,
   type FantasyProviderPlaceholder,
   type FantasyPositionGroup,
@@ -307,11 +297,13 @@ type FantasyPlayerScoringOverlay = Pick<
 >;
 const fantasyPlayerPoolCacheTtlMs = 5 * 60_000;
 const fantasyPlayerFeaturePoolCache = new ExpiringPromiseCache<string, FantasyPlannerPlayer[]>({
+  name: "featurePool",
   maxEntries: 20,
   maxBytes: 96 * 1024 * 1024,
   estimateBytes: jsonByteLength
 });
 const fantasyPlayerScoringOverlayCache = new ExpiringPromiseCache<string, FantasyPlayerScoringOverlay[]>({
+  name: "scoringOverlay",
   maxEntries: 60,
   maxBytes: 32 * 1024 * 1024,
   estimateBytes: jsonByteLength
@@ -322,6 +314,7 @@ type FantasyPlayerLoadOrderIndex = {
 };
 const fantasyPlayerLoadOrderCacheTtlMs = 15_000;
 const fantasyPlayerLoadOrderCache = new ExpiringPromiseCache<string, FantasyPlayerLoadOrderIndex>({
+  name: "loadOrder",
   maxEntries: 40,
   maxBytes: 4 * 1024 * 1024,
   estimateBytes: jsonByteLength
@@ -390,7 +383,8 @@ export async function loadFantasySquadPlayerPoolLoadPlan(
         },
         orderBy: [
           { selectedByPercent: { sort: "desc", nulls: "last" } },
-          { lastSeenAt: "desc" }
+          { lastSeenAt: "desc" },
+          { id: "asc" }
         ]
       });
       const savedSquadPlayers = await prisma.userFantasySquadPlayer.findMany({
@@ -1081,9 +1075,6 @@ export async function loadFantasySquadPlannerData(
     const nextComponentProjection = nextFixture
       ? componentProjections.byFixturePlayer.get(nextFixturePlayerKey) ?? null
       : null;
-    const nextComponentFormulaMetrics = nextFixture
-      ? componentProjections.formulaMetricsByFixturePlayer.get(nextFixturePlayerKey)
-      : undefined;
     const nextComponentRoundFormula = !isFpl
       ? projectionRoundFormulaWithBreakdown(
           nextRoundFixtures,
@@ -1124,9 +1115,6 @@ export async function loadFantasySquadPlannerData(
     const nextFriendProjection = nextFixture
       ? friendAlternativeProjections.byFixturePlayer.get(nextFixturePlayerKey) ?? null
       : null;
-    const nextFriendFormulaMetrics = nextFixture
-      ? friendAlternativeProjections.formulaMetricsByFixturePlayer.get(nextFixturePlayerKey)
-      : undefined;
     const nextFriendRoundFormula = !isFpl
       ? projectionRoundFormulaWithBreakdown(
           nextRoundFixtures,
@@ -1685,20 +1673,7 @@ async function loadSportsRuFantasySquadSnapshotShellData(
 ): Promise<FantasySquadPlannerData | null> {
   const requestedHistory = historySettings ?? defaultFantasyHistorySettings;
   const defaultHistoryKey = fantasyHistorySettingsKey(defaultFantasyHistorySettings);
-  if (fantasyHistorySettingsKey(requestedHistory) !== defaultHistoryKey) return null;
-
-  const preference = await prisma.userScoringPreference.findUnique({
-    where: { userId_modelSource: { userId, modelSource: "MACHETE" } },
-    select: {
-      alternativeFormulaEnabled: true,
-      alternativeFormulaGk: true,
-      alternativeFormulaDef: true,
-      alternativeFormulaMid: true,
-      alternativeFormulaFwd: true,
-      alternativeProjectionFormulaConfig: true
-    }
-  });
-  if (usesPersonalSquadAlt(preference)) return null;
+  if (!await userCanUseCurrentXiFantasyPlayerPoolSnapshot(prisma, userId, fantasyHistorySettingsKey(requestedHistory))) return null;
 
   const snapshot = await prisma.fantasyPlayerPoolSnapshot.findFirst({
     where: {
@@ -1730,22 +1705,7 @@ async function loadSportsRuFantasySquadSnapshotShellData(
     ...(savedSquad?.players.map((player) => String(player.playerId)) ?? []),
     ...fantasySquadRoundPlansFromFilters(savedSquad?.filters, []).flatMap(plan => plan.selections.map(player => player.playerId))
   ])];
-  const snapshotRows = selectedPlayerIds.length > 0
-    ? await prisma.fantasyPlayerPoolSnapshotPlayer.findMany({
-        where: { snapshotId: snapshot.id, playerId: { in: selectedPlayerIds } },
-        select: { playerId: true, payload: true }
-      })
-    : [];
-  const snapshotPlayersById = new Map<string, FantasyPlannerPlayer>();
-  for (const row of snapshotRows) {
-    if (!row.payload || typeof row.payload !== "object" || Array.isArray(row.payload)) continue;
-    const player = row.payload as unknown as FantasyPlannerPlayer;
-    if (player.playerId === row.playerId) snapshotPlayersById.set(row.playerId, withoutRetiredFantasyForecasts(player));
-  }
-  const snapshotPlayers = selectedPlayerIds.flatMap((playerId) => {
-    const player = snapshotPlayersById.get(playerId);
-    return player ? [player] : [];
-  });
+  const snapshotPlayers = await readSnapshotListPlayers(prisma, snapshot.id, selectedPlayerIds);
   const placeholderPlayers = fantasyProviderPlaceholdersFromFilters(savedSquad?.filters, "SPORTS_RU").map((placeholder) =>
     fantasyProviderPlaceholderPlannerPlayer(placeholder, league.displayName, metadata.rounds.length || 5)
   );

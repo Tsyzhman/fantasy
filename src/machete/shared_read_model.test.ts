@@ -1189,7 +1189,7 @@ test("match window summary reports official matches separately from parsed playe
     }
   } as unknown as PrismaClient;
 
-  const summary = await loadSharedMatchWindowSummary(prisma, [{ leagueId: 47n, season: "2024/2025", teamId: 10n }], { kind: "last", matches: 3 }, false);
+  const summary = await loadSharedMatchWindowSummary(prisma, [{ leagueId: 47n, season: "2024/2025", teamId: 10n }], { kind: "last", matches: 3 });
 
   assert.deepEqual(summary, {
     officialMatches: 3,

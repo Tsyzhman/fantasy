@@ -1,3 +1,5 @@
+/** @spec spec://modules/machete/FEAT-003-squad-player-card#contracts */
+import { loadPhotoOnce, PhotoQueueBusy, PhotoUnavailable } from "@/machete/player-photo-requests";
 import { prisma } from "@/lib/db";
 import { fantasySquadLeagueFotMobIds } from "@/lib/leagues/display";
 import { cacheFotMobPlayerPhoto, isFotMobPlayerId, readCachedPlayerPhoto } from "@/machete/player-photo-cache";
@@ -10,22 +12,23 @@ export async function GET(_request: Request, context: { params: Promise<{ player
   if (!isFotMobPlayerId(playerId)) return new Response(null, { status: 404 });
 
   try {
-    let photo: Buffer;
-    try {
-      photo = await readCachedPlayerPhoto(playerId);
-    } catch {
-      const rosterPhoto = await prisma.teamPlayerSeason.findFirst({
-        where: {
-          playerId: BigInt(playerId),
-          leagueId: { in: fantasySquadLeagueFotMobIds.map(BigInt) },
-          photoUrl: { not: null }
-        },
-        select: { photoUrl: true },
-        orderBy: { updatedAt: "desc" }
-      });
-      if (!rosterPhoto?.photoUrl) return new Response(null, { status: 404 });
-      photo = await cacheFotMobPlayerPhoto(playerId, rosterPhoto.photoUrl);
-    }
+    const photo = await loadPhotoOnce(playerId, async () => {
+      try {
+        return await readCachedPlayerPhoto(playerId);
+      } catch {
+        const rosterPhoto = await prisma.teamPlayerSeason.findFirst({
+          where: {
+            playerId: BigInt(playerId),
+            leagueId: { in: fantasySquadLeagueFotMobIds.map(BigInt) },
+            photoUrl: { not: null }
+          },
+          select: { photoUrl: true },
+          orderBy: { updatedAt: "desc" }
+        });
+        if (!rosterPhoto?.photoUrl) throw new PhotoUnavailable();
+        return cacheFotMobPlayerPhoto(playerId, rosterPhoto.photoUrl);
+      }
+    });
     return new Response(new Uint8Array(photo), {
       headers: {
         "Content-Type": "image/png",
@@ -34,10 +37,10 @@ export async function GET(_request: Request, context: { params: Promise<{ player
         "X-Content-Type-Options": "nosniff"
       }
     });
-  } catch {
-    return new Response(null, {
-      status: 404,
-      headers: { "Cache-Control": "public, max-age=3600" }
-    });
+  } catch (error) {
+    if (error instanceof PhotoUnavailable) {
+      return new Response(null, { status: 404, headers: { "Cache-Control": "public, max-age=15" } });
+    }
+    return new Response(null, { status: error instanceof PhotoQueueBusy ? 503 : 502, headers: { "Cache-Control": "no-store" } });
   }
 }

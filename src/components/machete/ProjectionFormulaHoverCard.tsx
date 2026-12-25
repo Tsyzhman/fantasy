@@ -1,28 +1,27 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { ExpiringPromiseCache } from "@/lib/expiring-promise-cache";
 import type { FantasyPlayerProjectionDetails } from "@/machete/squad-player-dto";
 
 type ProjectionKind = "primary" | "alternative";
-type ProjectionDetailRequestEntry = {
-  expiresAt: number;
-  promise: Promise<FantasyPlayerProjectionDetails>;
-  bytes: number;
-};
 
-const detailRequestCache = new Map<string, ProjectionDetailRequestEntry>();
-const detailRequestCacheMaximumEntries = 80;
-const detailRequestCacheMaximumBytes = 2 * 1024 * 1024;
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+const detailRequestCache = new ExpiringPromiseCache<string, FantasyPlayerProjectionDetails>({
+  maxEntries: 80,
+  maxBytes: 2 * 1024 * 1024,
+  estimateBytes: payload => new TextEncoder().encode(JSON.stringify(payload)).byteLength
+});
 const detailRequestCacheTtlMs = 5 * 60_000;
-let detailRequestCacheBytes = 0;
 
 export function projectionFormulaDetailsHref(sourceHref: string | undefined, playerId: string, provider?: string) {
   if (!sourceHref) return null;
   const source = new URL(sourceHref, "http://projection-details.local");
   source.pathname = "/api/machete/squads/projection-details";
   source.searchParams.delete("squadId");
+  source.searchParams.delete("batch");
   source.searchParams.set("playerId", playerId);
   if (provider) source.searchParams.set("provider", provider);
   return `${source.pathname}?${source.searchParams.toString()}`;
@@ -51,14 +50,15 @@ export function ProjectionFormulaHoverCard({
   const triggerRef = useRef<HTMLSpanElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
   const [open, setOpen] = useState(false);
-  const [responseState, setResponseState] = useState<{ href: string; details: FantasyPlayerProjectionDetails } | null>(null);
-  const [failedHref, setFailedHref] = useState<string | null>(null);
-  const [position, setPosition] = useState({ left: 8, top: 8 });
-  const requestHref = projectionFormulaDetailsHref(sourceHref, playerId, provider);
-  const details = responseState?.href === requestHref ? responseState.details : null;
-  const failed = requestHref ? failedHref === requestHref : true;
+  const [position, setPosition] = useState({ left: 0, top: 0 });
+  const [response, setResponse] = useState<{ href: string; details: FantasyPlayerProjectionDetails | null } | null>(null);
+  const requestHref = useMemo(
+    () => open ? projectionFormulaDetailsHref(sourceHref, playerId, provider) : null,
+    [open, sourceHref, playerId, provider]
+  );
+  const details = response?.href === requestHref ? response.details : null;
+  const failed = !requestHref || (response?.href === requestHref && response.details === null);
   const panelMaximumWidth = detailed ? 640 : 280;
 
   const cancelClose = useCallback(() => {
@@ -66,26 +66,27 @@ export function ProjectionFormulaHoverCard({
     closeTimerRef.current = null;
   }, []);
 
-  const load = useCallback(() => {
-    if (!requestHref || details) return;
-    setFailedHref(null);
-    const request = cachedProjectionDetailsRequest(requestHref);
-    void request.then((payload) => {
-      if (mountedRef.current) setResponseState({ href: requestHref, details: payload });
-    }).catch(() => {
-      if (mountedRef.current) setFailedHref(requestHref);
-    });
-  }, [details, requestHref]);
+  useEffect(() => {
+    if (!requestHref) return;
+    let active = true;
+    void cachedProjectionDetailsRequest(requestHref).then(
+      details => { if (active) setResponse({ href: requestHref, details }); },
+      () => { if (active) setResponse({ href: requestHref, details: null }); }
+    );
+    return () => { active = false; };
+  }, [requestHref]);
 
   const show = useCallback(() => {
     cancelClose();
     setOpen(true);
-    load();
-  }, [cancelClose, load]);
+  }, [cancelClose]);
 
   const scheduleClose = useCallback(() => {
     cancelClose();
-    closeTimerRef.current = setTimeout(() => setOpen(false), 120);
+    closeTimerRef.current = setTimeout(() => {
+      setOpen(false);
+      setResponse(null);
+    }, 120);
   }, [cancelClose]);
 
   const updatePosition = useCallback(() => {
@@ -104,7 +105,7 @@ export function ProjectionFormulaHoverCard({
     const top = below + panelHeight <= window.innerHeight - gutter
       ? below
       : Math.max(gutter, triggerRect.top - panelHeight - gap);
-    setPosition({ left, top });
+    setPosition(old => old.left === left && old.top === top ? old : { left, top });
   }, [panelMaximumWidth]);
 
   useLayoutEffect(() => {
@@ -121,13 +122,7 @@ export function ProjectionFormulaHoverCard({
     };
   }, [open, updatePosition]);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      cancelClose();
-    };
-  }, [cancelClose]);
+  useEffect(() => cancelClose, [cancelClose]);
 
   const formula = kind === "primary" ? details?.projectionFormula : details?.alternativeProjectionFormula;
   const components = kind === "primary" ? details?.projectionComponents : details?.alternativeProjectionComponents;
@@ -249,57 +244,20 @@ function DetailGrid({ title, values }: { title: string; values: Record<string, u
   );
 }
 
-function cachedProjectionDetailsRequest(href: string) {
-  const now = Date.now();
-  const cached = detailRequestCache.get(href);
-  if (cached && cached.expiresAt <= now) deleteDetailRequest(href);
-  const fresh = detailRequestCache.get(href);
-  if (fresh) {
-    detailRequestCache.delete(href);
-    detailRequestCache.set(href, fresh);
-    return fresh.promise;
-  }
-
-  let entry: ProjectionDetailRequestEntry;
-  const promise = fetch(href, {
-    cache: "no-store",
-    headers: { Accept: "application/json" }
-  }).then(async (result) => {
-    const payload = await result.json().catch(() => ({})) as Partial<FantasyPlayerProjectionDetails>;
-    if (!result.ok || typeof payload.playerId !== "string") throw new Error("PROJECTION_DETAILS_LOAD_FAILED");
-    if (detailRequestCache.get(href) === entry) {
-      entry.bytes = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
-      detailRequestCacheBytes += entry.bytes;
-      trimDetailRequestCache();
-    }
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+export function cachedProjectionDetailsRequest(href: string) {
+  return detailRequestCache.getOrCreate(href, detailRequestCacheTtlMs, async () => {
+    const result = await fetch(href, { cache: "no-store", headers: { Accept: "application/json" } });
+    const payload = await result.json().catch(() => null) as Partial<FantasyPlayerProjectionDetails> | null;
+    if (!result.ok || typeof payload?.playerId !== "string") throw new Error("PROJECTION_DETAILS_LOAD_FAILED");
     return payload as FantasyPlayerProjectionDetails;
   });
-  entry = { expiresAt: now + detailRequestCacheTtlMs, promise, bytes: 0 };
-  detailRequestCache.set(href, entry);
-  void promise.catch(() => {
-    if (detailRequestCache.get(href) === entry) deleteDetailRequest(href);
-  });
-  trimDetailRequestCache();
-  return promise;
 }
 
-function trimDetailRequestCache() {
-  while (detailRequestCache.size > detailRequestCacheMaximumEntries || detailRequestCacheBytes > detailRequestCacheMaximumBytes) {
-    const oldest = detailRequestCache.keys().next().value;
-    if (!oldest) return;
-    deleteDetailRequest(oldest);
-  }
-}
-
-function deleteDetailRequest(href: string) {
-  const entry = detailRequestCache.get(href);
-  if (!entry) return;
-  detailRequestCache.delete(href);
-  detailRequestCacheBytes = Math.max(0, detailRequestCacheBytes - entry.bytes);
-}
+const projectionNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 
 function formatProjectionValue(value: number | null | undefined) {
   return typeof value === "number" && Number.isFinite(value)
-    ? value.toLocaleString(undefined, { maximumFractionDigits: 3 })
+    ? projectionNumber.format(value)
     : "—";
 }

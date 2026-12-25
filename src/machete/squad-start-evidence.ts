@@ -13,6 +13,7 @@ export type SquadClubStartHistory = { lastMatchAt: string; startsLastTen: number
 
 const logger = createLogger("squad-start-evidence");
 const clubStartHistoryCache = new ExpiringPromiseCache<string, Map<string, SquadClubStartHistory>>({
+  name: "startHistory",
   maxEntries: 8,
   maxBytes: 256 * 1024,
   estimateBytes: history => history.size * 128

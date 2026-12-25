@@ -4,22 +4,11 @@ import { evaluateGlobalStrategy, evaluateGlobalStrategyPlan, scoreGlobalStrategy
   type GlobalStrategyEvaluation, type GlobalStrategyPlanScore, type GlobalStrategyRequestContext } from "./global-strategy";
 import { optimizeFantasySquadWithScores, optimizeFantasyStarters, summarizeFantasySquad, consensusRoundFantasyPoints, buildTransferPlanSuggestions,
   describeStartingPositionRepairs, projectedStartingPositionCounts, projectedStartingShortfall,
-  optimizeFantasySquad, type FantasyPlannerPlayer, type FantasySquadSelection, type FantasySquadOptimizationInput, type FantasyTransferPlanInput, type TransferPlanSuggestion, type TransferSuggestionForecastSource, type FantasySquadRules } from "./squad_logic";
+  optimizeFantasySquad, type FantasyPlannerPlayer, type FantasySquadSelection, type FantasySquadOptimizationInput, type FantasyTransferPlanInput, type TransferPlanSuggestion, type TransferSuggestionForecastSource, type FantasySquadRules } from "./squad-core";
 import { fantasyProjectedStarterIds, fantasyTransferRankingFactors, fantasyTransferStart, selectTransferPlanAlternatives } from "./squad-transfer-ranking";
 
-export type GlobalStrategyAnalysis = {
-  inputSignature?: string;
-  sourceRevisions?: { ownership: string; forecast: string; config: string };
-  roundExposures?: { baseline: { playerId: string; multiplier: number }[][]; candidate: { playerId: string; multiplier: number }[][] };
-  evaluation: GlobalStrategyEvaluation;
-  baselineExpectedPoints: number;
-  candidateExpectedPoints: number;
-  expectedPointsLoss: number;
-  maxExpectedPointsLoss: number;
-  strategyScoreDelta: number;
-  contextRevision: string | null;
-  policy: "PER_ROUND_XI_CAPTAIN_ZERO_BENCH";
-};
+import type { GlobalStrategyAnalysis } from "./global-strategy-analysis";
+export type { GlobalStrategyAnalysis } from "./global-strategy-analysis";
 export type GlobalSquadResult = { selections: FantasySquadSelection[] | null; analysis: GlobalStrategyAnalysis | null };
 
 /** Recheck at application time: the request may expire while the Worker is running. */

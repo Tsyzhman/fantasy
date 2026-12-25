@@ -4,7 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { ProjectionDetailsBody, projectionFormulaDetailsHref } from "./ProjectionFormulaHoverCard";
+import { cachedProjectionDetailsRequest, ProjectionDetailsBody, projectionFormulaDetailsHref } from "./ProjectionFormulaHoverCard";
 import { projectionSourceForSnapshot } from "./FantasySquadPlanner";
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
@@ -102,11 +102,28 @@ test("projection detail tooltip renders formula arithmetic lazily returned by th
   assert.match(html, /expectedGoals/);
 });
 
-test("projection detail request cache is bounded by entries and bytes", () => {
-  const source = readFileSync(new URL("./ProjectionFormulaHoverCard.tsx", import.meta.url), "utf8");
-  assert.match(source, /detailRequestCacheMaximumEntries = 80/);
-  assert.match(source, /detailRequestCacheMaximumBytes = 2 \* 1024 \* 1024/);
-  assert.match(source, /detailRequestCacheBytes > detailRequestCacheMaximumBytes/);
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("projection details share work, retry errors and respect both the 80-entry and 2 MiB budgets", async t => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (href: string) => {
+    calls++;
+    if (href === "/bad") return Response.json(null, { status: 503 });
+    return Response.json({ playerId: href, formula: href === "/large" ? "ж".repeat(1024 * 1024) : "" });
+  });
+  const first = cachedProjectionDetailsRequest("/1");
+  assert.equal(first, cachedProjectionDetailsRequest("/1"));
+  assert.equal((await first).playerId, "/1");
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(cachedProjectionDetailsRequest("/bad"), /PROJECTION_DETAILS_LOAD_FAILED/);
+    await cachedProjectionDetailsRequest("/large");
+  }
+  assert.equal(calls, 5);
+  assert.equal(cachedProjectionDetailsRequest("/1"), first);
+  for (let i = 2; i <= 80; i++) await cachedProjectionDetailsRequest("/" + i);
+  assert.equal(calls, 84);
+  await cachedProjectionDetailsRequest("/81");
+  await cachedProjectionDetailsRequest("/1");
+  assert.equal(calls, 86);
 });
 
 test("short FP and Alt tooltips stay narrow while detailed calculations keep extra room", () => {

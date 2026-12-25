@@ -1,35 +1,36 @@
 export const NULL_GLYPH = "—";
 
+// @spec spec://modules/machete/FEAT-001-global-ranking-strategy#projection-precision
+// Fixed options keep the cache independent of the number of rows and users.
+const calendarDate = new Intl.DateTimeFormat("en", {
+  month: "short", day: "numeric", year: "numeric", timeZone: "UTC"
+});
+const moscowDateTime = new Intl.DateTimeFormat("ru-RU", {
+  day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
+  hourCycle: "h23", timeZone: "Europe/Moscow"
+});
+const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export const compareNaturalText = naturalOrder.compare;
+const numberFormats = [0, 1, 2, 3].map(maximumFractionDigits => new Intl.NumberFormat("en", { maximumFractionDigits }));
+
 export function formatDate(value?: Date | string | null) {
   if (!value) return NULL_GLYPH;
   const date = typeof value === "string" ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) return NULL_GLYPH;
-  return new Intl.DateTimeFormat("en", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC"
-  }).format(date);
+  return calendarDate.format(date);
 }
 
 export function formatDateTime(value?: Date | string | null) {
   if (!value) return NULL_GLYPH;
   const date = typeof value === "string" ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) return NULL_GLYPH;
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: "Europe/Moscow"
-  }).format(date);
+  return moscowDateTime.format(date);
 }
 
 export function formatNumber(value?: number | null, maximumFractionDigits = 0) {
   if (value === null || value === undefined || Number.isNaN(value)) return NULL_GLYPH;
-  return new Intl.NumberFormat("en", { maximumFractionDigits }).format(value);
+  const formatter = numberFormats[maximumFractionDigits] ?? new Intl.NumberFormat("en", { maximumFractionDigits });
+  return formatter.format(value);
 }
 
 export function formatScore(value?: number | null) {

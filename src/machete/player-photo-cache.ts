@@ -1,3 +1,5 @@
+/** @spec spec://modules/machete/FEAT-003-squad-player-card#contracts */
+import { PhotoUnavailable } from "./player-photo-requests";
 import { constants } from "node:fs";
 import { access, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -56,6 +58,7 @@ export async function cacheFotMobPlayerPhoto(playerId: string, sourceUrl = fotMo
     },
     signal: AbortSignal.timeout(15_000)
   });
+  if (response.status === 404 || response.status === 410) throw new PhotoUnavailable();
   if (!response.ok) throw new Error(`FotMob photo ${playerId}: ${response.status} ${response.statusText}`);
 
   const contentLength = Number(response.headers.get("content-length") ?? 0);

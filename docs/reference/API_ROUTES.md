@@ -223,22 +223,38 @@ The response contains `players` in the squad-planner row shape. Optional
 the shared pool is returned. User squads and ownership are never stored in the
 pool cache.
 
-With `progressive=1`, batch size is `ceil(totalPlayers / 10)`, not a fixed 64.
+With `progressive=1`, the default batch size is `ceil(totalPlayers / 10)` with a minimum of one.
+The Squad page opts into `batch=adaptive`. Each stage begins with the same 10% target.
+Subsequent requests target 30%, rounded up. Each adaptive request is capped at 240 players.
+Follow the returned cursor even when the batch size changes.
+The client can request `layout=columns-v1` on progressive reads. The response then
+contains `packed.columns` and `packed.rows` in place of `players`. The first value in
+each row selects its column list. Missing properties and explicit nulls stay distinct.
+The standard JSON array remains available when this option is omitted.
+
+Send the Sports.ru `X-Machete-Order-Revision` response header as `orderRevision`
+on subsequent requests. A changed order returns HTTP 409 with `SNAPSHOT_EXPIRED`.
+A changed roster invalidates an incompatible pinned snapshot. Unpinned reads
+use the calculated pool and report `snapshotStatus=ROSTER_CHANGED` when membership
+is inconsistent. The full read can use a compatible publication only after checking
+the player IDs, provider identity, schedule revision, projection version and rotation risk.
+
 Order is the currently opened saved squad, players from other saved squads in
 the current contest, then descending Sports.ru ownership percentage. The
 server-rendered page embeds saved players and their persisted forecasts first.
 
 When a CURRENT_XI snapshot is available for default history and standard scoring,
 the browser starts at `stage=DETAILS` and pins `snapshotId` for the complete
-download. Every batch reads only its requested player rows from PostgreSQL; it
-does not calculate forecasts or populate the feature/overlay process caches.
+download. The membership check reads IDs once per cached revision. Each batch
+loads the requested payloads and overlays current ownership and lineup data.
+A compatible snapshot avoids a forecast calculation.
 `pageInfo` supplies `nextCursor`, `nextStage`, `visiblePlayers`, `enrichedPlayers`,
 `totalPlayers`, `batchSize`, `priorityPlayers`, `complete`, and the snapshot ID.
-`SNAPSHOT_EXPIRED` (409) means the pinned revision was rotated out; the browser
-can restart enrichment from the latest revision without clearing its lineup.
+The browser can restart enrichment twice if a revision expires or the order changes.
+The user's unsaved lineup stays visible during a restart.
 
 Before initial publication, or for custom history/personal alternative formulas,
-the fallback runs ten-percent lightweight `BASE` batches followed by `DETAILS`.
+the fallback runs lightweight `BASE` batches followed by `DETAILS`.
 The dynamic feature/overlay caches remain bounded to 20 keys/96 MiB and 60
 keys/32 MiB respectively, with five-minute expiry. The small loading-order cache
 is bounded to 40 keys/4 MiB, expires after 15 seconds, and includes the saved-squad

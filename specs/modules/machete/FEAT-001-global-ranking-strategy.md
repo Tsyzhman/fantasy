@@ -68,6 +68,8 @@ Context: N, rank, team and leader points, T/R, ER for no more than 6 completed r
 
 ## 7. Contracts {#contracts}
 
+Progressive Sports.ru reads pin the publication ID and a revision of the ordered roster. If the roster no longer matches the complete set of published players, use the calculated path. Reject a stale pinned order with HTTP 409. The Squad client uses adaptive pages capped at 240 and an optional column encoding with a row shape per set of fields. Preserve missing fields, explicit nulls and unsaved choices across retries. Default JSON clients keep the existing shape. `scripts/check-squad-replay.sql` compares the latest two READY snapshots for one league without modifying or publishing data.
+
 Scheduled calculations follow `spec://common/INFRA-006-continuous-deployment#heavy-jobs`. The 07:00 Moscow run prepares a daily Sports.ru snapshot, including the complete requested horizon. Starting XI updates have a separate revision, checked by visible tabs. Pending legacy refresh markers are coalesced by club and acknowledged only after successful daily publication. Read current prices and saved transfer state for saves. Use the complete planner when a required player or position cannot be verified. Price health uses a daily 26-hour budget with a separate operator override. A match starting after the last daily calendar observation is due for verification on the next import. Keep blocking closed fixtures without enough players and overdue games already started by the observation. Report leagues on a break separately in data-quality health.
 
 The desktop pool remains virtualized and touch pool remains paginated at 18 players. Column selection and its existing persisted preferences are also available on touch screens; expanded mobile analytics use the selected metrics, including FFO and rotation risk, with touch/keyboard explanations. Confidence percentages have a visible data-quality label. Resize separators are focusable and support arrows, Shift acceleration, Home/End bounds and Enter reset, with current/min/max ARIA values; pointer resize and double-click reset remain. Pool rendering, forecast explanations, projection arithmetic and team-strength inputs have separate responsibility modules while preserving planner public exports and recommendations.
@@ -349,6 +351,8 @@ reliable increase in points from the revised weights.
 <a name="ffo-current-round"></a>
 
 ### Foontasy forecast for the displayed tour {#ffo-current-round}
+
+Record scheduled scope outcomes under `FOOTBALL_SOURCE_CHECK` per source, league and season. Distinguish no open round, current data, a successful import, an incomplete source and a failed check. Retain the latest usable observation independently of the last attempt. A failed diagnostic write must never block the import.
 
 Sports.ru Squad uses the latest imported Sports.ru Foontasy batch for the tour in its first projected round. The contest, season, Sports.ru phase and provider tour identify the batch. A player missing from that batch has an unavailable forecast. A published zero is a numeric forecast.
 

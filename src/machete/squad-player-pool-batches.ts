@@ -1,4 +1,6 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 export const progressiveFantasyPlayerPoolBatchCount = 10;
+const maxAdaptiveBatch = 240;
 
 type ProgressivePlayerPoolPlayer = {
   playerId: string;
@@ -22,6 +24,50 @@ export type ProgressiveFantasyPlayerPoolPage<T> = {
     stage: ProgressiveFantasyPlayerPoolStage;
   };
 };
+
+export type PlayerPoolPageInfo = ProgressiveFantasyPlayerPoolPage<unknown>["pageInfo"] & { snapshotId: string | null };
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+export function parsePlayerPoolPageInfo(value: unknown): PlayerPoolPageInfo | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const page = value as Record<string, unknown>;
+  const nextCursor = page.nextCursor;
+  const nextStage = page.nextStage;
+  const visiblePlayers = page.visiblePlayers;
+  const enrichedPlayers = page.enrichedPlayers;
+  const totalPlayers = page.totalPlayers;
+  const batchSize = page.batchSize;
+  const priorityPlayers = page.priorityPlayers;
+  const complete = page.complete;
+  const snapshotId = page.snapshotId ?? null;
+  if (nextCursor !== null && (typeof nextCursor !== "string" || !/^\d+$/.test(nextCursor))) return null;
+  if (nextStage !== null && nextStage !== "BASE" && nextStage !== "DETAILS") return null;
+  if (!Number.isSafeInteger(totalPlayers) || Number(totalPlayers) < 0) return null;
+  if (!Number.isSafeInteger(visiblePlayers) || Number(visiblePlayers) < 0 || Number(visiblePlayers) > Number(totalPlayers)) return null;
+  if (!Number.isSafeInteger(enrichedPlayers) || Number(enrichedPlayers) < 0 || Number(enrichedPlayers) > Number(totalPlayers)) return null;
+  if (!Number.isSafeInteger(batchSize) || Number(batchSize) < 1) return null;
+  if (!Number.isSafeInteger(priorityPlayers) || Number(priorityPlayers) < 0 || Number(priorityPlayers) > Number(totalPlayers)) return null;
+  if (typeof complete !== "boolean" || page.strategy !== "ACTIVE_SQUADS_THEN_POPULARITY") return null;
+  if (page.stage !== "BASE" && page.stage !== "DETAILS") return null;
+  if (snapshotId !== null && (typeof snapshotId !== "string" || snapshotId.length < 1 || snapshotId.length > 128)) return null;
+  if (complete !== (nextCursor === null && nextStage === null)) return null;
+  if (!complete && (nextCursor === null || nextStage === null)) return null;
+  if (page.stage === "BASE" && (complete || Number(enrichedPlayers) !== 0)) return null;
+  if (page.stage === "DETAILS" && Number(visiblePlayers) !== Number(totalPlayers)) return null;
+  return {
+    nextCursor,
+    nextStage,
+    visiblePlayers: Number(visiblePlayers),
+    enrichedPlayers: Number(enrichedPlayers),
+    totalPlayers: Number(totalPlayers),
+    batchSize: Number(batchSize),
+    priorityPlayers: Number(priorityPlayers),
+    complete,
+    strategy: "ACTIVE_SQUADS_THEN_POPULARITY",
+    stage: page.stage,
+    snapshotId
+  };
+}
 
 export function orderProgressiveFantasyPlayerPool<T extends ProgressivePlayerPoolPlayer>(
   players: readonly T[],
@@ -49,11 +95,15 @@ export function orderProgressiveFantasyPlayerPool<T extends ProgressivePlayerPoo
     .map(({ player }) => player);
 }
 
-export function progressiveFantasyPlayerPoolBatchSize(totalPlayers: number) {
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+export function progressiveFantasyPlayerPoolBatchSize(totalPlayers: number, cursor = 0, adaptive = false) {
   if (!Number.isSafeInteger(totalPlayers) || totalPlayers < 0) {
     throw new Error("Invalid progressive player-pool size.");
   }
-  return Math.max(1, Math.ceil(totalPlayers / progressiveFantasyPlayerPoolBatchCount));
+  const first = Math.max(1, Math.ceil(totalPlayers / progressiveFantasyPlayerPoolBatchCount));
+  // Keep the first render small. Later pages amortize authentication, SQL and network latency.
+  if (!adaptive) return first;
+  return Math.min(maxAdaptiveBatch, cursor === 0 ? first : Math.ceil(totalPlayers * 0.3));
 }
 
 export function parseProgressiveFantasyPlayerPoolCursor(value: string | null) {

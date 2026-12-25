@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { Eye } from "lucide-react";
 
 import { I18nText } from "@/components/i18n-text";
@@ -139,7 +140,7 @@ function PreviewPlayerCard({ player, compact = false }: { player: AdminFranchise
         <div className="relative mx-auto mt-0.5 flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-[9px] font-black text-slate-500 ring-1 ring-white">
           <span aria-hidden="true">{player.name.trim().slice(0, 1).toUpperCase()}</span>
           {player.photoUrl ? (
-            <img
+            <Image unoptimized width={48} height={48}
               src={player.photoUrl}
               alt=""
               loading="lazy"

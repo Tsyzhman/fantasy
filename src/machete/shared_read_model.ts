@@ -2,7 +2,8 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { calculateAlternativeScore, calculateFantasyScore, calculateScoringScore, getActiveScoringModelForSource, type ActiveScoringModel } from "@/lib/scoring";
 import { getUserScoringModelForSource } from "@/lib/scoring/user-preferences";
-import { historyRows } from "@/providers/fotmob/verified-player-history";
+import { historyRows, verifiedHistoryWithoutStats } from "@/providers/fotmob/verified-player-history";
+import { compareNaturalText } from "@/lib/format";
 import { leagueSeeds } from "@/lib/leagues/seed-data";
 import { compareMacheteLeagues, macheteLeagueDisplayName } from "@/lib/leagues/display";
 import { teamLogoUrlForSlug, validTeamLogoUrl } from "@/lib/teams/logo-assets";
@@ -859,8 +860,7 @@ export async function loadSharedTeamMatchIds(
 export async function loadSharedMatchWindowSummary(
   prisma: PrismaClient,
   scopes: SharedPlayerRowsScope[],
-  window: MacheteMatchWindow,
-  combineTeamCompetitions = false
+  window: MacheteMatchWindow
 ): Promise<SharedMatchWindowSummary | null> {
   const teamScopes = new Map<string, SharedPlayerRowsScope>();
   for (const scope of scopes) {
@@ -1111,10 +1111,8 @@ async function loadRecentPlayerHistory(prisma: PrismaClient, playerIds: bigint[]
   const seen = new Set(rows.map(row => row.playerId));
   const missing = playerIds.filter(playerId => !seen.has(playerId));
   if (!missing.length) return detailed;
-  const evidence = await prisma.playerArchiveFetchState.findMany({
-    where: { playerId: { in: missing }, player: { stats: { none: {} } } },
-    select: { playerId: true, verifiedHistory: true }
-  });
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+  const evidence = await verifiedHistoryWithoutStats(prisma, missing);
   const now = new Date();
   for (const row of evidence) detailed.push(...historyRows(row.playerId, row.verifiedHistory, now));
   return detailed;
@@ -2156,7 +2154,7 @@ function compareSharedMacheteValues(left: string | number | boolean | null | und
       ? left - right
       : typeof left === "boolean" && typeof right === "boolean"
         ? Number(left) - Number(right)
-      : String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: "base" });
+      : compareNaturalText(String(left), String(right));
 
   return direction === "asc" ? result : -result;
 }
@@ -2333,15 +2331,6 @@ function formatCombinedLeagueNames(names: string[]) {
 function machetePositionGroup(position: string | null | undefined) {
   const normalized = normalizeFantasyPosition(position);
   return normalized === "UNK" ? "UNKNOWN" : normalized;
-}
-
-function numericOrNull(value: unknown) {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Number(value.replace(/,/g, "").replace(/%$/g, ""));
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
 }
 
 function sum(values: Array<number | null | undefined>): number {

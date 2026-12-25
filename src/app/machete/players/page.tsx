@@ -126,7 +126,6 @@ export default async function MachetePlayersPage({ searchParams }: PageProps) {
 
   const playersResult = await buildMatchWindowRows({
     selectedLeagueIds,
-    selectedSeason,
     selectedTeamId,
     competitionKeys: activeCompetitionKeys,
     position: selectedPosition,
@@ -445,7 +444,6 @@ function MacheteScopeStat({
 
 async function buildMatchWindowRows({
   selectedLeagueIds,
-  selectedSeason,
   selectedTeamId,
   competitionKeys,
   position,
@@ -458,7 +456,6 @@ async function buildMatchWindowRows({
   userId
 }: {
   selectedLeagueIds: string[];
-  selectedSeason: string;
   selectedTeamId: string;
   competitionKeys: string[];
   position: PositionFilter | null;
@@ -495,7 +492,7 @@ async function buildMatchWindowRows({
       combineTeamCompetitions,
       userId
     }),
-    loadSharedMatchWindowSummary(prisma, scopes, matchWindow, combineTeamCompetitions),
+    loadSharedMatchWindowSummary(prisma, scopes, matchWindow),
     loadSportsRuFantasyPriceRefsByScopedPlayer(prisma, { scopes }),
     userId
       ? mapLeaguesInOrder(selectedLeagueScopes, async (scope) => {

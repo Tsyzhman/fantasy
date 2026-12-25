@@ -7,6 +7,7 @@ import { hasUpcomingLineup } from "./sorareinside-protection";
 import type { SquadXi } from "./squad-xi";
 
 const cache = new ExpiringPromiseCache<string, SquadXi>({
+  name: "lineup",
   maxEntries: 16, maxBytes: 4 * 1024 * 1024,
   estimateBytes: value => Buffer.byteLength(JSON.stringify(value)) * 3
 });

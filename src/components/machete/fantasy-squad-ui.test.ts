@@ -622,7 +622,8 @@ test("squad cards lazy-load locally cached FotMob player photos with a fallback"
   assert.match(squadPlannerSource, /<SquadPlayerPhoto player=\{player\} contactSheet \/>/);
   assert.match(squadPlannerSource, /src=\{player\.photoUrl\}/);
   assert.match(squadPlannerSource, /loading="lazy"/);
-  assert.match(squadPlannerSource, /onError=\{\(\) => setFailed\(true\)\}/);
+  assert.match(squadPlannerSource, /onError=\{\(\) => setFailedUrl\(player\.photoUrl \?\? null\)\}/);
+  assert.match(squadPlannerSource, /failedUrl === player\.photoUrl/);
 });
 
 test("planner exposes five persisted round snapshots and shifts forecasts to the active round", () => {

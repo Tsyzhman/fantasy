@@ -1,3 +1,6 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+import { createHash } from "node:crypto";
+import { encodePool } from "@/machete/squad-pool-wire";
 import { NextResponse } from "next/server";
 
 import { apiError, jsonError, withApiHandler } from "@/lib/api-handler";
@@ -48,6 +51,7 @@ import {
   orderProgressiveFantasyPlayerPool,
   parseProgressiveFantasyPlayerPoolCursor,
   parseProgressiveFantasyPlayerPoolStage,
+  progressiveFantasyPlayerPoolBatchSize,
   progressiveFantasyPlayerPoolPage
 } from "@/machete/squad-player-pool-batches";
 
@@ -87,8 +91,9 @@ export const GET = withApiHandler(async (request: Request) => {
         season
       }
     },
-    include: {
-      league: true
+    select: {
+      leagueId: true, name: true, country: true, isCurrent: true, updatedAt: true,
+      league: { select: { name: true, country: true } }
     }
   });
   if (!leagueSeason || !isFantasySquadLeague({ providerLeagueId: String(leagueSeason.leagueId) })) {
@@ -111,13 +116,13 @@ export const GET = withApiHandler(async (request: Request) => {
     isCurrent: leagueSeason.isCurrent,
     updatedAt: leagueSeason.updatedAt
   };
+  const contest = await prisma.fantasyContest.findUnique({
+    where: { provider_leagueId_season: { provider, leagueId, season } },
+    select: { id: true, rules: true, scheduleRevision: true }
+  });
   let ownedSquadFilters: unknown = null;
   let ownedSquadPlayerIds: string[] = [];
   if (squadId) {
-    const contest = await prisma.fantasyContest.findUnique({
-      where: { provider_leagueId_season: { provider, leagueId, season } },
-      select: { id: true }
-    });
     const ownedSquad = await prisma.userFantasySquad.findFirst({
       where: {
         id: squadId,
@@ -142,19 +147,20 @@ export const GET = withApiHandler(async (request: Request) => {
     ownedSquadFilters = ownedSquad.filters;
     ownedSquadPlayerIds = ownedSquad.players.map((player) => String(player.playerId));
   }
-  const contest = await prisma.fantasyContest.findUnique({
-    where: { provider_leagueId_season: { provider, leagueId, season } },
-    select: { id: true, rules: true }
-  });
   if (!contest) return jsonError("CONTEST_NOT_SYNCED", "The selected fantasy provider contest is not synchronized yet.", 503);
   const placeholderPlayers = fantasyProviderPlaceholdersFromFilters(ownedSquadFilters, provider).map((placeholder) =>
     fantasyProviderPlaceholderPlannerPlayer(placeholder, displayName)
   );
   const currentSquadPlayerIds = [...ownedSquadPlayerIds, ...placeholderPlayers.map((player) => player.playerId)];
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
+  const adaptive = params.get("batch") === "adaptive";
+  const batchSize = (total: number) => progressiveFantasyPlayerPoolBatchSize(total, progressiveCursor, adaptive);
   let batchHeader = progressive ? "progressive-v1" : "full-v1";
   let responsePayload;
   let fixtureCalendar: FantasyFixtureCalendar | null = null;
-  if (progressive && provider === "SPORTS_RU") {
+  let orderRevision: string | null = null;
+  let rosterMismatch = false;
+  if (provider === "SPORTS_RU") {
     const loadPlan = await loadFantasySquadPlayerPoolLoadPlan(
       prisma,
       plannerLeague,
@@ -162,13 +168,16 @@ export const GET = withApiHandler(async (request: Request) => {
       currentSquadPlayerIds,
       placeholderPlayers.map((player) => player.playerId)
     );
+    const placeholderIds = new Set(placeholderPlayers.map(p => p.playerId));
+    const expectedRoster = loadPlan.playerIds.filter(id => !placeholderIds.has(id));
+    orderRevision = progressive ? createHash("sha256").update(JSON.stringify([loadPlan.priorityPlayers, loadPlan.playerIds])).digest("hex") : null;
+    if (progressive && params.has("orderRevision") && params.get("orderRevision") !== orderRevision) {
+      return jsonError("SNAPSHOT_EXPIRED", "The player order has changed. Restart the player pool.", 409);
+    }
+    const idPage = progressiveFantasyPlayerPoolPage(
+      loadPlan.playerIds, progressiveCursor, progressiveStage, loadPlan.priorityPlayers, batchSize(loadPlan.playerIds.length)
+    );
     if (progressiveStage === "BASE") {
-      const idPage = progressiveFantasyPlayerPoolPage(
-        loadPlan.playerIds,
-        progressiveCursor,
-        "BASE",
-        loadPlan.priorityPlayers
-      );
       const basePlayers = await loadFantasySquadPlayerPoolBaseBatch(
         prisma,
         plannerLeague,
@@ -188,12 +197,6 @@ export const GET = withApiHandler(async (request: Request) => {
       };
       batchHeader = "progressive-base-v2";
     } else {
-      const idPage = progressiveFantasyPlayerPoolPage(
-        loadPlan.playerIds,
-        progressiveCursor,
-        "DETAILS",
-        loadPlan.priorityPlayers
-      );
       const canUseSnapshot = await userCanUseCurrentXiFantasyPlayerPoolSnapshot(
         prisma,
         auth.user.id,
@@ -202,11 +205,14 @@ export const GET = withApiHandler(async (request: Request) => {
       const snapshotPage = canUseSnapshot
         ? await loadFantasyPlayerPoolSnapshotPlayers(prisma, {
             contestId: contest.id,
-            playerIds: idPage.players,
+            playerIds: progressive ? idPage.players.filter(id => !placeholderIds.has(id)) : expectedRoster,
+            expectedRoster,
+            fullRead: progressive ? undefined : { scheduleRevision: contest.scheduleRevision },
             snapshotId: requestedSnapshotId
           })
         : null;
-      if (requestedSnapshotId && canUseSnapshot && !snapshotPage?.snapshot) {
+      rosterMismatch = !!(snapshotPage && "mismatch" in snapshotPage && snapshotPage.mismatch);
+      if (progressive && requestedSnapshotId && !snapshotPage?.snapshot) {
         return jsonError("SNAPSHOT_EXPIRED", "The requested player-pool snapshot is no longer available.", 409);
       }
       if (snapshotPage?.snapshot) {
@@ -219,18 +225,23 @@ export const GET = withApiHandler(async (request: Request) => {
           snapshotPage.players,
           squadFoontasyRound(plannerLeague, contest.rules, metadata?.rounds[0]?.id)
         );
-        const requestedIds = new Set(idPage.players);
-        responsePayload = {
-          players: orderProgressiveFantasyPlayerPool(
-            mergeFantasyPlannerPlayerPools(
-              currentPlayers,
-              placeholderPlayers.filter((player) => requestedIds.has(player.playerId))
+        if (!progressive) {
+          responsePayload = { players: mergeFantasyPlannerPlayerPools(currentPlayers, placeholderPlayers), pageInfo: null };
+          batchHeader = "full-snapshot-v1";
+        } else {
+          const requestedIds = new Set(idPage.players);
+          responsePayload = {
+            players: orderProgressiveFantasyPlayerPool(
+              mergeFantasyPlannerPlayerPools(
+                currentPlayers,
+                placeholderPlayers.filter((player) => requestedIds.has(player.playerId))
+              ),
+              idPage.players
             ),
-            idPage.players
-          ),
-          pageInfo: { ...idPage.pageInfo, snapshotId: snapshotPage.snapshot.id }
-        };
-        batchHeader = "progressive-snapshot-details-v3";
+            pageInfo: { ...idPage.pageInfo, snapshotId: snapshotPage.snapshot.id }
+          };
+          batchHeader = "progressive-snapshot-details-v3";
+        }
       } else {
         const players = await loadCachedFantasySquadPlayerPool(
           prisma,
@@ -241,18 +252,24 @@ export const GET = withApiHandler(async (request: Request) => {
           contest.id
         );
         const mergedPlayers = mergeFantasyPlannerPlayerPools(players, placeholderPlayers);
-        const plannedPlayerIds = new Set(loadPlan.playerIds);
-        const orderedPlayers = orderProgressiveFantasyPlayerPool(
-          mergedPlayers.filter((player) => plannedPlayerIds.has(player.playerId)),
-          loadPlan.playerIds
-        );
-        responsePayload = progressiveFantasyPlayerPoolPage(
-          orderedPlayers,
-          progressiveCursor,
-          "DETAILS",
-          Math.min(loadPlan.priorityPlayers, orderedPlayers.length)
-        );
-        batchHeader = "progressive-calculated-details-v3";
+        if (!progressive) {
+          responsePayload = { players: mergedPlayers, pageInfo: null };
+          batchHeader = "full-v1";
+        } else {
+          const plannedPlayerIds = new Set(loadPlan.playerIds);
+          const orderedPlayers = orderProgressiveFantasyPlayerPool(
+            mergedPlayers.filter((player) => plannedPlayerIds.has(player.playerId)),
+            loadPlan.playerIds
+          );
+          responsePayload = progressiveFantasyPlayerPoolPage(
+            orderedPlayers,
+            progressiveCursor,
+            "DETAILS",
+            Math.min(loadPlan.priorityPlayers, orderedPlayers.length),
+            batchSize(orderedPlayers.length)
+          );
+          batchHeader = "progressive-calculated-details-v3";
+        }
       }
     }
   } else {
@@ -270,7 +287,8 @@ export const GET = withApiHandler(async (request: Request) => {
           orderProgressiveFantasyPlayerPool(mergedPlayers, currentSquadPlayerIds),
           progressiveCursor,
           "DETAILS",
-          new Set(currentSquadPlayerIds).size
+          new Set(currentSquadPlayerIds).size,
+          batchSize(mergedPlayers.length)
         )
       : { players: mergedPlayers, pageInfo: null };
   }
@@ -285,7 +303,8 @@ export const GET = withApiHandler(async (request: Request) => {
 
   return NextResponse.json(
     {
-      players: listPlayers,
+      ...(progressive && params.get("layout") === "columns-v1" ? { packed: encodePool(listPlayers) } : { players: listPlayers }),
+      ...(rosterMismatch ? { snapshotStatus: "ROSTER_CHANGED" } : {}),
       ...(fixtureCalendar ? { fixtureCalendar } : {}),
       ...(responsePayload.pageInfo ? { pageInfo: responsePayload.pageInfo } : {})
     },
@@ -294,6 +313,7 @@ export const GET = withApiHandler(async (request: Request) => {
         "Cache-Control": "private, no-store",
         "X-Machete-Player-DTO": "squad-list-v1",
         "X-Machete-Player-Batch": batchHeader,
+        ...(orderRevision && progressive ? { "X-Machete-Order-Revision": orderRevision } : {}),
         "X-Machete-Player-Count": String(listPlayers.length),
         "X-Machete-Order-Cache": formatPlayerPoolCacheMetrics(cacheMetrics.loadOrder),
         "X-Machete-Feature-Cache": formatPlayerPoolCacheMetrics(cacheMetrics.featurePool),
@@ -360,12 +380,18 @@ export const POST = withApiHandler(async (request: Request) => {
   };
   const savePlayerIds = [...new Set([...requestedSelections, ...parsedRoundPlans.flatMap(plan => plan.selections)]
     .map(selection => selection.playerId))];
+  const validationStart = performance.now();
+  let validationPath = provider !== "SPORTS_RU" ? "provider" : savePlayerIds.length > 200 ? "size" : "selected";
   const fullValidation = () => loadFantasySquadPlannerData(prisma, userId, league, squadId, { historySettings, provider });
   const plannerData = provider === "SPORTS_RU" && savePlayerIds.length <= 200
     ? await loadSportsRuFantasySquadPlannerShellData(prisma, userId, league, squadId, {
-        historySettings, savePlayerIds, onMissingSaveMapping: fullValidation
+        historySettings, savePlayerIds, onMissingSaveMapping: () => { validationPath = "missing-mapping"; return fullValidation(); }
       })
     : await fullValidation();
+  if (process.env.NODE_ENV === "production") console.info(JSON.stringify({
+    scope: "squad-validation", path: validationPath, ids: savePlayerIds.length,
+    durationMs: Math.round(performance.now() - validationStart)
+  }));
   if (squadId && plannerData.squad.id !== squadId) {
     return jsonError("NOT_FOUND", "Squad not found for this league and season.", 404);
   }

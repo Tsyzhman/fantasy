@@ -7,14 +7,13 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { SPORTS_RU_MATCH_SOURCE } from "@/core_data/models";
 import { isFantasySquadLeague, macheteLeagueDisplayName } from "@/lib/leagues/display";
 import { createLogger } from "@/lib/logger";
-import { usesPersonalSquadAlt } from "@/lib/scoring/user-preferences";
+import { readSnapshotListPlayers, snapshotMembershipMatches, userCanUseCurrentXiFantasyPlayerPoolSnapshot } from "./squad-snapshot-read";
 import { fantasyPlayerPoolTeamRefreshPlayerIds } from "@/machete/fantasy-player-pool-team-roster";
 import {
   buildFantasyStartingXiState,
   changedFantasyStartingXiTeams
 } from "@/machete/fantasy-player-pool-xi-revision";
 import { defaultFantasyHistorySettings, fantasyHistorySettingsKey } from "@/machete/squad-history";
-import { withoutRetiredFantasyForecasts } from "@/machete/retired-fantasy-forecasts";
 import { parseFantasyFixtureCalendar } from "@/machete/squad-fixture-calendar";
 import { COMPONENT_PROJECTION_VERSION } from "@/machete/squad-projection";
 import {
@@ -318,15 +317,18 @@ export async function latestFantasyPlayerPoolSnapshot(
       status: FANTASY_PLAYER_POOL_SNAPSHOT_STATUS_READY,
       historySettingsKey: fantasyHistorySettingsKey(defaultFantasyHistorySettings)
     },
-    orderBy: [{ calculatedAt: "desc" }, { createdAt: "desc" }]
+    orderBy: [{ calculatedAt: "desc" }, { createdAt: "desc" }, { id: "asc" }]
   });
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 export async function loadFantasyPlayerPoolSnapshotPlayers(
   prisma: PrismaClient,
   input: {
     contestId: string;
     playerIds: readonly string[];
+    expectedRoster?: readonly string[];
+    fullRead?: { scheduleRevision: string | null };
     snapshotId?: string | null;
   }
 ) {
@@ -335,27 +337,20 @@ export async function loadFantasyPlayerPoolSnapshotPlayers(
     variant: FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI,
     snapshotId: input.snapshotId
   });
-  if (!snapshot) return { snapshot: null, players: [] as FantasyPlayerPoolListItem[] };
-  const playerIds = [...new Set(input.playerIds.filter(Boolean))];
-  if (playerIds.length === 0) return { snapshot, players: [] as FantasyPlayerPoolListItem[] };
-  const rows = await prisma.fantasyPlayerPoolSnapshotPlayer.findMany({
-    where: { snapshotId: snapshot.id, playerId: { in: playerIds } },
-    select: { playerId: true, payload: true }
-  });
-  const byPlayerId = new Map<string, FantasyPlayerPoolListItem>();
-  for (const row of rows) {
-    if (!row.payload || typeof row.payload !== "object" || Array.isArray(row.payload)) continue;
-    const payload = row.payload as unknown as FantasyPlayerPoolListItem;
-    if (payload.playerId !== row.playerId) continue;
-    byPlayerId.set(row.playerId, withoutRetiredFantasyForecasts(payload));
+  const missing = { snapshot: null, players: [] as FantasyPlayerPoolListItem[] };
+  if (!snapshot) return missing;
+  if (input.fullRead) {
+    const metadata = parseFantasyPlayerPoolSnapshotMetadata(snapshot.metadata);
+    if (metadata?.providerIdentityVersion !== 1 || metadata.componentProjectionVersion !== COMPONENT_PROJECTION_VERSION ||
+        !snapshotUsesProviderSchedule(metadata, input.fullRead.scheduleRevision) ||
+        !fantasyPlayerPoolSnapshotHasCurrentRotationRisk(snapshot.metadata)) return missing;
   }
-  return {
-    snapshot,
-    players: playerIds.flatMap((playerId) => {
-      const player = byPlayerId.get(playerId);
-      return player ? [player] : [];
-    })
-  };
+  if (input.expectedRoster && !await snapshotMembershipMatches(prisma, snapshot, input.expectedRoster)) {
+    return { ...missing, mismatch: true };
+  }
+  const players = await readSnapshotListPlayers(prisma, snapshot.id, input.playerIds);
+  if (input.expectedRoster && players.length !== input.playerIds.length) return { ...missing, mismatch: true };
+  return { snapshot, players };
 }
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
@@ -383,25 +378,7 @@ export async function loadSnapshotProjectionDetails(
   return fantasyPlayerProjectionDetails(details as unknown as FantasyPlayerProjectionDetails);
 }
 
-export async function userCanUseCurrentXiFantasyPlayerPoolSnapshot(
-  prisma: PrismaClient,
-  userId: string,
-  historySettingsKey: string
-) {
-  if (historySettingsKey !== fantasyHistorySettingsKey(defaultFantasyHistorySettings)) return false;
-  const preference = await prisma.userScoringPreference.findUnique({
-    where: { userId_modelSource: { userId, modelSource: "MACHETE" } },
-    select: {
-      alternativeFormulaEnabled: true,
-      alternativeFormulaGk: true,
-      alternativeFormulaDef: true,
-      alternativeFormulaMid: true,
-      alternativeFormulaFwd: true,
-      alternativeProjectionFormulaConfig: true
-    }
-  });
-  return !usesPersonalSquadAlt(preference);
-}
+export { userCanUseCurrentXiFantasyPlayerPoolSnapshot };
 
 export async function loadFantasyStartingXiRevision(
   prisma: Pick<Prisma.TransactionClient, "teamPlayerSeason">,

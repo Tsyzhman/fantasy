@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   orderProgressiveFantasyPlayerPool,
+  parsePlayerPoolPageInfo,
   parseProgressiveFantasyPlayerPoolCursor,
   parseProgressiveFantasyPlayerPoolStage,
   progressiveFantasyPlayerPoolBatchSize,
@@ -63,6 +64,39 @@ test("progressive batch size is ten percent of the current league pool", () => {
   assert.equal(progressiveFantasyPlayerPoolBatchSize(661), 67);
   assert.equal(progressiveFantasyPlayerPoolBatchSize(10), 1);
   assert.equal(progressiveFantasyPlayerPoolBatchSize(0), 1);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("adaptive pages keep priority, full order, exact coverage and a bounded response at both stages", () => {
+  for (const n of [0, 1, 4, 10, 47, 502, 527, 533, 565, 612, 634, 636, 677, 736, 801, 1138, 1177, 5000]) {
+    const pool = Array.from({ length: n }, (_, i) => String(i));
+    for (const stage of ["BASE", "DETAILS"] as const) {
+      let cursor = 0;
+      const received: string[] = [];
+      const sizes: number[] = [];
+      for (;;) {
+        const size = progressiveFantasyPlayerPoolBatchSize(n, cursor, true);
+        assert.ok(size <= 240);
+        if (!cursor) assert.equal(size, Math.min(240, progressiveFantasyPlayerPoolBatchSize(n)));
+        const page = progressiveFantasyPlayerPoolPage(pool, cursor, stage, Math.min(n, 15), size);
+        const info = { ...page.pageInfo, snapshotId: stage === "DETAILS" ? "pinned" : null };
+        assert.deepEqual(parsePlayerPoolPageInfo(info), info);
+        assert.equal(parsePlayerPoolPageInfo({ ...info, complete: !info.complete }), null);
+        assert.equal(parsePlayerPoolPageInfo({ ...info, snapshotId: "x".repeat(129) }), null);
+        sizes.push(page.players.length);
+        received.push(...page.players);
+        if (page.pageInfo.nextStage !== stage) {
+          assert.equal(page.pageInfo.complete, stage === "DETAILS");
+          assert.equal(page.pageInfo.nextCursor, stage === "BASE" ? "0" : null);
+          break;
+        }
+        assert.ok(Number(page.pageInfo.nextCursor) > cursor);
+        cursor = Number(page.pageInfo.nextCursor);
+      }
+      assert.deepEqual(received, pool);
+      if (n === 801) assert.deepEqual(sizes, [81, 240, 240, 240]);
+    }
+  }
 });
 
 test("progressive cursor parser rejects malformed and unsafe offsets", () => {

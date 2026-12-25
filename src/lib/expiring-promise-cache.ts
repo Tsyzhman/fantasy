@@ -1,3 +1,4 @@
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 type CacheEntry<Value> = {
   expiresAt: number;
   timer?: ReturnType<typeof setTimeout>;
@@ -5,7 +6,10 @@ type CacheEntry<Value> = {
   bytes: number;
 };
 
+type CacheName = "loadOrder" | "featurePool" | "scoringOverlay" | "snapshotMembership" | "ownership" | "lineup" | "startHistory";
+
 export type ExpiringPromiseCacheOptions<Value> = {
+  name?: CacheName;
   maxEntries?: number;
   maxBytes?: number;
   cacheNull?: boolean;
@@ -25,7 +29,23 @@ export type ExpiringPromiseCacheMetrics = {
   rejections: number;
 };
 
+// Routes and instrumentation can live in separate bundles. Register only fixed
+// module labels, never request keys, and let discarded instances be collected.
+type CacheReader = { getMetrics(): ExpiringPromiseCacheMetrics };
+const shared = globalThis as typeof globalThis & { __poolCaches?: Map<CacheName, WeakRef<CacheReader>> };
+const namedCaches = shared.__poolCaches ??= new Map<CacheName, WeakRef<CacheReader>>();
+export function snapshotCacheMetrics() {
+  const metrics: Partial<Record<CacheName, ExpiringPromiseCacheMetrics>> = {};
+  for (const [name, ref] of namedCaches) {
+    const cache = ref.deref();
+    if (cache) metrics[name] = cache.getMetrics();
+    else namedCaches.delete(name);
+  }
+  return metrics;
+}
+
 export class ExpiringPromiseCache<Key, Value> {
+  private readonly loading = new Map<Key, CacheEntry<Value>>();
   private readonly entries = new Map<Key, CacheEntry<Value>>();
   private readonly maxEntries: number;
   private readonly maxBytes: number;
@@ -55,6 +75,7 @@ export class ExpiringPromiseCache<Key, Value> {
     if (!(this.maxBytes > 0) || Number.isNaN(this.maxBytes)) {
       throw new Error("ExpiringPromiseCache maxBytes must be positive.");
     }
+    if (options.name) namedCaches.set(options.name, new WeakRef(this));
   }
 
   getOrCreate(key: Key, ttlMs: number, loader: () => Promise<Value>, clock?: number) {
@@ -63,10 +84,10 @@ export class ExpiringPromiseCache<Key, Value> {
       throw new Error("ExpiringPromiseCache ttlMs must be a non-negative finite number.");
     }
 
-    const existing = this.entries.get(key);
+    const existing = this.entries.get(key) ?? this.loading.get(key);
     if (existing && existing.expiresAt > now) {
       this.hits += 1;
-      this.touch(key, existing);
+      if (this.entries.has(key)) this.touch(key, existing);
       return existing.promise;
     }
     if (existing) this.deleteEntry(key, "expired");
@@ -83,15 +104,23 @@ export class ExpiringPromiseCache<Key, Value> {
           this.builds += 1;
           this.buildMs = elapsed;
           this.totalBuildMs += elapsed;
-          if (this.entries.get(key) === entry) {
+          if (this.loading.get(key) === entry) {
             // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
             // Share in-flight reads even when an empty result needs a retry.
             if (value === null && !this.cacheNull) {
               if (entry.timer) clearTimeout(entry.timer);
-              this.entries.delete(key);
+              this.loading.delete(key);
               return value;
             }
             const bytes = this.estimatedValueBytes(value);
+            // Return the result to all current readers, but don't displace useful
+            // entries for a result that cannot fit in this cache on its own.
+            if (bytes === null || bytes > this.maxBytes) {
+              this.deleteEntry(key, "evicted");
+              return value;
+            }
+            this.loading.delete(key);
+            this.entries.set(key, entry);
             entry.bytes = bytes;
             this.totalBytes += bytes;
             this.trimToLimits();
@@ -100,26 +129,33 @@ export class ExpiringPromiseCache<Key, Value> {
         },
         (error: unknown) => {
           this.rejections += 1;
-          if (this.entries.get(key) === entry) this.deleteEntry(key, "rejected");
+          if (this.loading.get(key) === entry) this.deleteEntry(key, "rejected");
           throw error;
         }
       );
     entry = { expiresAt: now + ttlMs, promise, bytes: 0 };
-    this.entries.set(key, entry);
+    // Bound outstanding loaders separately so a rejected or oversized result
+    // cannot evict the last usable entry before its size is known.
+    this.loading.set(key, entry);
+    if (this.loading.size > this.maxEntries) {
+      const oldest = this.loading.keys().next();
+      if (!oldest.done) this.deleteEntry(oldest.value, "evicted");
+    }
     // Cold keys should release resolved pools even when nobody reads again.
     // Synthetic clocks are advanced explicitly by the caller.
     if (clock === undefined && ttlMs <= 2_147_483_647) {
       entry.timer = setTimeout(() => {
-        if (this.entries.get(key) === entry) this.deleteEntry(key, "expired");
+        if ((this.loading.get(key) ?? this.entries.get(key)) === entry) this.deleteEntry(key, "expired");
       }, ttlMs);
       entry.timer.unref?.();
     }
-    this.trimToLimits();
     return promise;
   }
 
   clear() {
     for (const entry of this.entries.values()) if (entry.timer) clearTimeout(entry.timer);
+    for (const entry of this.loading.values()) if (entry.timer) clearTimeout(entry.timer);
+    this.loading.clear();
     this.entries.clear();
     this.totalBytes = 0;
   }
@@ -149,12 +185,13 @@ export class ExpiringPromiseCache<Key, Value> {
   }
 
   private estimatedValueBytes(value: Value) {
-    if (!this.estimateBytes) return 0;
+    const unknownSize = Number.isFinite(this.maxBytes) ? null : 0;
+    if (!this.estimateBytes) return unknownSize;
     try {
       const bytes = this.estimateBytes(value);
-      return Number.isFinite(bytes) && bytes > 0 ? Math.ceil(bytes) : 0;
+      return Number.isFinite(bytes) && bytes >= 0 ? Math.ceil(bytes) : unknownSize;
     } catch {
-      return 0;
+      return unknownSize;
     }
   }
 
@@ -164,14 +201,18 @@ export class ExpiringPromiseCache<Key, Value> {
   }
 
   private prune(now: number) {
+    for (const [key, entry] of this.loading) {
+      if (entry.expiresAt <= now) this.deleteEntry(key, "expired");
+    }
     for (const [key, entry] of this.entries) {
       if (entry.expiresAt <= now) this.deleteEntry(key, "expired");
     }
   }
 
   private deleteEntry(key: Key, reason: "expired" | "evicted" | "rejected") {
-    const entry = this.entries.get(key);
+    const entry = this.entries.get(key) ?? this.loading.get(key);
     if (!entry) return;
+    this.loading.delete(key);
     if (entry.timer) clearTimeout(entry.timer);
     this.entries.delete(key);
     this.totalBytes = Math.max(0, this.totalBytes - entry.bytes);
@@ -181,9 +222,9 @@ export class ExpiringPromiseCache<Key, Value> {
 
   private trimToLimits() {
     while (this.entries.size > this.maxEntries || this.totalBytes > this.maxBytes) {
-      const oldestKey = this.entries.keys().next().value as Key | undefined;
-      if (oldestKey === undefined) return;
-      this.deleteEntry(oldestKey, "evicted");
+      const oldest = this.entries.keys().next();
+      if (oldest.done) return;
+      this.deleteEntry(oldest.value, "evicted");
     }
   }
 }

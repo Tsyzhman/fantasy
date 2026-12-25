@@ -827,8 +827,6 @@ export function playerAverageForecastTitle(
   alternativeForecast: number | null,
   horizon: number
 ) {
-  const base = formatScore(primaryForecast);
-  const alternative = formatScore(alternativeForecast);
   const lines = [
     localizedText(language, `Average forecast (${horizon} rounds): ${formatScore(averageForecast)} FP`, `Средний прогноз (${horizon} туров): ${formatScore(averageForecast)} ФО`),
   ];

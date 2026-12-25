@@ -69,6 +69,7 @@ test("saved player filters keep the surviving criteria when retired criteria are
   }), { version: 1, filters: kept });
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#retired-projections */
 test("planner and shared history no longer load adaptation models, features, shots or breakdown caches", () => {
   const planner = ["squad_planner.ts", "squad-team-strength.ts", "squad-projection.ts"]
     .map(file => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
@@ -83,7 +84,9 @@ test("planner and shared history no longer load adaptation models, features, sho
   for (const input of ["xg: true", "goals: true", "matchDate: true", "isHome: true", "opponentTeamId: true"]) {
     assert.ok(teamQuery.includes(input), `FO/ALT team-strength input must remain: ${input}`);
   }
-  assert.match(planner, /withoutRetiredFantasyForecasts\(player\)/, "SSR saved-squad rows also normalize old snapshots");
+  assert.match(planner, /readSnapshotListPlayers\(prisma, snapshot.id, selectedPlayerIds\)/, "SSR uses the same snapshot reader as the API");
+  const reader = readFileSync(new URL("./squad-snapshot-read.ts", import.meta.url), "utf8");
+  assert.match(reader, /withoutRetiredFantasyForecasts\(payload\)/, "both readers normalize old snapshots");
 });
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#retired-projections */

@@ -6,6 +6,7 @@ import type { FantasyPlannerPlayer } from "./squad_logic";
 type OwnershipScope = { contestId: string; leagueId: bigint; season: string; provider: string };
 type TransferOwnership = { current: number | null; historical: number | null };
 const ownershipCache = new ExpiringPromiseCache<string, Map<string, TransferOwnership>>({
+  name: "ownership",
   maxEntries: 16,
   maxBytes: 1024 * 1024,
   estimateBytes: (values) => values.size * 128

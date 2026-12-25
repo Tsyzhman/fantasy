@@ -4,6 +4,7 @@
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type TableHTMLAttributes } from "react";
 
 import { localizedText, useLanguage } from "@/components/localized-option";
+import { compareNaturalText } from "@/lib/format";
 import { compareFantasyPositions, isFantasyPositionSortKey } from "@/lib/players/fantasy-position-order";
 
 export type SortDirection = "asc" | "desc";
@@ -291,7 +292,7 @@ export function compareSortableValues(left: ComparableValue, right: ComparableVa
   if (isFantasyPositionSortKey(sortKey)) return compareFantasyPositions(left.text, right.text, direction);
   const result = "number" in left && "number" in right
     ? left.number - right.number
-    : left.text.localeCompare(right.text, undefined, { numeric: true, sensitivity: "base" });
+    : compareNaturalText(left.text, right.text);
   return direction === "asc" ? result : -result;
 }
 
