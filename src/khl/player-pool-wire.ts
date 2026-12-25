@@ -1,4 +1,5 @@
 /** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api */
+import { rollingFields, packSelectedWindow, expandWindow, type WindowChanges, type HistoryWindow } from "./player-windows";
 import { playerStatFields, type KhlFixture, type KhlPlayer, type Observation } from "./contracts";
 
 const fields = [...playerStatFields, "price", "providerLock", "injury", "officialFp", "ep", "ixg"] as const;
@@ -8,11 +9,14 @@ type Row = Omit<KhlPlayer, Key | "fixtures"> & {
 } & { fixtures: (KhlFixture | number)[] };
 type Fact = Observation<string | number | boolean>;
 
+type SelectedWindow = { size: HistoryWindow; contestId: string; revision: number };
+
 export interface KhlPool {
   format: "pool-v1";
   facts: Fact[];
   fixtures: KhlFixture[];
   rows: Row[];
+  history?: { size: HistoryWindow; changes: WindowChanges };
 }
 
 // References are local to one response. Unique facts and large explanations
@@ -29,18 +33,21 @@ function dictionary<T>(entries: T[]) {
   };
 }
 
-export function packKhlPool(players: KhlPlayer[]): KhlPool {
+export function packKhlPool(players: KhlPlayer[], window?: SelectedWindow): KhlPool {
   const facts: Fact[] = [], fixtures: KhlFixture[] = [];
   const fact = dictionary(facts), fixture = dictionary(fixtures);
   const rows = players.map(player => {
     const row: Row = { ...player, fixtures: player.fixtures.map(f => f.forecast ? f : fixture(f)) };
+    if (window) for (const key of rollingFields) delete row[key];
     for (const key of fields) {
-      const value = player[key];
-      if (value) Object.assign(row, { [key]: fact(value) });
+      const value = row[key];
+      if (value && typeof value !== "number") Object.assign(row, { [key]: fact(value) });
     }
     return row;
   });
-  return { format: "pool-v1", facts, fixtures, rows };
+  const pool: KhlPool = { format: "pool-v1", facts, fixtures, rows };
+  if (window) pool.history = { size: window.size, changes: packSelectedWindow(players, window.size, window.contestId, window.revision) };
+  return pool;
 }
 
 function resolve<T>(index: T | number, values: T[]): T {
@@ -50,10 +57,10 @@ function resolve<T>(index: T | number, values: T[]): T {
 }
 
 /** Resolved records are read-only, just like planner input from React. */
-export function unpackKhlPool(data: KhlPool, contestId: string): KhlPlayer[] {
+export function unpackKhlPool(data: KhlPool, contestId: string, expected?: Pick<SelectedWindow, "size" | "revision">): KhlPlayer[] {
   if (data.format !== "pool-v1" || data.rows.length > 1000) throw new Error("KHL_POOL_INVALID");
   const seen = new Set<string>();
-  return data.rows.map(row => {
+  const players = data.rows.map(row => {
     if (row.contestId !== contestId || !row.id || seen.has(row.id)) throw new Error("KHL_POOL_SCOPE_INVALID");
     seen.add(row.id);
     const player = { ...row, fixtures: row.fixtures.map(f => resolve(f, data.fixtures)) };
@@ -63,6 +70,10 @@ export function unpackKhlPool(data: KhlPool, contestId: string): KhlPlayer[] {
     }
     return player as KhlPlayer;
   });
+  const history = data.history;
+  if (!history) return players;
+  if (expected && expected.size !== history.size) throw Error("KHL_WINDOW_INVALID");
+  return expandWindow(players, history.size, history.changes, contestId, expected?.revision ?? history.changes.revision);
 }
 
 // Initial HTML embeds a JSON string inside the React payload. Store column

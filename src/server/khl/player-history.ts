@@ -55,14 +55,30 @@ const statColumns = Prisma.sql`
 
 /** @spec spec://modules/khl/INFRA-002-khl-storage-and-api#protocol-aggregates */
 export async function recentPlayedStats(db: Prisma.TransactionClient, scope: Scope, window: 5 | 10 | 20) {
-  const rows = await db.$queryRaw<(PlayedStat & { n: bigint })[]>`
-    SELECT ${statColumns}, s."observedAt", s.sources, ranked.n
+  // Match plus the full field map is the grouping key. Keep the row number
+  // from the narrow ranking query, irrespective of how PostgreSQL groups it.
+  type Fact = Omit<PlayedStat, "sources" | "observedAt"> & { observedAt: string | null; n: number };
+  const batches = await db.$queryRaw<{ sources: PlayedStat["sources"]; facts: Fact[] }[]>`
+    SELECT s.sources, json_agg(fact) AS facts
     FROM (${recentStatIds(scope, false)}) ranked
     JOIN khl_player_match_stats s ON s.id = ranked.id
-    WHERE ranked.n <= ${window}`;
-  // Sorting each tiny window here avoids a second database sort over wide JSON.
-  const groups = groupHistory(rows, row => row.playerId);
-  for (const group of groups.values()) group.sort((a, b) => Number(a.n - b.n));
+    CROSS JOIN LATERAL (
+      SELECT ${statColumns}, s."observedAt" AT TIME ZONE 'UTC' AS "observedAt", ranked.n
+    ) fact
+    WHERE ranked.n <= ${window}
+    GROUP BY s."matchId", s.sources`;
+  // Every game retains its own source field map, even across mid-game corrections.
+  const groups = new Map<string, PlayedStat[]>();
+  for (const { sources, facts } of batches) {
+    for (const { n, observedAt, ...stats } of facts) {
+      let games = groups.get(stats.playerId);
+      if (!games) {
+        games = [];
+        groups.set(stats.playerId, games);
+      }
+      games[n - 1] = { ...stats, observedAt: observedAt === null ? null : new Date(observedAt), sources };
+    }
+  }
   return groups;
 }
 

@@ -21,6 +21,7 @@ async function readPool(contestId: string, size: HistoryWindow, signal: AbortSig
     } else {
       params.set("layout", "pool-v1");
       params.set("explain", "on-open");
+      params.set("averages", "columns-v1");
       if (size !== 10) params.set("windows", "all");
     }
     const response = await fetch(`/api/machete/khl/players?${params}`, { signal, cache: "no-store" });
@@ -29,7 +30,10 @@ async function readPool(contestId: string, size: HistoryWindow, signal: AbortSig
     if (!response.ok) throw Error(result.error?.message ?? "Ошибка загрузки игроков");
     const { data } = result;
     if (revision !== null && revision !== data.poolRevision) throw Error("Каталог изменился во время загрузки. Повторите выбор окна.");
-    if (data.packed) return { players: unpackKhlPool(data.packed, contestId), revision: data.poolRevision, changes: data.changes };
+    if (data.packed) {
+      const expected = { size, revision: data.poolRevision };
+      return { players: unpackKhlPool(data.packed, contestId, expected), revision: data.poolRevision, changes: data.changes };
+    }
     revision = data.poolRevision;
     players.push(...data.players);
     cursor = data.nextCursor;

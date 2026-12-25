@@ -115,6 +115,12 @@ Season totals and column names are compacted only in the initial document. A car
 `archive=previous` with its existing history request. Selecting a different period or a longer horizon
 loads missing details before displaying the new period.
 
+With `averages=columns-v1`, the planner can also read the selected window from observation columns
+in the same response. Each cell retains its own source, coverage, observation time and quality.
+An absent optional field stays absent. A statistic with no known observations, including blocked shots,
+uses an unknown value and its coverage. Reject a mismatched window, player order, contest or revision.
+Readers still accept an inline response from a draining server.
+
 `windows=all` on a planner pool returns changes for both other windows, including observation quality,
 coverage and provenance. All windows use the same transaction. The client verifies contest, revision,
 row identity and order. Within one mounted view it may reuse that read for up to 30 seconds when switching.

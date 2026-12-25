@@ -37,7 +37,8 @@ test("KHL filters availability before ranking, separates played and model window
     await tx.khlMatch.createMany({ data: matches });
     await tx.khlPlayerMatchStat.createMany({ data: playerIds.flatMap(playerId => matches.map((m, i) => ({
       playerId, matchId: m.id, goals: i, availableAt: i === 0 ? later : now,
-      participationStatus: i === 2 ? "DNP" : "PLAYED", sources: {}
+      participationStatus: i === 2 ? "DNP" : "PLAYED", observedAt: i === 3 ? null : now,
+      sources: { goals: i === 3 ? playerId : "shared" }
     }))) });
     await tx.khlOfficialFantasyScore.createMany({ data: fantasyIds.flatMap((fantasyPlayerId, index) =>
       matches.slice(3).map((m, i) => ({
@@ -50,6 +51,10 @@ test("KHL filters availability before ranking, separates played and model window
     const model = await forecastHistory(tx, scope, contest.id);
     for (const [i, id] of playerIds.entries()) {
       assert.deepEqual(recent.get(id)?.map(s => s.goals), [3, 4, 5, 6, 7]);
+      assert.deepEqual(recent.get(id)?.[0].sources, { goals: id });
+      assert.equal(recent.get(id)?.[0].observedAt, null);
+      assert.deepEqual(recent.get(id)?.[1].sources, { goals: "shared" });
+      assert.deepEqual(recent.get(id)?.[1].observedAt, now);
       assert.deepEqual(scores.get(fantasyIds[i])?.map(s => s.points), [0, 2, 3, 4, 5].map(n => n + 100 * i));
       assert.deepEqual(model.get(id)?.map(s => s.goals), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       assert.deepEqual(model.get(id)?.slice(0, 4).map(s => s.points), [null, 100 * i, null, 100 * i + 2]);

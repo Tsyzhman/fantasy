@@ -52,7 +52,8 @@ async function readPlayers(params: URLSearchParams, contestId: string, signal: A
   signal.throwIfAborted();
   // Release the database connection before encoding the pool.
   const data = pool ? {
-    packed: packKhlPool(players),
+    packed: packKhlPool(players, params.get("averages") === "columns-v1"
+      ? { size: historyWindow, contestId, revision: contest.revision } : undefined),
     changes: alternate && packWindowChanges(players, historyWindow, alternate, contestId, contest.revision)
   } : { players };
   return response(envelope(contest, { ...data, nextCursor, poolRevision: contest.revision }));

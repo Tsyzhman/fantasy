@@ -73,3 +73,20 @@ test("initial markup is lossless with mixed seasons, zeros, unknown totals and o
   data.rows.rows[0].pop();
   assert.throws(() => parseInitialPool(JSON.stringify(data), "c"), /COLUMNS/);
 });
+
+// @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api
+test("selected-window columns preserve optional values, source order and zeroes across JSON", () => {
+  for (const size of [5, 10, 20] as const) {
+    const observation = { value: 0, quality: "FACT" as const, source: "first,second",
+      knownGames: 2, totalGames: 4, asOf: "2026-03-15T12:34:56.789Z" };
+    const players = [base, { ...base, id: "p2", goals: observation, blockedShots: { ...empty, knownGames: 0, totalGames: 4 } }];
+    const scope = { contestId: "c", size, revision: 5 };
+    const packed = JSON.parse(JSON.stringify(packKhlPool(players, scope)));
+    assert.deepEqual(unpackKhlPool(packed, "c", scope), players);
+    assert.deepEqual(unpackKhlPool(packKhlPool(players), "c", scope), players);
+    assert.throws(() => unpackKhlPool(packed, "c", { ...scope, revision: 6 }), /KHL_WINDOW/);
+    assert.throws(() => unpackKhlPool(packed, "c", { ...scope, size: size === 5 ? 10 : 5 }), /KHL_WINDOW/);
+    packed.history.changes.ids.reverse();
+    assert.throws(() => unpackKhlPool(packed, "c", scope), /KHL_WINDOW/);
+  }
+});
