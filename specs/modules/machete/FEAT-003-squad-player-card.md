@@ -50,7 +50,7 @@ FO1/FO3, FFO, ALT1/ALT3, captain's multiplier, sources and detailed tips are sav
 <a name="errors"></a>
 
 ## Errors and validation {#errors}
-A missing or unloaded photo is replaced with an initial without shifting the grid. The portrait uses an existing URL and lazy loading. The card does not create a new cache, timer, global listener, or portal.
+A missing or unloaded photo is replaced with an initial without shifting the grid. A photo source denial returns 403 with no HTTP storage and pauses upstream retries for this player for 60 seconds (up to 256 IDs). A local file still takes priority. Only confirmed missing photos use the 15-second negative cache. The portrait uses an existing URL and lazy loading. The card does not create a new cache, timer, global listener, or portal.
 
 <a name="traceability"></a>
 

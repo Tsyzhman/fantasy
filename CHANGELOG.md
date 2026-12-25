@@ -2,6 +2,9 @@
 
 ## 0.4.49 - 2026-12-25
 
+- Respect photo source denials with a bounded per-player cooldown while keeping local photos and fallback initials available.
+- Read the first KHL view in a single database snapshot. Keep the table tooltip and fetch full forecast arithmetic for the selected projection on demand.
+- Separate football roster positions, squad writes and round rollover from the planner. Check both the winter break and fresh odds in the browser.
 - Verify both KHL player response formats in browser checks. Select Russian for localized checks and refresh explicitly after switching to a fresh tab.
 
 ## 0.4.48 - 2026-12-25

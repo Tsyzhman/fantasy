@@ -2,7 +2,7 @@
 import { loadPhotoOnce, PhotoQueueBusy, PhotoUnavailable } from "@/machete/player-photo-requests";
 import { prisma } from "@/lib/db";
 import { fantasySquadLeagueFotMobIds } from "@/lib/leagues/display";
-import { cacheFotMobPlayerPhoto, isFotMobPlayerId, readCachedPlayerPhoto } from "@/machete/player-photo-cache";
+import { cacheFotMobPlayerPhoto, PhotoSourceDenied, isFotMobPlayerId, readCachedPlayerPhoto } from "@/machete/player-photo-cache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,6 +38,9 @@ export async function GET(_request: Request, context: { params: Promise<{ player
       }
     });
   } catch (error) {
+    if (error instanceof PhotoSourceDenied) {
+      return new Response(null, { status: 403, headers: { "Cache-Control": "no-store", "X-Photo-Status": "source-denied" } });
+    }
     if (error instanceof PhotoUnavailable) {
       return new Response(null, { status: 404, headers: { "Cache-Control": "public, max-age=15" } });
     }

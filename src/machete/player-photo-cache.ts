@@ -9,6 +9,12 @@ import { localUploadRoot } from "@/lib/storage/local";
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const maximumPhotoBytes = 2 * 1024 * 1024;
 
+// This cooldown applies only to the upstream request. A newly cached local
+// image remains available during the cooldown.
+export class PhotoSourceDenied extends Error {}
+const deniedUntil = new Map<string, number>();
+const deniedCooldownMs = 60_000;
+
 export function isFotMobPlayerId(value: string) {
   return /^\d{1,20}$/.test(value);
 }
@@ -51,6 +57,11 @@ export async function readCachedPlayerPhoto(playerId: string) {
 }
 
 export async function cacheFotMobPlayerPhoto(playerId: string, sourceUrl = fotMobPlayerPhotoSourceUrl(playerId)) {
+  const retryAt = deniedUntil.get(playerId);
+  if (retryAt !== undefined) {
+    if (retryAt > Date.now()) throw new PhotoSourceDenied();
+    deniedUntil.delete(playerId);
+  }
   const response = await fetch(sourceUrl, {
     headers: {
       Accept: "image/png,image/*;q=0.8",
@@ -58,6 +69,12 @@ export async function cacheFotMobPlayerPhoto(playerId: string, sourceUrl = fotMo
     },
     signal: AbortSignal.timeout(15_000)
   });
+  if (response.status === 403) {
+    await response.body?.cancel().catch(() => undefined);
+    if (deniedUntil.size >= 256) deniedUntil.delete(deniedUntil.keys().next().value!);
+    deniedUntil.set(playerId, Date.now() + deniedCooldownMs);
+    throw new PhotoSourceDenied();
+  }
   if (response.status === 404 || response.status === 410) throw new PhotoUnavailable();
   if (!response.ok) throw new Error(`FotMob photo ${playerId}: ${response.status} ${response.statusText}`);
 
