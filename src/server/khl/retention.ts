@@ -1,20 +1,32 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */
-import { gzipSync } from "node:zlib";
+import { gzip } from "node:zlib";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+const compress = promisify(gzip);
+
+/** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */
 export async function storeKhlRaw(db: PrismaClient, input: { provider: string; scope: string; parserVersion: string; raw: Buffer; now: Date }) {
   if (input.raw.byteLength > 20 * 1024 * 1024) throw new Error("PAYLOAD_TOO_LARGE");
-  const compressed = gzipSync(input.raw);
   const contentHash = createHash("sha256").update(input.raw).digest("hex");
+  const lookup = {
+    where: { provider: input.provider, scope: input.scope, contentHash, expiresAt: { gt: input.now } },
+    select: { id: true }
+  };
+  // No compression, blob transfer or writer lock for a live replay.
+  const cached = await db.khlRawPayload.findFirst(lookup);
+  if (cached) return cached.id;
+  const compressed = await compress(input.raw);
   return db.$transaction(async tx => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(74832192)::text`;
-    const existing = await tx.khlRawPayload.findFirst({ where: { provider: input.provider, scope: input.scope, contentHash, expiresAt: { gt: input.now } } });
+    // A concurrent miss may have inserted the identical content during gzip.
+    const existing = await tx.khlRawPayload.findFirst(lookup);
     if (existing) return existing.id;
     // The unique content key may refer to an expired copy.
     await tx.khlRawPayload.deleteMany({ where: { provider: input.provider, scope: input.scope, contentHash, expiresAt: { lte: input.now } } });
     const bytes = await tx.$queryRaw<{ bytes: bigint }[]>`SELECT COALESCE(SUM(octet_length(compressed)),0)::bigint AS bytes FROM khl_raw_payloads WHERE "expiresAt" > ${input.now}`;
     if (Number(bytes[0].bytes) + compressed.byteLength > 250 * 1024 * 1024) throw new Error("KHL_RAW_BUDGET_EXCEEDED");
-    return (await tx.khlRawPayload.create({ data: { provider: input.provider, scope: input.scope, parserVersion: input.parserVersion, contentHash, compressed, expiresAt: new Date(input.now.getTime() + 7 * 86400000) } })).id;
+    return (await tx.khlRawPayload.create({ data: { provider: input.provider, scope: input.scope, parserVersion: input.parserVersion, contentHash, compressed, expiresAt: new Date(input.now.getTime() + 7 * 86400000) }, select: { id: true } })).id;
   });
 }
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */

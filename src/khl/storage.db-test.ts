@@ -79,5 +79,10 @@ test("DB-01/02 API-01/02: KHL isolation, transition history, leases and save rac
   await prisma.khlContest.update({ where: { id: contest.id }, data: { revision: { increment: 1 } } });
   await assert.rejects(saveTransferPlan(prisma, user.id, transferSquad.id, contest.id, { quoteHash: staleQuote.quoteHash, expectedVersion: 2 }, "stale"), /Цены или статусы/);
   const rawInput = { provider: "TEST", scope: prefix, parserVersion: "1", raw: Buffer.from("sample"), now: new Date() };
-  assert.equal(await storeKhlRaw(prisma, rawInput), await storeKhlRaw(prisma, rawInput));
+  const ids = await Promise.all(Array.from({ length: 4 }, () => storeKhlRaw(prisma, rawInput)));
+  assert.equal(new Set(ids).size, 1);
+  assert.equal(await storeKhlRaw(prisma, rawInput), ids[0]);
+  const next = await storeKhlRaw(prisma, { ...rawInput, now: new Date(+rawInput.now + 7 * 86400000) });
+  assert.notEqual(next, ids[0]);
+  assert.equal(await prisma.khlRawPayload.count({ where: { scope: prefix, provider: "TEST" } }), 1);
 });
