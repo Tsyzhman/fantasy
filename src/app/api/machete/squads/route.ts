@@ -317,10 +317,14 @@ export const GET = withApiHandler(async (request: Request) => {
     ? currentPlayers
     : await withSquadTransferOwnership(prisma, { provider, contestId: contest.id, leagueId, season }, currentPlayers);
   const listPlayers = rankedPlayers.map(toFantasyPlayerPoolListItem);
+  const layout = progressive ? params.get("layout") : null;
+  const data = layout === "columns-v1" || layout === "columns-v2"
+    ? { packed: encodePool(listPlayers, layout === "columns-v2") }
+    : { players: listPlayers };
 
   return NextResponse.json(
     {
-      ...(progressive && params.get("layout") === "columns-v1" ? { packed: encodePool(listPlayers) } : { players: listPlayers }),
+      ...data,
       ...(rosterMismatch ? { snapshotStatus: "ROSTER_CHANGED" } : {}),
       ...(fixtureCalendar ? { fixtureCalendar } : {}),
       ...(responsePayload.pageInfo ? { pageInfo: responsePayload.pageInfo } : {})

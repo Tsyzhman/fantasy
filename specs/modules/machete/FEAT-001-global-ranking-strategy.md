@@ -92,6 +92,8 @@ Squad pool metadata records the component projection version. Earlier READY pool
 
 Resolve the current Sports.ru price roster independently of saved squads. A reviewed exclusion takes precedence over a stale foreign key. Use the same ID membership for missing-only checks and incremental refresh eligibility. A full publication retains the prior READY revision on unresolved membership or duplicate IDs. Newly confirmed players may contribute verified price cards with null forecasts until the next calculation. Preserve their saved slots when opening an older snapshot. Calculated fallbacks are scoped to the roster, and changing the price sync or schedule restarts progressive pagination.
 
+For progressive reads, `columns-v2` optionally shares field names of nested metrics and immutable fixture and factor arrays within one page. Decode to the identical ordered player objects. The default list and `columns-v1` formats stay compatible. Reject unknown dictionary references before updating the player pool.
+
 <a name="league-translation"></a>
 
 ### Attacking history across divisions {#league-translation}

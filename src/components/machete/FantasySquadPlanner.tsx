@@ -194,7 +194,7 @@ function playerPoolProgressMessage(progress: PlayerPoolProgress) {
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 async function fetchPlayerPoolPage(batchUrl: URL, signal: AbortSignal) {
-  batchUrl.searchParams.set("layout", "columns-v1");
+  batchUrl.searchParams.set("layout", "columns-v2");
   const response = await fetch(batchUrl, { cache: "no-store", headers: { Accept: "application/json" }, signal });
   const payload = await response.json().catch(() => ({})) as {
     players?: FantasyPlannerPlayer[];
@@ -203,7 +203,10 @@ async function fetchPlayerPoolPage(batchUrl: URL, signal: AbortSignal) {
     error?: { code?: string };
     fixtureCalendar?: unknown;
   };
-  if (payload.packed) payload.players = decodePool(payload.packed);
+  if (payload.packed) {
+    payload.players = decodePool(payload.packed);
+    delete payload.packed;
+  }
   return { response, payload, pageInfo: parsePlayerPoolPageInfo(payload.pageInfo) };
 }
 
