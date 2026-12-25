@@ -12,6 +12,8 @@ import { storeKhlRaw } from './retention';
 import { importProtocolArchive } from './protocol-archive-import';
 import { hockeyTeamLinks } from '@/providers/sports-ru-hockey/teams';
 
+// One pass through a 748-game season per seven successful daily windows.
+export const archiveDailyLimit = 108;
 const week = 7 * 86400000;
 const parserVersion = 'khl-protocol-v2';
 type ArchiveGame = Pick<MobileMatch, "officialMatchId" | "startsAt">;
@@ -105,7 +107,7 @@ export async function refreshOfficialArchive(db: PrismaClient, contestId: string
     });
     const pending = archivePending(ids, new Set(seen.map(r => r.scope.slice(scopePrefix.length))));
     let collected = 0;
-    for (const id of pending.slice(0, 10)) {
+    for (const id of pending.slice(0, cycle.deadline ? archiveDailyLimit : 10)) {
       if (cycle.deadline && Date.now() >= cycle.deadline) break;
       const scope = scopeFor(id);
       const raw = await db.khlRawPayload.findFirst({
@@ -123,6 +125,7 @@ export async function refreshOfficialArchive(db: PrismaClient, contestId: string
       const data = { completedAt: observed, cursor: archiveMatchCursor(id, parsed.rows) };
       await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, ...data }, update: data });
       collected++;
+      if (!raw && cycle.deadline) await new Promise(resolve => setTimeout(resolve, 400));
     }
     if (collected < pending.length) return { remaining: pending.length - collected, imported: collected };
     let newestObservation = 0;

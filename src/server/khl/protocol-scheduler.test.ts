@@ -1,7 +1,7 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#runtime */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { drainProtocolQueue, protocolQueueOrder, isProtocolValidationError, protocolRefreshDue, protocolRefreshPriority } from './protocol-scheduler';
+import { dailyProtocolBatches, drainProtocolQueue, protocolQueueOrder, isProtocolValidationError, protocolRefreshDue, protocolRefreshPriority } from './protocol-scheduler';
 
 test('protocol corrections are incremental and same-hour retries do not redownload settled facts', () => {
   const now = new Date('2026-09-20T12:22:00Z');
@@ -33,7 +33,7 @@ test('new and previously incomplete protocols are retried ahead of stale correct
   assert.ok(protocolRefreshPriority(recent, completed, now) < protocolRefreshPriority(old, completed, now));
 });
 
-test("weekly simulation includes recent corrections and surfaces the backlog when the limit is reached", async () => {
+test("weekly correction budget clears 415 old games even with eight new games per day", async () => {
   for (const daily of [5, 8]) {
     const prior = new Date("2026-10-01");
     const season = Array.from({ length: 415 }, (_, i) => ({ externalId: String(i), match: { startsAt: prior } }));
@@ -45,6 +45,8 @@ test("weekly simulation includes recent corrections and surfaces the backlog whe
       season.push(...newGames);
       const due = protocolQueueOrder(season, "c", now, checked, new Map());
       assert.deepEqual(due.slice(0, daily), newGames);
+      const urgent = due.filter(m => now.getTime() - m.match.startsAt.getTime() < 7 * 86400000).length;
+      const limit = dailyProtocolBatches(urgent, season.length - urgent);
       const current = new Set<string>();
       const result = await drainProtocolQueue({ due, errors: new Map() }, Infinity, async () => {
         for (const { externalId } of due.slice(0, 2)) {
@@ -53,11 +55,11 @@ test("weekly simulation includes recent corrections and surfaces the backlog whe
           current.add(externalId);
         }
         return { status: "DONE" };
-      });
-      assert.ok(current.size <= 80);
+      }, limit);
+      assert.ok(current.size <= 2 * limit);
       remaining = result.remaining;
     }
-    assert.equal(remaining, daily === 5 ? 0 : 79);
+    assert.equal(remaining, 0);
     assert.equal([...checked.values()].filter(date => date === prior).length, remaining);
   }
 });
@@ -70,4 +72,15 @@ test("busy, failed and expired leases do not consume pending matches", async () 
   assert.deepEqual(queue.due, [1, 2, 3]);
   queue.errors.set("1", "PROTOCOL_INVALID");
   await assert.rejects(drainProtocolQueue(queue, Infinity, async () => ({ status: "DONE" })), /DEFERRED:1/);
+});
+
+test("activity cannot lift the daily ceiling or use the reserved time after the deadline", async () => {
+  assert.equal(dailyProtocolBatches(0, 7), 40);
+  assert.equal(dailyProtocolBatches(56, 415), 58);
+  const limit = dailyProtocolBatches(900, 100);
+  assert.equal(limit, 100);
+  const due = Array.from({ length: 270 }, (_, i) => i);
+  const result = await drainProtocolQueue({ due, errors: new Map() }, Infinity, async () => ({ status: "DONE" }), limit);
+  assert.equal(result.remaining, 70);
+  assert.equal(due[0], 200);
 });

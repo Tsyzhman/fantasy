@@ -38,6 +38,12 @@ export function protocolQueueOrder<T extends { externalId: string; match: { star
   });
 }
 
+/** Reserve a seventh of settled fixtures *in addition* to the recent games.
+ * No extra concurrency, no splitting a lease, and no work after the time budget. */
+export function dailyProtocolBatches(urgent: number, settled: number) {
+  return Math.min(100, Math.max(40, Math.ceil((urgent + Math.ceil(settled / 7)) / 2)));
+}
+
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations
  * One daily pass owns this queue. Never keep it between invocations. */
 async function prepareProtocolQueue(db: PrismaClient, contestId: string) {
@@ -58,7 +64,13 @@ async function prepareProtocolQueue(db: PrismaClient, contestId: string) {
     return error ? [[c.scope, error] as const] : [];
   }));
   const due = protocolQueueOrder(matches, contestId, now, seen, errors);
-  const queue = { provider, contestId, due, errors, isolated };
+  const priority = (row: typeof matches[number]) => {
+    const key = contestId + ":" + row.externalId;
+    return protocolRefreshPriority(row.match!.startsAt, seen.get(key), now, errors.has(key));
+  };
+  const urgent = due.filter(m => priority(m) < 4).length;
+  const settled = matches.filter(m => m.match && priority(m) === 4).length;
+  const queue = { provider, contestId, due, errors, isolated, urgent, settled };
   if (!due.length) return queue;
   const data = { capabilities: ["player_match_protocol", "attack_time", "pp_pk_time"], permissionStatus: "PUBLIC_READ", evidence: "User-authorized anonymous public protocol REST reads via curl_cffi; no browser or user session", definitionVersion: "khl-protocol-v2" };
   await db.khlSourceContract.upsert({ where: { provider }, create: { provider, ...data, coverage: {} }, update: data });
@@ -116,17 +128,21 @@ async function runProtocolBatch(db: PrismaClient, queue: ProtocolQueue) {
 export async function refreshDailyProtocols(db: PrismaClient, contestId: string, deadline: number) {
   const queue = await prepareProtocolQueue(db, contestId);
   if ("blocked" in queue) throw new Error(queue.blocked);
-  return drainProtocolQueue(queue, deadline, () => runProtocolBatch(db, queue));
+  const { urgent, settled } = queue;
+  const maxBatches = dailyProtocolBatches(urgent, settled);
+  const result = await drainProtocolQueue(queue, deadline, () => runProtocolBatch(db, queue), maxBatches);
+  return { ...result, urgent, urgentRemaining: Math.max(0, urgent - 2 * result.batches), settled, maxBatches };
 }
 
 export async function drainProtocolQueue<T>(
   queue: { due: T[]; errors: ReadonlyMap<string, string> },
   deadline: number,
-  next: () => Promise<{ status: string; error?: string } | null>
+  next: () => Promise<{ status: string; error?: string } | null>,
+  maxBatches = 40
 ) {
   const { due, errors } = queue;
   let batches = 0;
-  while (due.length && batches < 40 && Date.now() < deadline) {
+  while (due.length && batches < maxBatches && Date.now() < deadline) {
     const result = await next();
     if (!result) return { remaining: due.length, deferred: "LEASE_BUSY", batches };
     if (result.status !== "DONE") throw new Error(result.error ?? result.status);

@@ -55,8 +55,8 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
   });
   await step('KHL Mobile + Sports: текущая история', async () => {
     let last: { remaining?: number; failedProfiles?: number; incompleteProfiles?: number } = {};
-    for (let batch = 0; batch < 20 && Date.now() < historyDeadline; batch++) {
-      const result = await refreshKhlHistory(db, contestId);
+    for (let batch = 0; batch < 50 && Date.now() < historyDeadline; batch++) {
+      const result = await refreshKhlHistory(db, contestId, undefined, historyDeadline);
       if (!result || result.status !== 'DONE') throw new Error(result && 'error' in result ? String(result.error) : `HISTORY_${result?.status ?? 'BUSY'}`);
       const job = await db.khlSyncJob.findUniqueOrThrow({ where: { id: result.id } });
       const cursor = job.cursor as { remaining?: number; failedProfiles?: number; incompleteProfiles?: number };

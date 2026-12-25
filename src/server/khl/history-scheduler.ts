@@ -16,7 +16,7 @@ export function historyProfileRetryState(cursor: { error?: string; quarantined?:
   return completedAt && now.getTime() - completedAt.getTime() < 50 * 60000 ? 'WAIT' : 'DUE';
 }
 
-export async function refreshKhlHistory(db: PrismaClient, contestId: string, refreshSince?: Date) {
+export async function refreshKhlHistory(db: PrismaClient, contestId: string, refreshSince?: Date, deadline = Infinity) {
   const contest = await db.khlContest.findUniqueOrThrow({ where: { id: contestId }, include: { season: true } });
   const job = await enqueueKhl(db, "SPORTS_RU_STATS", contestId, "HISTORY");
   return runNextKhl(db, { "SPORTS_RU_STATS:HISTORY": async (job, signal) => {
@@ -61,6 +61,7 @@ export async function refreshKhlHistory(db: PrismaClient, contestId: string, ref
     });
     let imported = 0, changed = 0, processed = 0;
     for (const player of due.slice(0, 20)) {
+      if (Date.now() >= deadline) break;
       if (signal.aborted) throw new Error("LEASE_LOST");
       processed++;
       try {

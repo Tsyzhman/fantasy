@@ -1,7 +1,7 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { archiveSchedule, cachedSchedule, archiveSweep, archiveCalendarManifest, archivePending, archiveMatchCursor, archiveMatchRows, isArchiveLeagueGame } from './archive-protocol-sync';
+import { archiveDailyLimit, archiveSchedule, cachedSchedule, archiveSweep, archiveCalendarManifest, archivePending, archiveMatchCursor, archiveMatchRows, isArchiveLeagueGame } from './archive-protocol-sync';
 import type { MobileMatch } from '@/providers/khl-mobile/calendar';
 
 test('archived calendar excludes all four All-Star games but keeps league clubs', () => {
@@ -17,8 +17,8 @@ test('archived calendar excludes all four All-Star games but keeps league clubs'
 test("archive checkpoints survive expiry, restart, calendar reordering and reject corrupt rows", () => {
   const ids = Array.from({ length: 748 }, (_, i) => String(i + 1));
   let seen = new Set<string>();
-  for (let day = 0; day < 75; day++) {
-    for (const id of archivePending(ids, seen).slice(0, 10)) seen.add(id);
+  for (let day = 0; day < 7; day++) {
+    for (const id of archivePending(ids, seen).slice(0, archiveDailyLimit)) seen.add(id);
     seen = new Set([...seen]);
     ids.reverse();
   }
