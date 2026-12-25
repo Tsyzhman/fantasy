@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.59 - 2026-12-25
+
+- Check published Sports.ru fixture cards and monthly tables after the daily football run. Review changes, postponed games and unresolved links in admin ingestion. Keep successful observations isolated from match identities and forecasts.
+
 ## 0.4.58 - 2026-12-25
 
 - Defer home and breadcrumb prefetches until the corresponding link receives pointer, keyboard or touch input.

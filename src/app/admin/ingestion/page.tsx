@@ -6,6 +6,7 @@ import { FantasySourceSyncControls } from "@/components/admin/FantasySourceSyncC
 import { I18nText } from "@/components/i18n-text";
 import { IngestionAutoRefresh } from "@/components/admin/IngestionAutoRefresh";
 import { IngestionControls } from "@/components/admin/IngestionControls";
+import { sportsCalendarInbox } from "@/core_data/public-sports-calendar";
 import { getIngestionAdminStatus } from "@/core_data/ingestion-jobs";
 import { requireAdminUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -20,12 +21,14 @@ import {
 export const dynamic = "force-dynamic";
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
-export default async function AdminIngestionPage() {
+export default async function AdminIngestionPage({ searchParams }: { searchParams: Promise<{ schedule?: string }> }) {
   await requireAdminUser();
-  const [status, priceScopes, foontasyScopes] = await Promise.all([
+  const [status, priceScopes, foontasyScopes, reports, { schedule }] = await Promise.all([
     getIngestionAdminStatus(prisma),
     loadSportsRuPriceSyncScopes(prisma),
-    loadFoontasySyncScopes(prisma)
+    loadFoontasySyncScopes(prisma),
+    sportsCalendarInbox(prisma),
+    searchParams
   ]);
   const job = status.active_job ?? status.latest_job;
   const calendar = status.calendar_health;
@@ -147,6 +150,50 @@ export default async function AdminIngestionPage() {
           </div>
         ) : null}
       </section>
+      {reports.length ? (
+        <section id="public-calendar" className="mt-6 ui-card p-5 text-sm">
+          <h2 className="text-lg font-bold text-ink">
+            <I18nText en="Public Sports.ru calendars" ru="Открытые календари Sports.ru" />
+          </h2>
+          <p className="mb-3 text-slate-600">
+            <I18nText en="Published fixtures for review only. Coverage varies by competition. Times are UTC."
+              ru="Матчи для сверки. Охват зависит от турнира. Время указано в UTC. Записи не меняют прогнозы." />
+          </p>
+          <ul className="divide-y divide-slate-200">
+            {reports.map(row => (
+              <li key={row.slug} className="py-2">
+                <a className="font-semibold underline" href={row.url} target="_blank" rel="noreferrer">{row.slug}</a>
+                {" · "}{row.season} · {row.total} <I18nText en="fixtures" ru="матчей" />
+                {" · "}<I18nText en="Last data" ru="Данные от" /> {formatIso(row.success)}
+                {row.stale && <span className="text-amber-800"> · {row.issue === "EMPTY"
+                  ? <I18nText en="No upcoming games on page" ru="На странице нет будущих игр" />
+                  : row.issue === "SEASON" ? <I18nText en="Season mismatch" ru="Другой сезон" />
+                  : <><I18nText en="No fresh data" ru="Нет свежих данных" /> {row.issue}</>}
+                  {" · "}<I18nText en="Checked" ru="Проверено" /> {formatIso(row.checked)}</span>}
+                {row.review.length > 0 && (
+                  <a className="ml-3 underline" href={"?schedule=" + row.league + "#games-" + row.league}>
+                    <I18nText en="Review" ru="Сверить" /> ({row.review.length})
+                  </a>
+                )}
+                {schedule === row.league && (
+                  <ul id={"games-" + row.league} className="mt-2 space-y-1">
+                    {row.review.map((g, index) => (
+                      <li key={index}>
+                        <a className="underline" href={"https://www.sports.ru" + g.path} target="_blank" rel="noreferrer">{g.home} — {g.away}</a>
+                        {" · "}{g.at ?? <I18nText en="Postponed" ru="Перенесён" />}
+                        {g.change === "added" && <> · <I18nText en="Added to page" ru="Появился на странице" /></>}
+                        {g.change === "changed" && <> · <I18nText en="Previous listing" ru="Раньше на странице" /> {g.previousAt ?? "—"}</>}
+                        {g.result === "unlinked" && <> · <I18nText en="Match link unverified" ru="Связь с матчем не подтверждена" /></>}
+                        {g.before && g.result !== "agrees" && <> · <I18nText en="In database" ru="В базе" /> {g.before}</>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </main>
   );
 }

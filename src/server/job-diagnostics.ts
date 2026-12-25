@@ -4,7 +4,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { PrismaClient } from "@prisma/client";
 
 const jobs = [
-  "statistics", "sports-prices", "foontasy", "sportlab", "squads", "trends", "player-history-gaps",
+  "statistics", "public-calendar", "sports-prices", "foontasy", "sportlab", "squads", "trends", "player-history-gaps",
   "model", "pool", "quality", "plans", "ingestion", "football-odds", "khl-odds", "sorare",
   "session-retention", "season-retention", "deadlines", "telegram", "live-discovery", "live-profile",
   "fpl", "lineups", "khl-runner", "franchise-import", "model-child", "pool-child"

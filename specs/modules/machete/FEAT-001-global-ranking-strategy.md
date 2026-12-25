@@ -196,6 +196,22 @@ comparison in admin ingestion and log aggregate counts on daily runs.
 Access challenges stop retries for the affected resource. Preserve archive
 success timestamps and existing rosters on provider failure.
 
+After the scheduled football pipeline, independently observe public Sports.ru
+calendars for enabled current seasons. Use the fixed tournament page and at
+most one linked month for a classic table. Limit each decoded page to 5 MiB,
+space requests by at least two seconds and stop on access refusal, three
+consecutive errors or a 210-second deadline. Allow disabling with
+`SPORTS_RU_PUBLIC_CALENDAR_ENABLED=false`. The process never blocks a
+forecast publication. Keep the last successful compact observations per
+league and season in a separate checkpoint. No raw HTML. Report incomplete,
+empty, failed, stale and wrong-season reads without advancing last success.
+Expose additions, changes, postponements and unlinked observations on the
+admin ingestion page. Require a unique ordered pair and a current verified
+fantasy mapping to compare a classic row. For modern cards also require the
+same Sports.ru fixture ID. Retain date-only precision. Public observations
+cannot create canonical matches, change kickoff times, validate full coverage
+or serve as proof of a player's participation.
+
 For players without any detailed match records, the morning cycle can collect up to ten distinct dated FotMob observations per player, checking at most 48 profiles in sequence across eligible leagues. Recheck after seven days. Only documented appearances and confirmed unused bench places count. A shot reference alone supplies no player statistics. Resolve it against a separate final protocol with the same match, date, sides, player and team. Store only the compact evidence for up to two years of match history. Do not infer starts, minutes or ratings, alter shared rosters or populate synthetic fixtures. A detailed match takes precedence over this fallback. All-player history and the audit use the same path. Competition-specific views keep their selected history scope.
 
 A fresh Sports.ru calendar can confirm a rescheduled fixture while the earlier canonical date remains POSTPONED. Require the exact existing match link with full confidence, both sides, a verified provider round, the same source revision time, a past original date, a future provider kickoff and an unstarted match without a score. A cancelled game without this evidence still blocks verification.

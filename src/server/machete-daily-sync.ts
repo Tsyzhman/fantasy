@@ -105,7 +105,23 @@ export async function runDailyStages(stages: readonly DailyStage[]) {
   return failed;
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 async function runDailyFootball(label: string) {
+  try {
+    await runForecastPipeline(label);
+  } finally {
+    if (process.env.MACHETE_DAILY_SYNC_ENABLED !== "false" && process.env.SPORTS_RU_PUBLIC_CALENDAR_ENABLED !== "false") {
+      await runDailyStages([["public-calendar", async () => {
+        const { refreshSportsCalendars } = await import("@/core_data/public-sports-calendar");
+        const summary = await refreshSportsCalendars(prisma);
+        logger.info("Public Sports.ru calendars checked.", summary);
+        return !summary.circuit;
+      }]]);
+    }
+  }
+}
+
+async function runForecastPipeline(label: string) {
   const env = process.env;
   const stages: DailyStage[] = [["statistics", () => ingestDailyStats(label)]];
   // Never publish prices for an unfinished or failed statistical import.
