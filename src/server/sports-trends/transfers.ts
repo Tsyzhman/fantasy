@@ -179,58 +179,47 @@ export interface TransferTrendsCaptureResult {
   skipped: number;
 }
 
-async function createTransferSnapshot(
+const sectionKeys = ["TRANSFERS_OFFICIAL", "TRANSFERS_GAIN", "TRANSFERS_DROP"] as const;
+
+/** @spec spec://modules/machete/FEAT-006-sports-popularity#data
+ * Insert all available sections together. On retry, only sections won by
+ * this transaction get child rows. RETURNING order is deliberately ignored. */
+export async function persistTransferSections(
   prisma: PrismaClient,
-  input: {
-    contestId: string;
-    season: string;
-    providerRoundId: string | null;
-    roundOrdinal: number | null;
-    category: "BUYS" | "SELLS";
-    metricKind: string;
-    unit: string;
-    sectionKey: string;
-    statusReason: string;
-    observedAt: Date;
-    entries: TransferTrendEntry[];
-  }
-): Promise<number> {
-  await prisma.$transaction(async (tx) => {
-    const snapshot = await tx.sportsTrendSnapshot.create({
-      data: {
-        contestId: input.contestId,
-        season: input.season,
-        providerRoundId: input.providerRoundId,
-        roundOrdinal: input.roundOrdinal,
-        category: input.category,
-        metricKind: input.metricKind,
-        unit: input.unit,
-        populationScope: "ALL_MANAGERS",
-        sectionKey: input.sectionKey,
-        sourceId: null,
-        revision: 1,
-        status: "READY",
-        statusReason: input.statusReason,
-        sourceEntryCount: input.entries.length,
-        observedAt: input.observedAt,
-        sourcePublishedAt: null
-      }
+  scope: {
+    contestId: string; season: string; providerRoundId: string | null;
+    roundOrdinal: number | null; observedAt: Date;
+  },
+  trends: TransferTrends
+) {
+  const suffix = trends.tourLabel ? ` Тур: ${trends.tourLabel}.` : "";
+  const sections = [
+    { sectionKey: sectionKeys[0], category: "BUYS", metricKind: "reported_points", unit: "points", statusReason: OFFICIAL_STATUS_REASON, entries: trends.official },
+    { sectionKey: sectionKeys[1], category: "BUYS", metricKind: "ownership_delta_pp", unit: "pp", statusReason: TRANSFER_STATUS_REASON, entries: trends.gainers },
+    { sectionKey: sectionKeys[2], category: "SELLS", metricKind: "ownership_delta_pp", unit: "pp", statusReason: TRANSFER_STATUS_REASON, entries: trends.losers }
+  ].filter(section => section.entries.length);
+  if (!sections.length) return { snapshots: 0, entries: 0 };
+  return prisma.$transaction(async tx => {
+    const created = await tx.sportsTrendSnapshot.createManyAndReturn({
+      data: sections.map(({ entries, ...section }) => ({
+        ...scope, ...section, statusReason: section.statusReason + suffix,
+        populationScope: "ALL_MANAGERS", revision: 1, status: "READY", sourceEntryCount: entries.length
+      })),
+      skipDuplicates: true,
+      select: { id: true, sectionKey: true }
     });
-    await tx.sportsTrendEntry.createMany({
-      data: input.entries.map((entry) => ({
-        snapshotId: snapshot.id,
-        sourceRank: entry.rank,
-        providerPlayerId: entry.providerPlayerId,
-        playerId: null,
-        sourceName: entry.name,
-        sourceTeam: entry.team,
-        sourcePosition: null,
-        value: entry.value,
-        valueText: entry.valueText
-      }))
+    const ids = new Map(created.map(row => [row.sectionKey, row.id]));
+    const rows = sections.flatMap(section => {
+      const snapshotId = ids.get(section.sectionKey);
+      if (!snapshotId) return [];
+      return section.entries.map(entry => ({
+        snapshotId, sourceRank: entry.rank, providerPlayerId: entry.providerPlayerId,
+        sourceName: entry.name, sourceTeam: entry.team, value: entry.value, valueText: entry.valueText
+      }));
     });
+    if (rows.length) await tx.sportsTrendEntry.createMany({ data: rows });
+    return { snapshots: created.length, entries: rows.length };
   });
-  return input.entries.length;
 }
 
 /**
@@ -250,10 +239,26 @@ export async function captureSportsTransferTrends(
         ? { id: { in: options.contestIds } }
         : { providerRounds: { some: { deadlineAt: { gt: now } } } })
     },
-    select: { id: true, season: true, leagueId: true, rules: true },
+    select: {
+      id: true, season: true, leagueId: true, rules: true,
+      providerRounds: {
+        where: { deadlineAt: { gte: now } },
+        orderBy: [{ deadlineAt: "asc" }, { providerRoundId: "asc" }],
+        take: 1, select: { providerRoundId: true, ordinal: true }
+      }
+    },
     take: options.maxContests ?? SPORTS_TRENDS_MAX_CANDIDATE_CONTESTS
   });
   const result: TransferTrendsCaptureResult = { contests: 0, snapshots: 0, entries: 0, skipped: 0 };
+  if (!contests.length) return result;
+  const seen = await prisma.sportsTrendSnapshot.findMany({
+    where: {
+      contestId: { in: contests.map(c => c.id) }, sectionKey: { in: [...sectionKeys] },
+      observedAt: bucket, populationScope: "ALL_MANAGERS", sourceId: null
+    },
+    select: { contestId: true, sectionKey: true }
+  });
+  const captured = new Set(seen.map(s => s.contestId + ":" + s.sectionKey));
   for (const contest of contests) {
     result.contests += 1;
     const rules = contest.rules && typeof contest.rules === "object" ? (contest.rules as Record<string, unknown>) : {};
@@ -262,24 +267,12 @@ export async function captureSportsTransferTrends(
       result.skipped += 1;
       continue;
     }
-    const round = await prisma.fantasyProviderRound.findFirst({
-      where: { contestId: contest.id, deadlineAt: { gte: now } },
-      orderBy: { deadlineAt: "asc" },
-      select: { providerRoundId: true, ordinal: true }
-    });
-    if (!round) {
+    const round = contest.providerRounds[0];
+    if (!round || captured.has(contest.id + ":TRANSFERS_GAIN")) {
       result.skipped += 1;
       continue;
     }
-    const existing = await prisma.sportsTrendSnapshot.findFirst({
-      where: { contestId: contest.id, sectionKey: "TRANSFERS_GAIN", observedAt: bucket },
-      select: { id: true }
-    });
-    if (existing) {
-      result.skipped += 1;
-      continue;
-    }
-    const squad = await prisma.sportsRuSquadSnapshot.findFirst({
+    const squad = captured.has(contest.id + ":TRANSFERS_OFFICIAL") ? null : await prisma.sportsRuSquadSnapshot.findFirst({
       where: { leagueId: contest.leagueId, season: contest.season, providerSquadId: { not: null } },
       orderBy: { completedAt: "desc" },
       select: { providerSquadId: true }
@@ -299,55 +292,16 @@ export async function captureSportsTransferTrends(
     const roundMatches = trends.tourId != null && trends.tourId === round.providerRoundId;
     const providerRoundId = roundMatches ? round.providerRoundId : null;
     const roundOrdinal = roundMatches ? round.ordinal : null;
-    const tourSuffix = trends.tourLabel ? ` Тур: ${trends.tourLabel}.` : "";
-    const createIfEntries = async (input: Parameters<typeof createTransferSnapshot>[1]) => {
-      if (input.entries.length === 0) return;
-      try {
-        result.entries += await createTransferSnapshot(prisma, input);
-        result.snapshots += 1;
-      } catch {
-        result.skipped += 1;
-      }
-    };
-    await createIfEntries({
-      contestId: contest.id,
-      season: contest.season,
-      providerRoundId,
-      roundOrdinal,
-      category: "BUYS",
-      metricKind: "reported_points",
-      unit: "points",
-      sectionKey: "TRANSFERS_OFFICIAL",
-      statusReason: `${OFFICIAL_STATUS_REASON}${tourSuffix}`,
-      observedAt: bucket,
-      entries: trends.official
-    });
-    await createIfEntries({
-      contestId: contest.id,
-      season: contest.season,
-      providerRoundId,
-      roundOrdinal,
-      category: "BUYS",
-      metricKind: "ownership_delta_pp",
-      unit: "pp",
-      sectionKey: "TRANSFERS_GAIN",
-      statusReason: `${TRANSFER_STATUS_REASON}${tourSuffix}`,
-      observedAt: bucket,
-      entries: trends.gainers
-    });
-    await createIfEntries({
-      contestId: contest.id,
-      season: contest.season,
-      providerRoundId,
-      roundOrdinal,
-      category: "SELLS",
-      metricKind: "ownership_delta_pp",
-      unit: "pp",
-      sectionKey: "TRANSFERS_DROP",
-      statusReason: `${TRANSFER_STATUS_REASON}${tourSuffix}`,
-      observedAt: bucket,
-      entries: trends.losers
-    });
+    try {
+      const persisted = await persistTransferSections(prisma, {
+        contestId: contest.id, season: contest.season, providerRoundId, roundOrdinal, observedAt: bucket
+      }, trends);
+      result.entries += persisted.entries;
+      result.snapshots += persisted.snapshots;
+      if (!persisted.snapshots) result.skipped++;
+    } catch {
+      result.skipped++;
+    }
   }
   return result;
 }
