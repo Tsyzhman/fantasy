@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.62 - 2026-12-26
+
+- Accumulate season xG and xA in a stable match order for full-league and single-team projections. Resolve equal archive timestamps deterministically.
+- Keep FPL deadline reports separate from Sports.ru. Check the linked entry, finalized gameweek, squad ownership and provider prices. Reuse verified FPL picks without changing saved plans or retrying past deliveries.
+- Bound the in-memory franchise forecast history to one decoded round, reuse Foontasy lookups and slice player history by its sorted date index.
+
 ## 0.4.61 - 2026-12-25
 
 - Recheck up to ten older missing football protocols per incremental run. Never rewrite a final from an empty or conflicting response.

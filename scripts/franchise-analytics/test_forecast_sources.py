@@ -35,6 +35,30 @@ class ForecastSourceTests(unittest.TestCase):
         self.assertIsNone(player['foontasyPoints'])
         self.assertEqual(invalid, 2)
 
+    def test_compact_rounds_preserve_nested_values_aliases_and_time_boundaries(self):
+        first = record('b', '2026-10-13T18:45:00Z', '2026-10-13T18:45:00Z', 0)
+        first['players'][0].update(fixtures=[{'name': 'Зенит', 'events': [None, False, 2.5]}])
+        alias = {**first, 'round_key': 'a'}
+        other = record('c', '2026-10-14T18:45:00Z', '2026-10-14T18:44:00Z', 3)
+        other['players'][0].update(forecastCalculatedAt='2026-10-14T18:45:01Z')
+        rows = [first, other, alias, {**other, 'captured_at': '2026-10-14T18:46:00Z'}]
+        fields = [*FIELDS, 'fixtures']
+        reference, expected, rejected = pre_round_snapshots(rows, fields)
+        index, metadata, invalid = pre_round_snapshots(iter(rows), fields, compact=True)
+        self.assertEqual((metadata, invalid), (expected, rejected))
+        self.assertEqual(invalid, 2)
+        self.assertEqual(list(index), list(reference))
+        self.assertEqual(len(index), 2)
+        for key in [*index, *reversed(list(index)), *index]:
+            self.assertEqual(index[key], reference[key])
+        self.assertIsNone(index.get((0, None)))
+        bad = record('x', first['first_kickoff_at'], first['captured_at'], 9)
+        with self.assertRaisesRegex(ValueError, 'Conflicting'):
+            pre_round_snapshots([first, other, bad], fields, compact=True)
+        bad['players'] *= 2
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            pre_round_snapshots([bad], fields, compact=True)
+
     def test_conflicting_aliases_and_duplicate_players_fail(self):
         first = record('a', '2026-10-16T19:00:00', '2026-10-16T18:59:00')
         second = record('b', '2026-10-16T19:00:00', '2026-10-16T18:59:00', 9)

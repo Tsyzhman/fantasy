@@ -33,7 +33,8 @@ export interface DeadlineReportInput {
   deadlineAt: Date | null;
   today: boolean;
   squadSource: {
-    kind: "SPORTS_PUBLISHED" | "SITE_SAVED";
+    kind: "SPORTS_PUBLISHED" | "FPL_PUBLISHED" | "SITE_SAVED";
+    provider?: string;
     tourLabel: string | null;
     note: string | null;
   };
@@ -158,7 +159,11 @@ export function renderDeadlineReport(input: DeadlineReportInput): RenderedDeadli
   const maxLength = input.maxLength ?? TELEGRAM_MESSAGE_LIMIT;
   const maxLineLength = maxLength - header.length - 32;
 
-  if (input.squadSource.kind === "SPORTS_PUBLISHED") {
+  if (input.squadSource.kind === "FPL_PUBLISHED") {
+    sections.push(input.squadSource.tourLabel
+      ? `Состав FPL за тур ${escapeHtml(input.squadSource.tourLabel)}. Более поздние замены могут отсутствовать.`
+      : "Опубликованный состав FPL недоступен.");
+  } else if (input.squadSource.kind === "SPORTS_PUBLISHED") {
     const tourLabel = input.squadSource.tourLabel;
     const sourceLabel = tourLabel
       ? /тур/i.test(tourLabel)
@@ -167,7 +172,7 @@ export function renderDeadlineReport(input: DeadlineReportInput): RenderedDeadli
       : "опубликованный состав";
     sections.push(`Состав Sports: ${sourceLabel}.` + (input.squadSource.note ? ` ${escapeHtml(input.squadSource.note)}` : ""));
   } else {
-    sections.push(`Состав Scout: сохранённый план${input.squadSource.tourLabel ? ` тура ${escapeHtml(input.squadSource.tourLabel)}` : ""}. Не подтверждён Sports.`);
+    sections.push(`Состав Scout: сохранённый план${input.squadSource.tourLabel ? ` тура ${escapeHtml(input.squadSource.tourLabel)}` : ""}. Не подтверждён ${input.squadSource.provider === "FPL" ? "FPL" : "Sports"}.`);
   }
 
   const { starters, bench } = splitFindingsByLineup(input.findings);

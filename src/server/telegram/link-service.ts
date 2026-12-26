@@ -84,6 +84,7 @@ export interface TelegramSubscriptionView {
 
 export interface TelegramContestOption {
   contestId: string;
+  provider: string;
   name: string;
   season: string;
   squads: Array<{ id: string; name: string }>;
@@ -97,7 +98,7 @@ export interface TelegramSubscriptionInput {
   enabled?: boolean;
 }
 
-const SOURCE_PREFERENCES = new Set(["SPORTS_PUBLISHED", "SITE_SAVED"]);
+
 
 /** @spec spec://modules/telegram/INFRA-005-deadline-pipeline#data */
 async function lockTelegramLink(tx: Prisma.TransactionClient, userId: string): Promise<void> {
@@ -133,7 +134,7 @@ export async function loadTelegramOverview(prisma: PrismaClient, userId: string)
     }),
     prisma.userFantasySquad.findMany({
       where: { userId },
-      select: { id: true, name: true, contestId: true, leagueId: true, season: true, contest: { select: { name: true } } },
+      select: { id: true, name: true, contestId: true, leagueId: true, season: true, contest: { select: { name: true, provider: true } } },
       orderBy: [{ leagueId: "asc" }, { season: "asc" }, { name: "asc" }]
     })
   ]);
@@ -143,6 +144,7 @@ export async function loadTelegramOverview(prisma: PrismaClient, userId: string)
     const option = contestOptionsById.get(squad.contestId) ?? {
       contestId: squad.contestId,
       name: squad.contest.name,
+      provider: squad.contest.provider,
       season: squad.season,
       squads: []
     };
@@ -422,7 +424,7 @@ export async function replaceTelegramSubscriptions(
       select: { id: true, leagueId: true, season: true },
       orderBy: { updatedAt: "desc" }
     });
-    const contest = await prisma.fantasyContest.findUnique({ where: { id: contestId }, select: { id: true } });
+    const contest = await prisma.fantasyContest.findUnique({ where: { id: contestId }, select: { id: true, provider: true } });
     if (!contest || squads.length === 0) throw new TelegramLinkError("CONTEST_NOT_AVAILABLE", "Contest is not available for this user.", 404);
     const squadId = subscription.squadId?.trim() || null;
     const selectedSquad = squadId
@@ -431,8 +433,12 @@ export async function replaceTelegramSubscriptions(
         ? squads[0]!
         : null;
     if (!selectedSquad) throw new TelegramLinkError("SQUAD_REQUIRED", "Choose one of your squads for the contest.", 400);
-    const sourcePreference = subscription.sourcePreference ?? "SPORTS_PUBLISHED";
-    if (!SOURCE_PREFERENCES.has(sourcePreference)) throw new TelegramLinkError("BAD_SOURCE_PREFERENCE", "Unknown source preference.", 400);
+    const published = contest.provider === "FPL" ? "FPL_PUBLISHED" : "SPORTS_PUBLISHED";
+    const sourcePreference = subscription.sourcePreference == null || subscription.sourcePreference === "SPORTS_PUBLISHED"
+      ? published : subscription.sourcePreference;
+    if (sourcePreference !== published && sourcePreference !== "SITE_SAVED") {
+      throw new TelegramLinkError("BAD_SOURCE_PREFERENCE", "Source does not match the contest.", 400);
+    }
     normalized.push({
       contestId,
       leagueId: selectedSquad.leagueId,

@@ -64,6 +64,8 @@ Contracts: `spec://modules/machete/FEAT-006-sports-popularity#root`, `spec://mod
 
 `src/components/use-modal-focus.ts` owns shared modal keyboard focus containment, restoration and body scroll lifetime under `spec://common/PROP-002-editorial-sport-design#contracts`. The isolated `e2e/ui-keyboard.config.ts` browser suite exercises real table/planner components without production accounts or database writes.
 
+`src/server/deadline-reports/fpl.ts` resolves the linked FPL entry, verifies the completed gameweek and reads or records public picks for enabled subscriptions. The scheduled job reuses the manual import's read-only membership checks without changing saved plans.
+
 `src/server/deadline-reports/publication.ts` owns transaction fencing before report/outbox publication under `spec://modules/telegram/INFRA-005-deadline-pipeline#recovery`; campaign/version/lease checks precede side effects.
 
 Shared visual system: `src/app/globals.css`, `src/components/app-header.tsx`, `src/components/intent-link.tsx` for home and breadcrumb navigation, theme/density controls and early preferences in `src/app/layout.tsx` follow `spec://common/PROP-002-editorial-sport-design#root`. The module styles in `src/app/franchises/ui.module.css` and `src/components/khl/KhlSquadPlanner.module.css` share its surface, typography and density tokens. The canonical user-supplied instruction is `docs/design/DESIGN.md`.

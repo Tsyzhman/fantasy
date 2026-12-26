@@ -42,8 +42,9 @@ def percentiles(pool,field):
  return out
 def features(cache=None):
  leagues=json.loads((ROOT/'leagues.json').read_text('utf-8'));mapping={(r['league_id'],str(r['provider_player_id'])):r for r in stream('price-mapping') if r['player_id']}
- pts={(r['match_id'],r['player_id']):r['points'] for r in stream('points') if r['ruleset_id']==1}
- relevant={r['player_id'] for r in mapping.values()};hist=collections.defaultdict(list);duplicates=0;seen=set();total=0;used=0;seasons=collections.Counter()
+ relevant={r['player_id'] for r in mapping.values()}
+ pts={(r['match_id'],r['player_id']):r['points'] for r in stream('points') if r['ruleset_id']==1 and r['player_id'] in relevant}
+ hist=collections.defaultdict(list);duplicates=0;seen=set();total=0;used=0;seasons=collections.Counter()
  for r in stream('stats'):
   total+=1
   if r['player_id'] not in relevant:continue
@@ -56,13 +57,12 @@ def features(cache=None):
  dates={}
  for pid,h in hist.items():h.sort(key=lambda x:(x['date'],x['match_id']));dates[pid]=[x['date'] for x in h]
  fields=['playerId','providerPlayerId','name','price','position','teamName','predictedFp','alternativePredictedFp','foontasyPoints','expectedMinutes','startProbability','forecastModelVersion','forecastCalculatedAt','foontasyFetchedAt','forecastDataUpdatedAt','fixtures','fixtureDifficulties','rotationRisk','projectionListMetrics']
- snaps,snapmeta,invalid=pre_round_snapshots(stream('planning'),fields)
- ffo={};ffopools=collections.defaultdict(dict);ffodup=0
+ snaps,snapmeta,invalid=pre_round_snapshots(stream('planning'),fields,compact=cache is not None)
+ ffopools=collections.defaultdict(dict);ffodup=0
  for r in stream('foontasy'):
   if r['player_id']:
    k=(r['league_id'],r['round_number'],str(r['source_player_id']))
-   if k in ffo:ffodup+=1
-   ffo[k]={'value':r['foontasy_points'],'at':r['captured_at'],'source_round':r['source_round_number']}
+   if k[2] in ffopools[k[:2]]:ffodup+=1
    ffopools[k[:2]][k[2]]={'position':r['position'],'ffo':r['foontasy_points'],'at':r['captured_at']}
  currmeta=list(stream('current'));snapleague={r['id']:r['league_id'] for r in currmeta};current=collections.defaultdict(dict)
  for r in (stream('current-players') if cache is None else []):
@@ -88,17 +88,17 @@ def features(cache=None):
     row={'slug':lg['slug'],'league_id':lg['league_id'],'round':rd['round'],'h2h_id':p['id'],'sports_id':sid,'player_id':pid,'name':p['name'],'club':p['sport_team_id'],'pos':p['amplua_id'],'cutoff':cutoff.isoformat(),'own':num(p['popularity_h2h']),'own_global':num(p['popularity']),'cap':num(p['popularity_captain']),'delta':num(p['popularity_h2h_delta']) or 0,'buy_weight':max(num(p['popularity_h2h_delta']) or 0,0),'mapped':pid is not None}
     if pid:
      # A three-hour guard approximates match completion when only kickoff exists.
-     end=bisect.bisect_left(dates.get(pid,[]),cutoff-dt.timedelta(hours=3));history=hist.get(pid,[])[:end];last=history[-10:];last5=last[-5:];last3=last[-3:]
+     end=bisect.bisect_left(dates.get(pid,[]),cutoff-dt.timedelta(hours=3));last=hist.get(pid,[])[max(0,end-10):end];last5=last[-5:];last3=last[-3:]
      fp5=[x['fp'] for x in last5 if x['fp'] is not None];fp3=[x['fp'] for x in last3 if x['fp'] is not None];prior=[x['fp'] for x in last[:-3] if x['fp'] is not None]
-     row.update({'form_n':len(fp5),'form5':avg(fp5) if len(fp5)>=3 else None,'form3':avg(fp3) if len(fp3)>=3 else None,'prior7':avg(prior) if len(prior)>=3 else None,'trend':avg(fp3)-avg(prior) if len(fp3)>=3 and len(prior)>=3 else None,'minutes5':avg([x['minutes'] for x in last5]) if len(last5)>=3 else None,'goals5':sum((x['goals'] or 0) for x in last5),'history_n':len(history),'last_history_date':last[-1]['date'].isoformat() if last else None,'history_matches':[x['match_id'] for x in last]})
+     row.update({'form_n':len(fp5),'form5':avg(fp5) if len(fp5)>=3 else None,'form3':avg(fp3) if len(fp3)>=3 else None,'prior7':avg(prior) if len(prior)>=3 else None,'trend':avg(fp3)-avg(prior) if len(fp3)>=3 and len(prior)>=3 else None,'minutes5':avg([x['minutes'] for x in last5]) if len(last5)>=3 else None,'goals5':sum((x['goals'] or 0) for x in last5),'history_n':end,'last_history_date':last[-1]['date'].isoformat() if last else None,'history_matches':[x['match_id'] for x in last]})
      xhist=[x for x in last5 if x['xg'] is not None and x['xa'] is not None and x['minutes']];row['xgi90']=sum(x['xg']+x['xa'] for x in xhist)/sum(x['minutes'] for x in xhist)*90 if len(xhist)>=3 else None
-     future=[x for x in hist.get(pid,[]) if cutoff<=x['date']<=cutoff+dt.timedelta(days=35)][:3]
+     start=bisect.bisect_left(dates.get(pid,[]),cutoff);stop=min(start+3,bisect.bisect_right(dates.get(pid,[]),cutoff+dt.timedelta(days=35)));future=hist.get(pid,[])[start:stop]
      futurefp=[x['fp'] for x in future if x['fp'] is not None]
      row['outcome_next3']=avg(futurefp) if len(futurefp)==3 else None
      row['outcome_n']=len(futurefp)
-     pr=snap.get(str(pid),{});f=ffo.get((*key,str(sid)))
+     pr=snap.get(str(pid),{});f=fpool.get(str(sid))
      row.update({'fo':pr.get('predictedFp'),'alt':pr.get('alternativePredictedFp'),'ffo':pr.get('foontasyPoints'),'price_pre':pr.get('price'),'minutes_pre':pr.get('expectedMinutes'),'fixture_pre':pr.get('fixtures',[None])[0] if pr.get('fixtures') else None,'fdr_pre':pr.get('fixtureDifficulties',[None])[0] if pr.get('fixtureDifficulties') else None,'snapshot_pre':bool(pr),'model_version':pr.get('forecastModelVersion')})
-     if row['ffo'] is None and f and date_iso(f['at'])<cutoff:row['ffo']=f['value']
+     if row['ffo'] is None and f:row['ffo']=f['ffo']
      for c in ['fo','alt','ffo']:row[c+'_pct']=pct[c].get(str(pid)) if c!='ffo' or str(pid) in pct[c] else fpct.get(str(sid))
      cp=current[lg['league_id']].get(str(pid),{});row.update({'current_fo':cp.get('predictedFp'),'current_alt':cp.get('alternativePredictedFp'),'current_ffo':cp.get('foontasyPoints')})
     rows.append(row)

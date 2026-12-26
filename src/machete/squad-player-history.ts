@@ -121,7 +121,7 @@ export async function loadProjectedPlayerRows(
 }
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#league-translation */
-async function addArchivedPlayerSeasonMetrics(
+export async function addArchivedPlayerSeasonMetrics(
   prisma: PrismaClient,
   rows: SharedMachetePlayerRow[],
   league: SharedLeagueSeasonOption
@@ -138,13 +138,16 @@ async function addArchivedPlayerSeasonMetrics(
         season: { lt: league.season },
         aggregateScope: "LEAGUE"
       },
-      orderBy: [{ season: "desc" }, { fetchedAt: "desc" }]
+      orderBy: [{ season: "desc" }, { fetchedAt: "desc" }, { id: "asc" }]
     }),
     prisma.matchPlayerStat.findMany({
       where: {
         playerId: { in: playerIds },
         match: { leagueId: league.leagueId, season: league.season }
       },
+      // A team filter can change the query plan and the order of floating
+      // point additions. Use the same unique sequence for every player.
+      orderBy: [{ playerId: "asc" }, { matchId: "asc" }],
       select: { playerId: true, matchId: true, minutes: true, xg: true, xa: true, goals: true, assists: true }
     }),
     prisma.matchPlayerStat.findMany({

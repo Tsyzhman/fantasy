@@ -13,9 +13,14 @@ interface TelegramSubscriptionView {
 
 interface TelegramContestOption {
   contestId: string;
+  provider: string;
   name: string;
   season: string;
   squads: Array<{ id: string; name: string }>;
+}
+
+function publishedSource(option: TelegramContestOption) {
+  return option.provider === "FPL" ? "FPL_PUBLISHED" : "SPORTS_PUBLISHED";
 }
 
 interface TelegramOverview {
@@ -72,7 +77,7 @@ export function TelegramSettings() {
               {
                 selected: Boolean(existing?.enabled),
                 squadId: existing?.squadId ?? (option.squads.length === 1 ? option.squads[0]!.id : null),
-                sourcePreference: existing?.sourcePreference ?? "SPORTS_PUBLISHED"
+                sourcePreference: existing?.sourcePreference === "SITE_SAVED" ? "SITE_SAVED" : publishedSource(option)
               }
             ];
           })
@@ -260,7 +265,7 @@ export function TelegramSettings() {
                         [option.contestId]: {
                           selected: event.target.checked,
                           squadId: current[option.contestId]?.squadId ?? (option.squads.length === 1 ? option.squads[0]!.id : null),
-                          sourcePreference: current[option.contestId]?.sourcePreference ?? "SPORTS_PUBLISHED"
+                          sourcePreference: current[option.contestId]?.sourcePreference ?? publishedSource(option)
                         }
                       }));
                     }}
@@ -277,7 +282,7 @@ export function TelegramSettings() {
                           [option.contestId]: {
                             selected: current[option.contestId]?.selected ?? true,
                             squadId: event.target.value || null,
-                            sourcePreference: current[option.contestId]?.sourcePreference ?? "SPORTS_PUBLISHED"
+                            sourcePreference: current[option.contestId]?.sourcePreference ?? publishedSource(option)
                           }
                         }));
                       }}
@@ -290,7 +295,7 @@ export function TelegramSettings() {
                   ) : null}
                   <select
                     className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                    value={draft[option.contestId]?.sourcePreference ?? "SPORTS_PUBLISHED"}
+                    value={draft[option.contestId]?.sourcePreference ?? publishedSource(option)}
                     onChange={(event) => {
                       dirtyRef.current = true;
                       setDraft((current) => ({
@@ -303,7 +308,9 @@ export function TelegramSettings() {
                       }));
                     }}
                   >
-                    <option value="SPORTS_PUBLISHED">{localizedText(language, "Published Sports squad", "Опубликованный состав Sports")}</option>
+                    <option value={publishedSource(option)}>{option.provider === "FPL"
+                      ? localizedText(language, "Published FPL squad", "Опубликованный состав FPL")
+                      : localizedText(language, "Published Sports squad", "Опубликованный состав Sports")}</option>
                     <option value="SITE_SAVED">{localizedText(language, "Saved Scout squad", "Сохранённый состав Scout")}</option>
                   </select>
                 </label>
@@ -323,7 +330,7 @@ export function TelegramSettings() {
                       .map((option) => ({
                         contestId: option.contestId,
                         squadId: draft[option.contestId]?.squadId ?? null,
-                        sourcePreference: draft[option.contestId]?.sourcePreference ?? "SPORTS_PUBLISHED"
+                        sourcePreference: draft[option.contestId]?.sourcePreference ?? publishedSource(option)
                       }))
                   })
                 })

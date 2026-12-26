@@ -65,41 +65,10 @@ export class FplSquadImportError extends Error {
   }
 }
 
-/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#data */
-export async function importPublishedFplSquad(
-  prisma: PrismaClient,
-  input: FplSquadImportInput
-): Promise<FplSquadImportResult> {
-  const entryId = normalizeFplEntryId(input.entryId);
-  if (!entryId) throw new FplSquadImportError("FPL_ENTRY_ID_INVALID", "FPL entry ID must be a positive integer.", undefined, 400);
-  const now = input.now ?? new Date();
-  const client = input.client ?? new FplPublicClient(input.clientOptions);
-  const bootstrap = await client.getBootstrap();
-  const event = latestPublishedFplGameweek(bootstrap.events, now);
-  if (!event) {
-    throw new FplSquadImportError(
-      "FPL_NO_PUBLISHED_GAMEWEEK",
-      "FPL has not exposed a completed published gameweek yet; the squad was not changed.",
-      undefined,
-      412
-    );
-  }
-
-  let published: FplPublishedPicks;
-  try {
-    published = await client.getPublishedPicks(entryId, event.id);
-  } catch (error) {
-    if (error instanceof FplProviderError) {
-      throw new FplSquadImportError(
-        "FPL_PUBLISHED_PICKS_UNAVAILABLE",
-        `FPL published picks for GW${event.id} are unavailable (${error.reason}${error.status ? `, HTTP ${error.status}` : ""}); the squad was not changed.`,
-        undefined,
-        502
-      );
-    }
-    throw error;
-  }
-
+/** @spec spec://modules/telegram/FEAT-007-deadline-assistant#squad-source
+ * Shared read-only validation. A deadline refresh must not replace a saved plan.
+ */
+export async function resolvePublishedFplSelections(prisma: PrismaClient, published: FplPublishedPicks) {
   const contest = await prisma.fantasyContest.findUnique({
     where: { provider_leagueId_season: { provider: FPL_PROVIDER, leagueId: FPL_LEAGUE_ID, season: FPL_SEASON } },
     select: { id: true }
@@ -204,7 +173,45 @@ export async function importPublishedFplSquad(
   });
   const validation = validateFplSquad(entries);
   if (!validation.ok) throw new FplSquadImportError("FPL_SQUAD_INVALID", validation.violations[0] ?? "Published FPL squad violates the configured rules.", validation.violations, 409);
+  return { contest, priceRows, selections, validation };
+}
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#data */
+export async function importPublishedFplSquad(
+  prisma: PrismaClient,
+  input: FplSquadImportInput
+): Promise<FplSquadImportResult> {
+  const entryId = normalizeFplEntryId(input.entryId);
+  if (!entryId) throw new FplSquadImportError("FPL_ENTRY_ID_INVALID", "FPL entry ID must be a positive integer.", undefined, 400);
+  const now = input.now ?? new Date();
+  const client = input.client ?? new FplPublicClient(input.clientOptions);
+  const bootstrap = await client.getBootstrap();
+  const event = latestPublishedFplGameweek(bootstrap.events, now);
+  if (!event) {
+    throw new FplSquadImportError(
+      "FPL_NO_PUBLISHED_GAMEWEEK",
+      "FPL has not exposed a completed published gameweek yet; the squad was not changed.",
+      undefined,
+      412
+    );
+  }
+
+  let published: FplPublishedPicks;
+  try {
+    published = await client.getPublishedPicks(entryId, event.id);
+  } catch (error) {
+    if (error instanceof FplProviderError) {
+      throw new FplSquadImportError(
+        "FPL_PUBLISHED_PICKS_UNAVAILABLE",
+        `FPL published picks for GW${event.id} are unavailable (${error.reason}${error.status ? `, HTTP ${error.status}` : ""}); the squad was not changed.`,
+        undefined,
+        502
+      );
+    }
+    throw error;
+  }
+
+  const { contest, priceRows, selections, validation } = await resolvePublishedFplSelections(prisma, published);
   const rawChipCode = published.activeChip ? fplChipCode(published.activeChip) : null;
   if (published.activeChip && !rawChipCode) throw new FplSquadImportError("FPL_UNKNOWN_CHIP", `FPL returned an unsupported chip '${published.activeChip}'; the squad was not changed.`, undefined, 409);
   const roundPlans = input.roundPlans?.length ? input.roundPlans : createFantasySquadRoundPlans(selections);

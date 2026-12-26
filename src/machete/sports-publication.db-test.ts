@@ -31,7 +31,14 @@ test("late complete Sports tour advances only its bound variant and repeated che
     const other = await db.userFantasySquad.create({ data: { ...data, name: "Personal", filters: { transferBaselinePlayerIds: ["own"] } } });
     const prior = await db.sportsRuSquadSnapshot.create({ data: { userId: user.id, leagueId, season, providerProfileId: profile, providerSeasonId: "75",
       roundKey: "sports-ru:tour:1:201", providerTourId: "201", firstMatchAt: new Date(+kickoff-7*86400000), availableAfter: kickoff, status: "COMPLETE" } });
-    const run = (when: Date, response: SportsRuPublishedSquad) => syncSportsRuSquadSnapshots(db, [{ leagueId, season, tournamentHru: "qa" }], {
+    // Keep this synthetic provider response inside the test account, even
+    // when other suites have already seeded active Sports profiles.
+    const isolated = db.$extends({ query: { userExternalProfile: {
+      findMany({ args, query }) {
+        return query({ ...args, where: { ...args.where, userId: user.id } });
+      }
+    } } });
+    const run = (when: Date, response: SportsRuPublishedSquad) => syncSportsRuSquadSnapshots(isolated as unknown as PrismaClient, [{ leagueId, season, tournamentHru: "qa" }], {
       now: when, fetchPublishedSquad: async () => response
     });
     await run(now, { ...published, tourId: "201" });
@@ -40,6 +47,7 @@ test("late complete Sports tour advances only its bound variant and repeated che
     await db.sportsRuSquadSnapshot.updateMany({ where: { leagueId, providerTourId: "202" }, data: { status: "UNAVAILABLE", attemptCount: 8, nextAttemptAt: null } });
     const result = await run(new Date(+now+40*60000), published);
     assert.equal(result.failed, 0);
+    assert.equal(result.profiles, 1);
     assert.equal(result.stored, 1);
     const saved = await db.userFantasySquad.findUniqueOrThrow({ where: { id: bound.id } });
     assert.ok(sportsPublicationId(saved.filters));

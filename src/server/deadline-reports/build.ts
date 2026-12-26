@@ -12,6 +12,7 @@ import { fantasyProviderRoundKey } from "@/machete/squad_planner";
 import { classifyDeadlinePlayers, type DeadlinePlayerSignalInput } from "./classifier";
 import { DEADLINE_DELIVERY_HOUR, deadlineClock, moscowDateKey, moscowDateTimeToUtc } from "./config";
 import { renderDeadlineReport, type DeadlineFixtureLine, type DeadlinePopularitySection } from "./renderer";
+import { fplDeadlineInputs } from "./fpl";
 import { deadlineTag } from "./tags";
 import { deadlineXiSignal, type DeadlineXiFixture } from "./xi";
 import { lockDeadlinePublication, type ClaimedStageJob } from "./publication";
@@ -63,20 +64,21 @@ export async function buildCampaignReports(
     where: { id: campaign.contestId },
     select: { id: true, name: true, leagueId: true, season: true, provider: true }
   });
-  if (!contest) return result;
+  if (!contest || contest.provider !== campaign.provider || contest.season !== campaign.season ||
+    !["FPL", "SPORTS_RU"].includes(contest.provider)) return result;
   const round = await prisma.fantasyProviderRound.findFirst({
-    where: { contestId: contest.id, providerRoundId: campaign.providerRoundId },
+    where: { contestId: contest.id, provider: contest.provider, providerRoundId: campaign.providerRoundId },
     select: { id: true, providerRoundId: true, ordinal: true, name: true }
   });
   const roundKey = round ? fantasyProviderRoundKey(contest.provider, round.ordinal, round.providerRoundId) : null;
   const numberedRound = /^(?:(\d+)\s+тур|тур\s+(\d+))$/i.exec(round?.name.trim() ?? "");
   const sportsRoundNumber = numberedRound?.[1] ?? numberedRound?.[2];
-  const tag = deadlineTag(contest.name, sportsRoundNumber ? Number(sportsRoundNumber) : round?.ordinal ?? null, contest.leagueId);
+  const tag = contest.provider === "FPL" ? `#FPL${round?.ordinal ?? ""}` : deadlineTag(contest.name, sportsRoundNumber ? Number(sportsRoundNumber) : round?.ordinal ?? null, contest.leagueId);
   if (!tag) return result;
 
   const fixtures = round
     ? await prisma.fantasyProviderFixture.findMany({
-        where: { contestId: contest.id, roundId: round.id },
+        where: { contestId: contest.id, provider: contest.provider, roundId: round.id },
         orderBy: [{ kickoffAt: "asc" }, { providerFixtureId: "asc" }],
         select: {
           id: true,
@@ -164,6 +166,7 @@ export async function buildCampaignReports(
     minute: 0
   });
 
+  const fpl = contest.provider === "FPL" ? await fplDeadlineInputs(prisma, contest.id, now) : null;
   for (const subscription of subscriptions) {
     try {
       const built = await buildOneReport(prisma, {
@@ -183,6 +186,7 @@ export async function buildCampaignReports(
         scheduleComplete,
         popularitySections,
         subscription,
+        fplSnapshot: fpl?.ready.get(subscription.id),
         deliveryOpen,
         now,
         stageJob: input.stageJob,
@@ -231,6 +235,7 @@ async function buildOneReport(
       updatedAt: Date;
       link: { linkVersion: number };
     };
+    fplSnapshot?: { entry: string; gameweek: number; players: Omit<SquadBasePlayer, "sourceName">[]; importedAt: Date };
     deliveryOpen: Date;
     now: Date;
     stageJob?: ClaimedStageJob;
@@ -239,13 +244,16 @@ async function buildOneReport(
 ): Promise<{ parts: number; degraded: boolean } | null> {
   const degradedNotes: string[] = [];
   let sourcePlayers: SquadBasePlayer[] = [];
-  let sourceKind: "SPORTS_PUBLISHED" | "SITE_SAVED" = input.subscription.sourcePreference === "SITE_SAVED" ? "SITE_SAVED" : "SPORTS_PUBLISHED";
+  const sourceKind = input.subscription.sourcePreference === "SITE_SAVED" ? "SITE_SAVED"
+    : input.contest.provider === "FPL" ? "FPL_PUBLISHED" : "SPORTS_PUBLISHED";
   let tourLabel: string | null = null;
 
   if (sourceKind === "SITE_SAVED") {
-    const squad = input.subscription.squadId
-      ? await prisma.userFantasySquad.findFirst({ where: { id: input.subscription.squadId, userId: input.subscription.userId } })
-      : await prisma.userFantasySquad.findFirst({ where: { userId: input.subscription.userId, contestId: input.contest.id }, orderBy: { updatedAt: "desc" } });
+    const squad = await prisma.userFantasySquad.findFirst({
+      where: { id: input.subscription.squadId ?? undefined, userId: input.subscription.userId, contestId: input.contest.id,
+        provider: input.contest.provider, season: input.contest.season, leagueId: input.contest.leagueId },
+      orderBy: [{ updatedAt: "desc" }, { id: "asc" }]
+    });
     if (!squad) {
       degradedNotes.push("сохранённый состав Scout не найден");
     } else {
@@ -258,6 +266,13 @@ async function buildOneReport(
         sourceName: null
       }));
     }
+  } else if (sourceKind === "FPL_PUBLISHED") {
+    if (input.fplSnapshot) {
+      sourcePlayers = input.fplSnapshot.players.map(player => ({ ...player, sourceName: null }));
+      tourLabel = String(input.fplSnapshot.gameweek);
+    } else {
+      degradedNotes.push("нет подтверждённого состава FPL последнего завершённого тура");
+    }
   } else {
     const snapshot = await prisma.sportsRuSquadSnapshot.findFirst({
       where: { userId: input.subscription.userId, leagueId: input.contest.leagueId, season: input.contest.season, status: "COMPLETE" },
@@ -266,7 +281,6 @@ async function buildOneReport(
     });
     if (!snapshot) {
       degradedNotes.push("опубликованный состав Sports не найден");
-      sourceKind = "SPORTS_PUBLISHED";
     } else {
       const selections = Array.isArray(snapshot.selections) ? (snapshot.selections as Array<Record<string, unknown>>) : [];
       sourcePlayers = selections
@@ -290,7 +304,7 @@ async function buildOneReport(
   const bigintIds = numericIds.map((playerId) => numericPlayerId(playerId)).filter((playerId): playerId is bigint => playerId != null);
   const [prices, pool, xiRows, teamRows, series] = await Promise.all([
     prisma.fantasyPlayerPrice.findMany({
-      where: { contestId: input.contest.id, playerId: { in: bigintIds } },
+      where: { contestId: input.contest.id, provider: input.contest.provider, playerId: { in: bigintIds } },
       select: { playerId: true, teamId: true, playerName: true, teamName: true }
     }),
     loadFantasyPlayerPoolSnapshotPlayers(prisma, { contestId: input.contest.id, playerIds: numericIds }),
@@ -359,6 +373,7 @@ async function buildOneReport(
     today: input.campaign.reportDate === moscowDateKey(input.now),
     squadSource: {
       kind: sourceKind,
+      provider: input.contest.provider,
       tourLabel,
       note:
         sourceKind === "SPORTS_PUBLISHED" && input.roundLabel
@@ -388,11 +403,26 @@ async function buildOneReport(
       link: { id: input.subscription.linkId, state: "ACTIVE", consentAt: { not: null }, linkVersion: input.subscription.link.linkVersion }
     }, select: { id: true } });
     if (!subscription) return false;
+    if (sourceKind === "FPL_PUBLISHED" && input.fplSnapshot) {
+      const current = await tx.userExternalProfile.findFirst({
+        where: { userId: input.subscription.userId, provider: "FPL", providerUserId: input.fplSnapshot.entry },
+        select: { id: true }
+      });
+      if (!current) return false;
+    }
     const started = await tx.telegramOutbox.findFirst({ where: {
       userId: input.subscription.userId, campaignId: input.campaign.id, reportKind: "DEADLINE_REPORT",
       state: { in: ["SENT", "SENDING", "DELIVERY_UNKNOWN"] }
     }, select: { id: true } });
     if (started) return false;
+    const inputRefs = {
+      contestId: input.contest.id, providerRoundId: input.campaign.providerRoundId,
+      season: input.contest.season, inputVersion: input.campaign.inputVersion,
+      provider: input.contest.provider, source: sourceKind,
+      ...(sourceKind === "FPL_PUBLISHED" && input.fplSnapshot ? {
+        gameweek: input.fplSnapshot.gameweek, importedAt: input.fplSnapshot.importedAt.toISOString()
+      } : {})
+    };
     const report = await tx.deadlineUserReport.upsert({
       where: { userId_campaignId_reportVersion: { userId: input.subscription.userId, campaignId: input.campaign.id, reportVersion: input.campaign.inputVersion } },
       create: {
@@ -403,20 +433,14 @@ async function buildOneReport(
         renderHash,
         partsCount: rendered.partsCount,
         findings: classified.findings as unknown as Prisma.InputJsonValue,
-        inputRefs: {
-          contestId: input.contest.id,
-          providerRoundId: input.campaign.providerRoundId,
-          season: input.contest.season,
-          inputVersion: input.campaign.inputVersion
-        } as unknown as Prisma.InputJsonValue
+        inputRefs
       },
       update: {
         status: degraded.length > 0 ? "DEGRADED" : "READY",
         renderHash,
         partsCount: rendered.partsCount,
         findings: classified.findings as unknown as Prisma.InputJsonValue,
-        inputRefs: { contestId: input.contest.id, providerRoundId: input.campaign.providerRoundId,
-          season: input.contest.season, inputVersion: input.campaign.inputVersion }
+        inputRefs
       }
     });
     for (let index = 0; index < rendered.parts.length; index += 1) {

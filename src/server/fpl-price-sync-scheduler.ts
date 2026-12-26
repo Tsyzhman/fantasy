@@ -1,4 +1,5 @@
 /** @spec spec://common/structure#root */
+import { telegramDeadlineEnabled } from "@/server/telegram/config";
 import { measureJob } from "@/server/job-diagnostics";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
@@ -59,6 +60,16 @@ export async function runFplPriceSyncNow(trigger: "STARTUP" | "SCHEDULED" | "MAN
         if (history.errors.length) officialScoreError = history.errors.join(" | ");
       } catch (error) {
         officialScoreError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    // @spec spec://modules/telegram/INFRA-005-deadline-pipeline#pipeline
+    if (trigger === "SCHEDULED" && result.latestFinalizedGameweek != null && telegramDeadlineEnabled()) {
+      try {
+        const { refreshFplDeadlineInputs } = await import("./deadline-reports/fpl");
+        const summary = await refreshFplDeadlineInputs(prisma, client, result.contestId, result.latestFinalizedGameweek, now);
+        logger.info("FPL deadline publications checked.", summary);
+      } catch {
+        logger.warn("FPL deadline publications unavailable. Previous inputs retained.");
       }
     }
     if (officialScoreError) logger.warn("FPL could not refresh all recent official scores.", { trigger, officialScoreGameweeks, error: officialScoreError });
