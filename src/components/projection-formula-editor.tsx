@@ -4,7 +4,7 @@ import {
   type ProjectionFormulaConfig
 } from "@/machete/projection-formula-config";
 
-const historyWindowFields = ["L1", "L5", "L10", "365"].flatMap((window) => [
+const historyWindowFields = ["L1", "L5", "L10", "L15", "365"].flatMap((window) => [
   `{Matches ${window}}`,
   `{Minutes ${window}}`,
   `{Minutes per match ${window}}`,
@@ -24,8 +24,8 @@ const sectionMeta = {
   history: {
     en: "1. History windows and player rates",
     ru: "1. Исторические окна и показатели игрока",
-    descriptionEn: "These formulas decide how much L1, L5, L10 and 365-day form affects minutes and per-90 rates.",
-    descriptionRu: "Эти формулы определяют влияние формы за L1, L5, L10 и 365 дней на минуты и показатели за 90 минут.",
+    descriptionEn: "Default minutes use the last 5, 10 and 15 matches with weights of 45%, 35% and 20%. A predicted starter gets at least 60 minutes in the next match.",
+    descriptionRu: "По умолчанию в прогноз минут входят последние 5, 10 и 15 матчей с весами 45%, 35% и 20%. Игроку в прогнозируемом старте на ближайший матч ставим минимум 60 минут.",
     fields: historyWindowFields
   },
   team: {

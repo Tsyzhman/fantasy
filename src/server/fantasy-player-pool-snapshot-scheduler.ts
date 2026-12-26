@@ -33,10 +33,10 @@ async function refreshPool(trigger: "SCHEDULED" | "MANUAL", scope?: DailyLeague)
 }
 
 /** Full refresh keeps the scheduler's running lock until the child has exited. */
-export function runPlayerPoolRefreshProcess(script: string, onlyMissing: boolean, scope?: DailyLeague) {
+export function runPlayerPoolRefreshProcess(script: string, onlyMissing: boolean, scope?: DailyLeague, lineupsOnly = false) {
   return new Promise<FantasyPlayerPoolSnapshotRefreshResult>((resolve, reject) => {
     const flags = scope ? ["--league-id", String(scope.leagueId), "--season", scope.season] : [];
-    const child = spawnHeavyJob([script, ...flags, ...(onlyMissing ? ["--only-missing"] : [])], {
+    const child = spawnHeavyJob([script, ...flags, ...(onlyMissing ? ["--only-missing"] : []), ...(lineupsOnly ? ["--lineups-only"] : [])], {
       cwd: process.cwd(),
       env: process.env,
       stdio: ["ignore", "inherit", "inherit", "ipc"],
@@ -53,4 +53,14 @@ export function runPlayerPoolRefreshProcess(script: string, onlyMissing: boolean
       else reject(new Error(`Isolated player-pool refresh failed (code=${code}, signal=${signal}, result=${Boolean(result)}).`));
     });
   });
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
+export async function refreshChangedLineupTeams() {
+  const script = join(process.cwd(), "scripts", "player-pool-refresh.cjs");
+  const result = existsSync(script)
+    ? await runPlayerPoolRefreshProcess(script, false, undefined, true)
+    : await refreshFantasyPlayerPoolSnapshots(prisma, { lineupsOnly: true });
+  logger.info("Finished checking forecast lineups for changed teams.", { ...result });
+  if (result.failed.length) throw new Error("Some changed teams kept the previous forecast.");
 }

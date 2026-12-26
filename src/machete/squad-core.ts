@@ -242,6 +242,9 @@ export type FantasyPlannerPlayer = {
   modelForecastCalculatedAt?: string | null;
   expectedMinutes?: number | null;
   rotationRisk?: RotationRisk | null;
+  historicalStartProbability?: number | null;
+  /** Minutes before a fixture-specific promotion. Present only for an uplift. */
+  minutesBeforeStart?: number | null;
   startProbability?: number | null;
   forecastConfidence?: number | null;
   forecastFactors?: string[];

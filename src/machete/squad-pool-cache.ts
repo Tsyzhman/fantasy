@@ -11,6 +11,14 @@ import { fantasyContestCacheMetadata } from "./squad-fixtures";
 import { loadSportsRuAuthoritativeRosterContext, type ScopeContest } from "./squad-roster";
 import { fantasyPlayerPoolTeamRefreshPlayerIds } from "./fantasy-player-pool-team-roster";
 import { loadLatestFplOfficialScoreRevision } from "./squad-fpl-forecast";
+import { loadSquadXi } from "./squad-xi-read";
+import { projectionXiState } from "./fantasy-player-pool-xi-revision";
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
+async function lineupCacheRevision(prisma: PrismaClient, league: SharedLeagueSeasonOption) {
+  const xi = await loadSquadXi(prisma, league);
+  return projectionXiState(xi).revision;
+}
 
 type FantasyPlayerScoringOverlay = Pick<
   FantasyPlannerPlayer,
@@ -50,21 +58,17 @@ export async function loadCachedFantasySquadPlayerPool(
   const resolved = scope && "contest" in scope ? scope : undefined;
   const contestMetadata = await fantasyContestCacheMetadata(prisma, league, provider, contestId, resolved?.contest);
   const resolvedContestId = contestMetadata.contestId;
-  const [preference, latestStartingXiChange, foontasyRevision] = await Promise.all([
+  const [preference, startingXiRevision, foontasyRevision] = await Promise.all([
     prisma.userScoringPreference.findUnique({
       where: { userId_modelSource: { userId, modelSource: "MACHETE" } },
       select: { id: true, updatedAt: true }
     }),
-    provider === FPL_PROVIDER ? prisma.leagueSeasonTeam.aggregate({
-      where: { leagueId: league.leagueId, season: league.season, active: true },
-      _max: { startingXiChangedAt: true }
-    }) : null,
+    lineupCacheRevision(prisma, league),
     provider === FPL_PROVIDER && resolvedContestId
       ? loadLatestFplOfficialScoreRevision(prisma, resolvedContestId)
       : loadLatestFoontasyForecastRevision(prisma, league)
   ]);
   const preferenceKey = preference ? `${preference.id}:${preference.updatedAt.toISOString()}` : "global";
-  const startingXiRevision = latestStartingXiChange?._max.startingXiChangedAt?.toISOString() ?? "no-xi-change";
   return loadCachedFantasySquadPlayerPoolWithMetadata(
     prisma,
     userId,
@@ -96,20 +100,16 @@ export async function loadCachedFantasySquadPlayerPools(
   if (uniqueUserIds.length === 0) return new Map<string, CachedFantasySquadPlayerPoolResult>();
   const contestMetadata = await fantasyContestCacheMetadata(prisma, league, provider, contestId);
   const resolvedContestId = contestMetadata.contestId;
-  const [preferences, latestStartingXiChange, foontasyRevision] = await Promise.all([
+  const [preferences, startingXiRevision, foontasyRevision] = await Promise.all([
     prisma.userScoringPreference.findMany({
       where: { userId: { in: uniqueUserIds }, modelSource: "MACHETE" },
       select: { userId: true, id: true, updatedAt: true }
     }),
-    provider === FPL_PROVIDER ? prisma.leagueSeasonTeam.aggregate({
-      where: { leagueId: league.leagueId, season: league.season, active: true },
-      _max: { startingXiChangedAt: true }
-    }) : null,
+    lineupCacheRevision(prisma, league),
     provider === FPL_PROVIDER && resolvedContestId
       ? loadLatestFplOfficialScoreRevision(prisma, resolvedContestId)
       : loadLatestFoontasyForecastRevision(prisma, league)
   ]);
-  const startingXiRevision = latestStartingXiChange?._max.startingXiChangedAt?.toISOString() ?? "no-xi-change";
   const groups = fantasyPlayerPoolPreferenceGroups(uniqueUserIds, preferences);
   const results = new Map<string, CachedFantasySquadPlayerPoolResult>();
   for (const [preferenceKey, group] of groups) {
@@ -254,7 +254,6 @@ function loadCachedFantasySquadPlayerPoolWithMetadata(
   ]).then(async ([features, overlays]) => {
     const players = mergeFantasyPlayerScoringOverlay(features, overlays);
     if (provider !== "SPORTS_RU") return players;
-    const { loadSquadXi } = await import("./squad-xi-read");
     const { applySquadXi } = await import("./squad-xi");
     return applySquadXi(players, await loadSquadXi(prisma, league));
   });

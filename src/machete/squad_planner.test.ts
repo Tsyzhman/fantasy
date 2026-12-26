@@ -736,6 +736,7 @@ test("FPL projection scope does not evaluate or allocate generic recoveries", ()
   assert.equal(index.byFixturePlayer.get("fixture-1:p1")?.expectedEvents.recoveries, 0);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
 test("primary and Alt apply position-specific starter minutes only to the chronologically nearest fixture", () => {
   const configFor = (base: typeof expectedProjectionFormulaConfig, ordinaryMinutes = 40) => ({
     ...base,
@@ -801,6 +802,25 @@ test("primary and Alt apply position-specific starter minutes only to the chrono
   };
 
   for (const config of [configFor(expectedProjectionFormulaConfig), configFor(friendAltProjectionFormulaConfig)]) {
+    const now = +nearestFixture.kickoffAt - 60_000;
+    for (const [complete, kickoff, minutes] of [
+      [true, nearestFixture.kickoffAt, 60],
+      [false, nearestFixture.kickoffAt, 40],
+      [true, laterFixture.kickoffAt, 40],
+      [true, new Date(now - 1), 40]
+    ] as const) {
+      const xi = { revision: "xi", teams: { "team-1": {
+        complete, kickoff: kickoff.toISOString(), roster: { starter: true, bench: false }, chances: {}
+      } } };
+      const live = buildFormulaProjectionIndex(
+        [row("starter", false), row("bench", true)], fixtures,
+        new Map([["starter", "FWD"], ["bench", "FWD"]]), config, false, "GENERIC", { xi, now }
+      );
+      assert.deepEqual(live.errorsByFixtureTeam, new Map());
+      assert.equal(live.byFixturePlayer.get("fixture-nearest:starter")?.expectedMinutes, minutes);
+      assert.equal(live.byFixturePlayer.get("fixture-nearest:bench")?.expectedMinutes, 40);
+      assert.equal(live.byFixturePlayer.get("fixture-later:starter")?.expectedMinutes, 40);
+    }
     const index = buildFormulaProjectionIndex(
       [row("starter", true), row("bench", false)],
       fixtures,
@@ -1208,9 +1228,9 @@ test("Sports.ru FO applies the event-minute floor to a marked starter with a sho
 
   const altConfig = { ...friendAltProjectionFormulaConfig, history: config.history, team: config.team };
   for (const [formulaConfig, alt, scope, floor] of [
-    [config, false, "GENERIC", 55],
-    [altConfig, true, "GENERIC", 0],
-    [config, false, "FPL", 0]
+    [config, false, "GENERIC", 60],
+    [altConfig, true, "GENERIC", 60],
+    [config, false, "FPL", 60]
   ] as const) {
     const shortSample = buildFormulaProjectionIndex(
       [row("short", 140)],
@@ -1297,7 +1317,7 @@ test("Sports.ru FO uses a starter's event minutes with the historical per-90 rat
     teamShortNameById: new Map()
   };
   const expectedRoleReliability = baseExpectedMinutes / 60;
-  const expectedEventMinutes = 55;
+  const expectedEventMinutes = 60;
   const positionGoalPrior = positionEventPriorPer90("FWD", "goals");
   const expectedRoleAdjustedXg = positionGoalPrior + (1 - positionGoalPrior) * expectedRoleReliability;
 

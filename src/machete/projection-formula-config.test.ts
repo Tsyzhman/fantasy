@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { calculateCustomFormulaScore } from "@/lib/scoring/formula";
+import { calculateFriendWindowMetrics, recentStartRate } from "./shared_read_model";
 
 import {
   expectedProjectionFormulaConfig,
@@ -16,7 +17,7 @@ test("Expected and friend Alt defaults contain valid formulas for the full pipel
   assert.deepEqual(validateProjectionFormulaConfig(friendAltProjectionFormulaConfig), []);
   assert.match(expectedProjectionFormulaConfig.team.expectedGoals, /Bookmaker implied xG/);
   assert.doesNotMatch(friendAltProjectionFormulaConfig.team.expectedGoals, /Bookmaker/);
-  assert.match(friendAltProjectionFormulaConfig.history.expectedMinutes, /0\.65 \* min\(\{Matches 365\}/);
+  assert.doesNotMatch(friendAltProjectionFormulaConfig.history.expectedMinutes, /365/);
   assert.doesNotMatch(friendAltProjectionFormulaConfig.history.expectedMinutes, /Roster starter/);
   assert.match(friendAltProjectionFormulaConfig.history.xgRate, /Minutes L10/);
   assert.match(friendAltProjectionFormulaConfig.history.xgRate, /safe_div/);
@@ -78,26 +79,51 @@ test("friend Alt history formula reproduces minute-adjusted 40/35/25 weighting",
   assert.ok(Math.abs(score - (1.25 / 0.7)) < 1e-12);
 });
 
-test("expected minutes are stabilized instead of taking a recent-window maximum", () => {
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
+test("the three nested windows carry 45%, 35% and 20% including real zero minutes", () => {
   const score = calculateCustomFormulaScore(expectedProjectionFormulaConfig.history.expectedMinutes, {
-    matches_365: 20,
+    matches_l15: 15,
     matches_l10: 10,
     matches_l5: 5,
-    minutes_per_match_365: 45,
+    minutes_per_match_l15: 45,
     minutes_per_match_l10: 72,
     minutes_per_match_l5: 90
   });
 
-  assert.equal(score, 56.25);
-  assert.ok(score < 90);
+  assert.equal(score, 74.7);
+  const starts = Array.from({ length: 20 }, (_, i) => ({ started: i < 5 || i >= 10 }));
+  assert.ok(Math.abs(recentStartRate(starts)! - (0.45 + 0.35 / 2 + 0.2 * 10 / 15)) < 1e-12);
+  assert.equal(recentStartRate([{ started: false }, { started: null }, { started: true }]), 0.5);
+  assert.equal(recentStartRate([{ started: null }]), null);
+  assert.equal(recentStartRate([{ started: false }]), 0);
+  assert.equal(calculateCustomFormulaScore(expectedProjectionFormulaConfig.history.expectedMinutes, {
+    matches_l5: 5, matches_l10: 7, matches_l15: 7,
+    minutes_per_match_l5: 0, minutes_per_match_l10: 20, minutes_per_match_l15: 20
+  }), 11);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
+test("Cozier-Duberry's 17 consecutive starts are unaffected by 30 earlier zeroes", () => {
+  const minutes = [73,85,74,87,78,74,79,78,90,45,90,73,69,90,78,90,90];
+  const history = [...Array<number>(30).fill(0), ...minutes].map((value, i) => ({
+    matchId: BigInt(i + 1), minutes: value, started: value > 0, xg: 0, xa: 0,
+    recoveries: 0, saves: 0, yellowCards: 0, redCards: 0
+  }));
+  const metrics = calculateFriendWindowMetrics(history);
+  assert.equal(metrics.minutes_365, 1343);
+  assert.deepEqual([metrics.minutes_per_match_l5, metrics.minutes_per_match_l10, metrics.minutes_per_match_l15], [83.4, 79.3, 79]);
+  assert.equal(recentStartRate(history.reverse()), 1);
+  for (const config of [expectedProjectionFormulaConfig, friendAltProjectionFormulaConfig]) {
+    assert.ok(Math.abs(calculateCustomFormulaScore(config.history.expectedMinutes, metrics) - 81.085) < 1e-10);
+  }
 });
 
 test("default primary and Alt history formulas stay neutral to the fixture-scoped starter floor", () => {
   const history = {
-    matches_365: 20,
+    matches_l15: 15,
     matches_l10: 10,
     matches_l5: 5,
-    minutes_per_match_365: 45,
+    minutes_per_match_l15: 45,
     minutes_per_match_l10: 45,
     minutes_per_match_l5: 45
   };

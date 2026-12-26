@@ -10,6 +10,7 @@ import { teamLogoUrlForSlug, validTeamLogoUrl } from "@/lib/teams/logo-assets";
 import { providerTeamShortName } from "@/lib/teams/display";
 import { normalizeName, slugify } from "@/lib/text";
 import { compareFantasyPositions } from "@/lib/players/fantasy-position-order";
+import { playingTimeWindows } from "./projection-formula-config";
 import { daysAgo, matchWindowSeasonLabel, type MacheteMatchWindow } from "@/scoring/machete/match-window";
 import { normalizeFantasyPosition, type FantasyPositionGroup } from "@/machete/squad_logic";
 import {
@@ -1488,7 +1489,7 @@ function mergeRecentPlayerStats(
 }
 
 const TRANSFER_HISTORY_MATCHES = 5;
-const FORMULA_HISTORY_MATCHES = 10;
+const FORMULA_HISTORY_MATCHES = Math.max(...playingTimeWindows.map(window => window.size));
 const TRANSFER_HISTORY_PENALTY = 0.9;
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
@@ -1796,6 +1797,7 @@ const RECENT_FP_WINDOW = 5;
 type FriendWindowStat = {
   matchId: bigint;
   minutes: number | null;
+  started?: boolean | null;
   goals?: number | null;
   assists?: number | null;
   xg: number | null;
@@ -1825,8 +1827,30 @@ function orderedFriendHistory<T extends FriendWindowStat>(stats: T[], matchDateB
   });
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
+export function recentStartRate(ordered: readonly Pick<FriendWindowStat, "started">[]) {
+  let score = 0;
+  let total = 0;
+  for (const { size, weight } of playingTimeWindows) {
+    let known = 0;
+    let starts = 0;
+    for (let i = 0; i < Math.min(size, ordered.length); i++) {
+      const { started } = ordered[i];
+      if (typeof started !== "boolean") continue;
+      known++;
+      if (started) starts++;
+    }
+    if (!known) continue;
+    score += weight * starts / known;
+    total += weight;
+  }
+  return total ? score / total : null;
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
 function friendWindowMetrics(ordered: FriendWindowStat[]) {
   const annual = friendWindowAggregate(ordered);
+  const last15 = friendWindowAggregate(ordered.slice(0, 15));
   const last10 = friendWindowAggregate(ordered.slice(0, 10));
   const last5 = friendWindowAggregate(ordered.slice(0, 5));
   const last1 = friendWindowAggregate(ordered.slice(0, 1));
@@ -1846,6 +1870,7 @@ function friendWindowMetrics(ordered: FriendWindowStat[]) {
     ...friendWindowPrimitiveMetrics("l1", last1),
     ...friendWindowPrimitiveMetrics("l5", last5),
     ...friendWindowPrimitiveMetrics("l10", last10),
+    ...friendWindowPrimitiveMetrics("l15", last15),
     ...friendWindowPrimitiveMetrics("365", annual),
     friend_expected_minutes: Math.max(last1.minutesPerMatch, last5.minutesPerMatch, last10.minutesPerMatch, annual.minutesPerMatch),
     friend_xg_per_90: weightedPer90("xg"),
@@ -1914,7 +1939,7 @@ function friendWindowAggregate(stats: FriendWindowStat[]) {
 }
 
 function friendWindowPrimitiveMetrics(
-  suffix: "l1" | "l5" | "l10" | "365",
+  suffix: "l1" | "l5" | "l10" | "l15" | "365",
   sample: ReturnType<typeof friendWindowAggregate>
 ) {
   const rate = (value: number) => per90(value, sample.minutes);
@@ -2071,7 +2096,7 @@ function aggregateSharedStats(
     recentFp,
     expectedMinutes,
     minutesDeviation: matchesPlayed > 0 ? round(minuteDeviation) : null,
-    startProbability,
+    startProbability: friendHistory ? recentStartRate(friendHistory) : startProbability,
     forecastConfidence,
     dataUpdatedAt,
     hasBasicStats: stats.some((stat) => isSharedBasicStatComplete(stat, position)),

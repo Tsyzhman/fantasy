@@ -58,7 +58,18 @@ export type ProjectionFormulaConfigParseResult = {
 
 const maximumFormulaLength = 4_000;
 
-const stableExpectedMinutesFormula = "clamp(safe_div(0.65 * min({Matches 365} / 20, 1) * {Minutes per match 365} + 0.25 * min({Matches L10} / 10, 1) * {Minutes per match L10} + 0.10 * min({Matches L5} / 5, 1) * {Minutes per match L5}, 0.65 * min({Matches 365} / 20, 1) + 0.25 * min({Matches L10} / 10, 1) + 0.10 * min({Matches L5} / 5, 1), 0), 0, 90)";
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
+export const playingTimeWindows = [
+  { size: 5, weight: 45 },
+  { size: 10, weight: 35 },
+  { size: 15, weight: 20 }
+] as const;
+
+// Each window averages the available matches. A complete window of zeroes
+// still carries its full weight, unlike a missing sample.
+const windowWeights = playingTimeWindows.map(({ size, weight }) => `${weight} * min({Matches L${size}}, 1)`);
+const weightedMinutes = playingTimeWindows.map(({ size }, i) => `${windowWeights[i]} * {Minutes per match L${size}}`);
+const stableExpectedMinutesFormula = `clamp(safe_div(${weightedMinutes.join(" + ")}, ${windowWeights.join(" + ")}, 0), 0, 90)`;
 
 /**
  * Global Expected FP baseline. Bookmaker inputs are gated by the explicit

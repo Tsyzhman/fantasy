@@ -341,7 +341,7 @@ test("friend window metrics expose stable raw primitives for every rolling windo
 test("friend window primitive metrics use zeroes and an explicit no-data flag", () => {
   const metrics = calculateFriendWindowMetrics([]);
 
-  for (const suffix of ["l1", "l5", "l10", "365"] as const) {
+  for (const suffix of ["l1", "l5", "l10", "l15", "365"] as const) {
     assert.equal(metrics[`matches_${suffix}`], 0);
     assert.equal(metrics[`minutes_${suffix}`], 0);
     assert.equal(metrics[`minutes_per_match_${suffix}`], 0);
@@ -1019,7 +1019,7 @@ test("new transfers use five recent previous-club matches with a ten-percent pen
   assert.deepEqual((fallbackStatQueries[0] as { where: { match: { leagueId: { in: bigint[] } } } }).where.match.leagueId.in, [47n]);
 });
 
-test("production club fallback loads only the selected previous club and ten bounded rows", async () => {
+test("production club fallback loads only the selected previous club with bounded rows", async () => {
   let rawQueryCount = 0;
   let broadHistoryQueries = 0;
   const previousMatches = Array.from({ length: 5 }, (_, index) => ({

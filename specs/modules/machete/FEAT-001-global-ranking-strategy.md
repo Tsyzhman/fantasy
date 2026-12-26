@@ -84,9 +84,13 @@ Pure functions in `src/machete/global-strategy.ts` and `src/machete/global-strat
 
 <a name="starter-event-minutes"></a>
 
-### Playing time for marked starters in Sports.ru FO {#starter-event-minutes}
+### Recent starts and minutes in the next predicted XI {#starter-event-minutes}
 
-Sports.ru projections use historical evidence without changing formula inputs or allocating additional minutes on a predicted XI change. Compute base FO and Alt for the whole eligible roster in the morning. Overlay current club flags and probabilities after the read. For a complete eleven, the nearest Alt slot outside the XI remains unavailable, including its adjusted view. Preserve FO, FFO, later rounds, the saved squad and the original Alt value. Restore the original when the lineup changes. Never apply a dated lineup to a different or started match. The existing generic formula primitives remain available for independent simulations.
+For every football league and player, weight the last 5, 10 and 15 club matches by 45%, 35% and 20% respectively. Each window ends at the newest completed match. Use the same weights separately for the historical starting share and default FO and Alt minutes per match. Use the available records within short windows, include zero minutes, skip unknown start flags and normalize over windows with evidence. Keep the historical starting share separate from appearance probability and the published provider percentage. Longer history remains available for scoring rates, archive fallback and custom formulas.
+
+Apply the current complete predicted XI to the nearest future fixture only. Require an exact kickoff for dated forecasts. Ignore lineups from played matches. A starting outfield player receives at least 60 projected minutes, a starting keeper 90, including in event exposure and participation scoring. Preserve higher estimates and keep evidence for rate reliability separate from guaranteed minutes. Keep other fixtures, external forecasts, saved squads and user formula definitions intact.
+
+Compute the whole eligible roster in the morning. On a Sports.ru read, overlay the latest flags and probabilities, restoring the original minutes when the start expires or changes. For a complete eleven, mask the nearest Alt slot outside the XI together with its adjusted value and restore both on changes. Use the roster and fixture revision for calculated caches. After the scheduled lineup sync, publish only changed teams from a compatible snapshot under the shared job lock. Percentage-only changes do not require new projections.
 
 Squad pool metadata records the component projection version. Earlier READY pools remain readable until sequential refresh publishes a full revision with the current version. Incremental team refreshes copy player rows only from a revision using that version.
 

@@ -675,7 +675,7 @@ function appendRawMetricExplanation(lines: string[], key: string, value: string 
   lines.push(localizedText(language, "Source: a FotMob-derived aggregate or calculated metric for the selected window (not necessarily a raw provider field).", "Источник: агрегат или вычисленная метрика на основе FotMob для выбранного окна (не обязательно исходное поле провайдера)."));
   lines.push(localizedText(language, `Sample: ${player.matchesPlayed} stat rows, ${player.minutesPlayed} minutes.`, `Выборка: ${player.matchesPlayed} строк статистики, ${player.minutesPlayed} минут.`));
   const numeric = typeof value === "number" ? value : null;
-  const per90 = key.match(/^(.*?)(?:_per_90|_per90)(?:_(l1|l5|l10|365))?$/);
+  const per90 = key.match(/^(.*?)(?:_per_90|_per90)(?:_(l1|l5|l10|l15|365))?$/);
   if (numeric !== null && per90 && player.minutesPlayed > 0) {
     const totalKey = per90[2] ? `${per90[1]}_${per90[2]}` : per90[1];
     const total = scalar(player.rawMetrics?.[totalKey]);
@@ -759,7 +759,7 @@ function macheteColumns(players: MachetePlayerRow[], language: "en" | "ru", hori
     column("fantasyScore", "xFP", "xFP", "Machete expected fantasy points for the selected statistics window.", "Ожидаемые фэнтези-очки Machete по выбранному окну статистики.", 76, true, (p) => p.fantasyScore),
     column("scoringScore", "FP", "ФО", "Fantasy points recalculated from actual events in the selected window.", "Фэнтези-очки, пересчитанные по фактическим событиям выбранного окна.", 72, true, (p) => p.scoringScore ?? null),
     column("alternativeScore", "Alt", "Альт", "Alternative scoring formula result for the selected window.", "Результат альтернативной формулы по выбранному окну.", 72, true, (p) => p.alternativeScore ?? null),
-    column("expectedMinutes", "Exp min", "Ож. мин", "Expected minutes in the next match; playing-time probabilities are included.", "Ожидаемые минуты в следующем матче с учётом вероятностей игрового времени.", 88, true, (p) => p.expectedMinutes ?? null),
+    column("expectedMinutes", "Exp min", "Ож. мин", "Last 5, 10 and 15 matches weighted at 45%, 35% and 20%. Predicted starters get at least 60 minutes in the next match.", "Средние минуты за последние 5, 10 и 15 матчей с весами 45%, 35% и 20%. На ближайший матч игроку в прогнозируемом старте ставим минимум 60 минут.", 88, true, (p) => p.expectedMinutes ?? null),
     column("startProbability", "Appearance %", "Выход %", "Model probability that the player appears on the pitch in the next fixture. This is not a starting-XI probability.", "Вероятность модели, что игрок появится на поле в следующем матче. Это не вероятность выхода в стартовом составе.", 92, true, (p) => percentage(p.startProbability)),
     column("forecastConfidence", "Confidence %", "Увер. %", "Heuristic forecast confidence: data completeness, sample size and playing-time stability, not a probability of points.", "Эвристика уверенности прогноза: полнота данных, размер выборки и стабильность игрового времени; это не вероятность набрать очки.", 102, true, (p) => percentage(p.forecastConfidence)),
     column("minutesDeviation", "Min dev", "Откл. мин", "Variation of recent playing time; a larger value means less stable minutes.", "Разброс недавнего игрового времени: большее значение означает менее стабильные минуты.", 84, true, (p) => p.minutesDeviation ?? null),

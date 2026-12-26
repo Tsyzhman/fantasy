@@ -81,12 +81,17 @@ test("previous component projections are readable and require a full refresh bef
   const teamRefresh = { ...scope, teamIds: [20n] };
 
   assert.ok(parseFantasyPlayerPoolSnapshotMetadata(previous.metadata));
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes
+  assert.deepEqual(await refreshFantasyPlayerPoolSnapshots(prisma, { ...scope, lineupsOnly: true }),
+    { scopes: 1, snapshots: 0, players: 0, failed: [] });
   const upgrade = await refreshFantasyPlayerPoolSnapshots(prisma, { ...scope, onlyMissing: true });
   assert.equal(upgrade.failed.length, 1);
   assert.match(upgrade.failed[0].error, /reached full planner calculation/);
   await assert.rejects(refreshCurrentXiTeamsSnapshot(prisma, teamRefresh), fullRefresh);
 
   ready = current;
+  assert.deepEqual(await refreshFantasyPlayerPoolSnapshots(prisma, { ...scope, lineupsOnly: true }),
+    { scopes: 1, snapshots: 0, players: 0, failed: [] });
   const upToDate = await refreshFantasyPlayerPoolSnapshots(prisma, { ...scope, onlyMissing: true });
   assert.equal(upToDate.snapshots, 0);
   assert.deepEqual(upToDate.failed, []);

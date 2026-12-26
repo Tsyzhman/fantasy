@@ -7,7 +7,9 @@ import { refreshFantasyPlayerPoolSnapshots } from "../src/machete/fantasy-player
 
 async function main() {
   const onlyMissing = process.argv.includes("--only-missing");
-  const args = process.argv.slice(2).filter((arg) => arg !== "--only-missing");
+  const lineupsOnly = process.argv.includes("--lineups-only");
+  if (lineupsOnly && onlyMissing) throw new Error("Choose one refresh mode.");
+  const args = process.argv.slice(2).filter((arg) => arg !== "--only-missing" && arg !== "--lineups-only");
   for (let index = 0; index < args.length; index += 2) {
     if (!["--league-id", "--season"].includes(args[index])) throw new Error(`Unknown argument: ${args[index]}`);
     if (args.indexOf(args[index]) !== index) throw new Error(`Duplicate argument: ${args[index]}`);
@@ -33,6 +35,7 @@ async function main() {
   try {
     const result = await refreshFantasyPlayerPoolSnapshots(prisma, {
       onlyMissing,
+      lineupsOnly,
       ...(leagueId ? { leagueId: BigInt(leagueId) } : {}),
       ...(season ? { season } : {})
     });

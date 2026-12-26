@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readSquadXi } from "./squad-xi-read";
 import { loadStartingXiRefreshes, startingXiFreshnessFromTeams } from "./starting-xi-freshness";
 import { ROTATION_RISK_VERSION, ROTATION_RISK_TTL_MS } from "./rotation-risk";
 
@@ -11,6 +12,7 @@ import { readSnapshotListPlayers, snapshotMembershipMatches, userCanUseCurrentXi
 import { fantasyPlayerPoolTeamRefreshPlayerIds } from "@/machete/fantasy-player-pool-team-roster";
 import {
   buildFantasyStartingXiState,
+  projectionXiState,
   changedFantasyStartingXiTeams
 } from "@/machete/fantasy-player-pool-xi-revision";
 import { defaultFantasyHistorySettings, fantasyHistorySettingsKey } from "@/machete/squad-history";
@@ -84,6 +86,7 @@ export async function refreshFantasyPlayerPoolSnapshots(
     season?: string;
     variants?: FantasyPlayerPoolSnapshotVariant[];
     onlyMissing?: boolean;
+    lineupsOnly?: boolean;
   } = {}
 ): Promise<FantasyPlayerPoolSnapshotRefreshResult> {
   const scopes = await loadFantasyPlayerPoolSnapshotScopes(prisma, options);
@@ -101,6 +104,28 @@ export async function refreshFantasyPlayerPoolSnapshots(
   for (const scope of scopes) {
     for (const variant of variants) {
       try {
+        // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes
+        // Never start a full forecast for a lineup change. Compare the full XI
+        // vector so a different kickoff with the same eleven is also noticed.
+        if (options.lineupsOnly) {
+          const previous = await latestFantasyPlayerPoolSnapshot(prisma, { contestId: scope.contestId, variant });
+          const metadata = parseFantasyPlayerPoolSnapshotMetadata(previous?.metadata);
+          if (!previous || metadata?.componentProjectionVersion !== COMPONENT_PROJECTION_VERSION ||
+              !metadata.startingXiTeamRevisions || !snapshotUsesProviderSchedule(metadata, scope.scheduleRevision)) continue;
+          const current = await loadFantasyStartingXiState(prisma, scope.league);
+          const teamIds = changedFantasyStartingXiTeams(metadata.startingXiTeamRevisions, current.teamRevisions);
+          if (!teamIds.length) continue;
+          const updated = await withFantasyPlayerPoolScopeLock(snapshotScopeKey(scope.league), () =>
+            refreshCurrentXiTeamsSnapshotUnlocked(prisma, {
+              leagueId: scope.league.leagueId, season: scope.league.season, teamIds, incrementalOnly: true
+            })
+          );
+          if (updated && updated.id !== previous.id) {
+            result.snapshots++;
+            result.players += updated.playersCount;
+          }
+          continue;
+        }
         if (options.onlyMissing) {
           const existing = await latestFantasyPlayerPoolSnapshot(prisma, { contestId: scope.contestId, variant });
           const metadata = parseFantasyPlayerPoolSnapshotMetadata(existing?.metadata);
@@ -150,7 +175,7 @@ export async function buildAndPublishFantasyPlayerPoolSnapshot(
   variant: FantasyPlayerPoolSnapshotVariant
 ) {
   const startedAt = new Date();
-  // XI may change mid-calculation. The UI applies the latest complete roster.
+  // Pin the calculation and its revision to the same fixture and roster.
   const xiAfter = await loadFantasyStartingXiState(prisma, scope.league);
   const data = await loadFantasySquadPlannerData(
     prisma,
@@ -159,6 +184,7 @@ export async function buildAndPublishFantasyPlayerPoolSnapshot(
     null,
     {
       readiness: undefined,
+      projectionXi: xiAfter.xi,
       historySettings: defaultFantasyHistorySettings,
       skipSavedSquads: true,
       provider: "SPORTS_RU",
@@ -223,7 +249,7 @@ export async function refreshCurrentXiTeamsSnapshot(
 
 async function refreshCurrentXiTeamsSnapshotUnlocked(
   prisma: PrismaClient,
-  input: { leagueId: bigint; season: string; teamIds: bigint[] }
+  input: { leagueId: bigint; season: string; teamIds: bigint[]; incrementalOnly?: boolean }
 ) {
   const scope = (await loadFantasyPlayerPoolSnapshotScopes(prisma, {
     leagueId: input.leagueId,
@@ -235,6 +261,7 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
     variant: FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI
   });
   if (!previous) {
+    if (input.incrementalOnly) return null;
     return buildAndPublishFantasyPlayerPoolSnapshot(prisma, scope, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI);
   }
 
@@ -244,9 +271,10 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
     previousMetadata.providerIdentityVersion !== 1 ||
     !snapshotUsesProviderSchedule(previousMetadata, scope.scheduleRevision) ||
     previousMetadata.componentProjectionVersion !== COMPONENT_PROJECTION_VERSION ||
-    !fantasyPlayerPoolSnapshotHasCurrentRotationRisk(previous.metadata) ||
+    (!input.incrementalOnly && !fantasyPlayerPoolSnapshotHasCurrentRotationRisk(previous.metadata)) ||
     !await snapshotMatchesPrices(prisma, scope, previous)
   ) {
+    if (input.incrementalOnly) return null;
     return buildAndPublishFantasyPlayerPoolSnapshot(prisma, scope, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI);
   }
   // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
@@ -262,7 +290,8 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
     },
     select: { matchId: true }
   }) : null;
-  if (recoveredMatch) return buildAndPublishFantasyPlayerPoolSnapshot(prisma, scope, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI);
+  if (recoveredMatch) return input.incrementalOnly ? null
+    : buildAndPublishFantasyPlayerPoolSnapshot(prisma, scope, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI);
 
   const xiBefore = await loadFantasyStartingXiState(prisma, scope.league);
   // Compare the complete stored team vector, not merely the current global XI
@@ -290,6 +319,7 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
     authoritativeRoster.rosterOverrides
   );
   if (playerIds.length === 0) {
+    if (input.incrementalOnly) return null;
     return buildAndPublishFantasyPlayerPoolSnapshot(prisma, scope, FANTASY_PLAYER_POOL_SNAPSHOT_CURRENT_XI);
   }
   const data = await loadFantasySquadPlannerData(
@@ -299,6 +329,7 @@ async function refreshCurrentXiTeamsSnapshotUnlocked(
     null,
     {
       playerIds,
+      projectionXi: xiBefore.xi,
       historySettings: defaultFantasyHistorySettings,
       skipSavedSquads: true,
       provider: "SPORTS_RU",
@@ -410,16 +441,17 @@ export async function loadSnapshotProjectionDetails(
 export { userCanUseCurrentXiFantasyPlayerPoolSnapshot };
 
 export async function loadFantasyStartingXiRevision(
-  prisma: Pick<Prisma.TransactionClient, "teamPlayerSeason">,
+  prisma: Pick<Prisma.TransactionClient, "teamPlayerSeason" | "$queryRaw">,
   league: Pick<SharedLeagueSeasonOption, "leagueId" | "season">
 ) {
   return (await loadFantasyStartingXiState(prisma, league)).revision;
 }
 
 async function loadFantasyStartingXiState(
-  prisma: Pick<Prisma.TransactionClient, "teamPlayerSeason">,
+  prisma: Pick<Prisma.TransactionClient, "teamPlayerSeason" | "$queryRaw">,
   league: Pick<SharedLeagueSeasonOption, "leagueId" | "season">
 ) {
+  if (typeof prisma.$queryRaw === "function") return projectionXiState(await readSquadXi(prisma, league));
   const roster = await prisma.teamPlayerSeason.findMany({
     where: {
       leagueId: league.leagueId,
@@ -429,7 +461,7 @@ async function loadFantasyStartingXiState(
     select: { teamId: true, playerId: true, isStarter: true },
     orderBy: [{ teamId: "asc" }, { playerId: "asc" }]
   });
-  return buildFantasyStartingXiState(roster);
+  return { ...buildFantasyStartingXiState(roster), xi: undefined };
 }
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#transfer-rules */
@@ -621,7 +653,7 @@ async function publishFullFantasyPlayerPoolSnapshot(
       }
     });
     await insertSnapshotPlayers(tx, snapshotId, input.players);
-    // Keep requests submitted during calculation for the next daily pass.
+    // Keep requests submitted during calculation for the next pass.
     await tx.fantasyPlayerPoolRefreshRequest.deleteMany({
       where: { leagueId: input.scope.league.leagueId, season: input.scope.league.season, requestedAt: { lte: input.startedAt } }
     });

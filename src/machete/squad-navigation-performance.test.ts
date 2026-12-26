@@ -34,9 +34,11 @@ test("showing the header and breadcrumbs does not start home or league fetches",
   assert.match(link, /onFocus=\{activate\}/);
 });
 
-test("shared fixture and full player-pool work is coalesced for five minutes", () => {
+// @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes
+test("shared fixture and full player-pool work is coalesced for five minutes per lineup revision", () => {
   assert.match(plannerSource, /fantasyPlayerPoolCacheTtlMs = 5 \* 60_000/);
-  assert.match(plannerSource, /_max: \{ startingXiChangedAt: true \}/);
+  assert.match(plannerSource, /return projectionXiState\(xi\)\.revision/);
+  assert.equal(plannerSource.match(/lineupCacheRevision\(prisma, league\)/g)?.length, 2);
   assert.match(plannerSource, /startingXiRevision/);
   assert.match(plannerSource, /upcomingRoundFixturesCacheTtlMs = 5 \* 60_000/);
   assert.match(plannerSource, /upcomingRoundFixturesCache\.getOrCreate/);

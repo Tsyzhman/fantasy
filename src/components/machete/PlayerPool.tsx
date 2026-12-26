@@ -615,7 +615,7 @@ export function playerPoolOptionalColumns(players: FantasyPlannerPlayer[], horiz
     column("nationality", "Nationality", "Гражданство", "Player nationality from FotMob metadata.", "Гражданство игрока из метаданных FotMob.", false, 120),
     column("rosterStarter", "XI flag", "Старт", "The club's current starting-XI flag edited on the team page. This is a shared roster marker, not the model's start probability.", "Текущая отметка стартовых 11 клуба, установленная на странице команды. Это общий признак состава, а не вероятность старта модели.", false),
     column("rotationRisk", "RR %", "RR %", "Rotation risk from 50/20/10/5 known lineups and rest. Baseline, not a calibrated probability.", "Риск ротации по 50/20/10/5 известным составам и отдыху. Baseline, не откалиброванная вероятность."),
-    column("expectedMinutes", "Exp min", "Ож. мин", "Expected playing time in the next match, from 0 to 90 minutes. It scales all per-90 event rates; 80 or more minutes count as a full fantasy match.", "Ожидаемое игровое время в следующем матче от 0 до 90 минут. Им масштабируются все показатели per 90; 80 минут и больше считаются полным фэнтези-матчем."),
+    column("expectedMinutes", "Exp min", "Ож. мин", "Default forecast uses 45% of the last 5 match average, 35% of the last 10 and 20% of the last 15. Predicted starters get at least 60 minutes in the next match. 80 minutes count as a full fantasy match.", "Средние минуты за последние 5, 10 и 15 матчей с весами 45%, 35% и 20%. На ближайший матч игроку в прогнозируемом старте ставим минимум 60 минут. От 80 минут засчитываем полный матч."),
     column("startProbability", "Appearance %", "Выход %", "Model probability that the player appears on the pitch in the next fixture. This stored forecast field is not a starting-XI probability.", "Вероятность модели, что игрок появится на поле в следующем матче. Это сохранённое поле прогноза не является вероятностью выхода в стартовом составе."),
     column("sixtyProbability", "60 min %", "60 мин %", "Estimated probability of reaching 60 minutes. It controls the fantasy threshold for the higher appearance score and is not assumed to be 100% for every attacker.", "Оценка вероятности провести не менее 60 минут. Она управляет порогом повышенных очков за участие и не считается автоматически равной 100% для всех атакующих игроков."),
     column("fullMatchProbability", "Full %", "Фулл %", "Estimated probability of a full fantasy match. In the forecast pipeline, 80 expected minutes already count as full time to absorb normal prediction error.", "Оценка вероятности полного фэнтези-матча. В прогнозном пайплайне 80 ожидаемых минут уже считаются полным матчем с учётом обычной погрешности модели."),
@@ -895,7 +895,7 @@ export function appendHistoricalMetricCalculation(lines: string[], key: string, 
     lines.push(localizedText(language, "The appearance numerator is not retained in this row, so the displayed probability is not reconstructed with a false matches/matches fraction.", "Числитель выходов на поле в этой строке не сохраняется, поэтому показатель не раскладывается через ложную дробь «матчи/матчи»."));
     return;
   }
-  const per90Match = key.match(/^(.*?)(?:_per_90|_per90)(?:_(l1|l5|l10|365))?$/);
+  const per90Match = key.match(/^(.*?)(?:_per_90|_per90)(?:_(l1|l5|l10|l15|365))?$/);
   if (per90Match && minutes !== null && minutes > 0) {
     const totalKey = per90Match[2] ? `${per90Match[1]}_${per90Match[2]}` : per90Match[1];
     const total = finiteMetric(stats[totalKey]);

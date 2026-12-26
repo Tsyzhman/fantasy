@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildFantasyStartingXiState, changedFantasyStartingXiTeams } from "./fantasy-player-pool-xi-revision";
+import { buildFantasyStartingXiState, changedFantasyStartingXiTeams, projectionXiState } from "./fantasy-player-pool-xi-revision";
 
 const roster = [
   { teamId: 10n, playerId: 1n, isStarter: true },
@@ -10,6 +10,18 @@ const roster = [
   { teamId: 20n, playerId: 4n, isStarter: false },
   { teamId: 30n, playerId: 5n, isStarter: true }
 ];
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
+test("only effective starters, roster membership and fixture change the playing time revision", () => {
+  const team = { roster: { "1": true, "2": false }, complete: true, kickoff: "2026-12-26T12:30:00Z", chances: {} };
+  const state = (changes: Partial<typeof team>) => projectionXiState({
+    revision: "source", teams: { "10": { ...team, ...changes }, "20": team }
+  }).teamRevisions;
+  assert.deepEqual(state({}), state({ chances: { "1": { percent: 80 } } }));
+  for (const change of [{ complete: false }, { kickoff: "2026-12-29T15:00:00Z" }, { roster: { "1": false, "2": true } }]) {
+    assert.deepEqual(changedFantasyStartingXiTeams(state({}), state(change)), [10n]);
+  }
+});
 
 test("XI vectors are independent of query order and repeated identical memberships", () => {
   const expected = buildFantasyStartingXiState(roster);

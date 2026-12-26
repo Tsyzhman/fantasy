@@ -8,6 +8,8 @@ import {
   sportsRuSeasonAliases
 } from "./squad-price-roster";
 import { type PlannerFixture } from "./squad-team-strength";
+import { loadSquadXi } from "./squad-xi-read";
+import { matchesSquadXi, type SquadXi } from "./squad-xi";
 import {
   buildFixtureComponentInputs, buildFormulaProjectionIndex, fixtureTeamProjectionKey,
   fixturePlayerProjectionKey, fantasyPlannerPosition, modelForecastPointsByRound
@@ -120,6 +122,7 @@ export async function loadFantasySquadPlannerData(
   squadId?: string | null,
   options?: {
     playerIds?: bigint[];
+    projectionXi?: SquadXi;
     readiness?: PlannerReadiness;
     historySettings?: FantasyHistorySettings;
     deferFormulaProjections?: boolean;
@@ -272,7 +275,7 @@ async function readPlannerInputs(...args: Parameters<typeof loadFantasySquadPlan
   const schedule = loadUpcomingRoundFixtures(
     prisma, league, provider, scopedContest?.id ?? null, scopedContest?.scheduleRevision ?? null
   );
-  const [savedSquads, fotmobRosterRows, playerRows, roundsAndFixtures, foontasyRows, modelForecastRows, baltikaMetricsByName, fplOfficialScoreRows] = await Promise.all([
+  const [savedSquads, fotmobRosterRows, playerRows, roundsAndFixtures, foontasyRows, modelForecastRows, baltikaMetricsByName, fplOfficialScoreRows, xi] = await Promise.all([
     options?.skipSavedSquads
       ? Promise.resolve([])
       : prisma.userFantasySquad.findMany({
@@ -345,7 +348,10 @@ async function readPlannerInputs(...args: Parameters<typeof loadFantasySquadPlan
           orderBy: [{ gameweek: "desc" }, { fetchedAt: "desc" }],
           select: { playerId: true, gameweek: true, points: true, breakdown: true, status: true }
         })
-      : Promise.resolve([])
+      : Promise.resolve([]),
+    options?.deferFormulaProjections || typeof prisma.$queryRaw !== "function"
+      ? undefined
+      : options?.projectionXi ?? loadSquadXi(prisma, league)
   ]);
   const rosterRows = applySportsRuRosterOverrides(
     fotmobRosterRows.map((row) => ({
@@ -390,6 +396,9 @@ async function readPlannerInputs(...args: Parameters<typeof loadFantasySquadPlan
       }
     : playerRows;
   const effectivePlayerRows = projectionRows;
+  // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes
+  // Use one dated XI for both formulas, independently of the visible history filters.
+  const lineup = xi ? { xi, now: Date.now() } : undefined;
   const projectedByPlayerTeam = new Map(effectivePlayerRows.rows.map((row) => [playerTeamKey(row.playerId, row.teamId), row]));
   const opponentAdjustments = new Map(effectivePlayerRows.friendRows.flatMap((row) =>
     row.opponentAttackAdjustment ? [[playerTeamKey(row.playerId, row.teamId), row.opponentAttackAdjustment] as const] : []
@@ -402,7 +411,8 @@ async function readPlannerInputs(...args: Parameters<typeof loadFantasySquadPlan
         providerPositionsByPlayerId,
         effectivePlayerRows.expectedProjectionConfig,
         false,
-        isFpl ? "FPL" : "GENERIC"
+        isFpl ? "FPL" : "GENERIC",
+        lineup
       );
   const friendAlternativeProjections = options?.deferFormulaProjections
     ? emptyComponentProjectionIndex()
@@ -411,9 +421,10 @@ async function readPlannerInputs(...args: Parameters<typeof loadFantasySquadPlan
         roundsAndFixtures,
         providerPositionsByPlayerId,
         effectivePlayerRows.alternativeProjectionConfig,
-        // Calculate every Sports player once. Apply XI availability on read.
+        // Sports still projects the entire roster. Only Alt availability is masked on read.
         isFpl,
-        isFpl ? "FPL" : "GENERIC"
+        isFpl ? "FPL" : "GENERIC",
+        lineup
       );
   const researchAsOf = new Date();
   const researchRounds = provider === "SPORTS_RU" && !options?.deferFormulaProjections
@@ -433,7 +444,7 @@ async function readPlannerInputs(...args: Parameters<typeof loadFantasySquadPlan
       componentProjections, effectivePlayerRows, officialFplForecastAdjustmentsByPlayerId,
       preferredProjectionEngine, friendAlternativeProjections, baltikaMetricsByName,
       officialFplPointsByPlayerId, hasResearchRounds, researchRounds, fivePlusFeatures,
-      roundComponentPoints, opponentAdjustments, league, starterStatusKnown
+      roundComponentPoints, opponentAdjustments, league, starterStatusKnown, lineup
     }
   };
 }
@@ -448,7 +459,7 @@ function calculateRosterPlayers(
     componentProjections, effectivePlayerRows, officialFplForecastAdjustmentsByPlayerId,
     preferredProjectionEngine, friendAlternativeProjections, baltikaMetricsByName,
     officialFplPointsByPlayerId, hasResearchRounds, researchRounds, fivePlusFeatures,
-    roundComponentPoints, opponentAdjustments, league, starterStatusKnown
+    roundComponentPoints, opponentAdjustments, league, starterStatusKnown, lineup
   } = inputs;
   return rosterRows.flatMap((row) => {
     const playerId = String(row.playerId);
@@ -458,7 +469,14 @@ function calculateRosterPlayers(
       roundsAndFixtures.fixturesByTeamRound.get(round.id)?.get(teamId) ?? []
     );
     const nextRoundFixtures = teamFixturesByRound[0] ?? [];
-    const nextFixture = nearestPlannerFixture(teamFixturesByRound.flat());
+    const fixturesForTeam = teamFixturesByRound.flat();
+    const nextFixture = nearestPlannerFixture(lineup
+      ? fixturesForTeam.filter(f => f.kickoffAt && +f.kickoffAt > lineup.now)
+      : fixturesForTeam) ?? nearestPlannerFixture(fixturesForTeam);
+    const teamXi = lineup?.xi.teams[teamId];
+    const forecastStarter = lineup
+      ? matchesSquadXi(teamXi, nextFixture?.kickoffAt?.getTime() ?? NaN, lineup.now) && teamXi.roster[playerId] === true
+      : isFpl && row.isStarter === true;
     const priceRow = prices.byPlayerId.get(playerId);
     const providerPosition = providerPositionsByPlayerId.get(playerId) ?? (priceRow ? sportsRuPricePosition(priceRow) : null);
     const position = fantasyPlannerPosition(providerPosition, row.position, projected?.position ?? null);
@@ -662,13 +680,18 @@ function calculateRosterPlayers(
     const fixtureDifficulties = teamFixturesByRound.map((teamFixtures) => {
       return aggregateRoundDifficulty(teamFixtures, positionGroup);
     });
+    // Even when a team forecast lacks xG, the confirmed forecast of playing time is available.
+    const nextMetrics = componentProjections.formulaMetricsByFixturePlayer.get(nextFixturePlayerKey);
+    const baseMinutes = typeof nextMetrics?.base_expected_minutes === "number"
+      ? nextMetrics.base_expected_minutes : nextComponentProjection?.expectedMinutes ?? projected?.expectedMinutes ?? null;
+    const expectedMinutes = forecastStarter ? Math.max(baseMinutes ?? 0, positionGroup === "GK" ? 90 : 60) : baseMinutes;
     const forecastExplanation = buildFantasyForecastExplanation({
       matchesPlayed: projected?.matchesPlayed ?? 0,
-      expectedMinutes: nextComponentProjection?.expectedMinutes ?? projected?.expectedMinutes ?? null,
+      expectedMinutes,
       forecastConfidence: projected?.forecastConfidence ?? null,
       recentFp,
       fixtureDifficulties,
-      isStarter: isFpl && row.isStarter === true
+      isStarter: forecastStarter
     });
     if (projectionEngine === "COMPONENT_XFP_V1" && componentPredictedFp !== null) {
       forecastExplanation.factors.unshift("Component xFP: team forecast allocated by player xG/xA and expected minutes");
@@ -771,7 +794,10 @@ function calculateRosterPlayers(
         modelT3Status: modelT3?.status ?? null,
         modelT5Status: modelT5?.status ?? null,
         modelForecastCalculatedAt: (modelT5?.calculatedAt ?? modelT3?.calculatedAt)?.toISOString() ?? null,
-        expectedMinutes: nextComponentProjection?.expectedMinutes ?? projected?.expectedMinutes ?? null,
+        expectedMinutes,
+        historicalStartProbability: typeof nextMetrics?.historical_start_probability === "number"
+          ? nextMetrics.historical_start_probability : null,
+        ...(expectedMinutes !== baseMinutes ? { minutesBeforeStart: baseMinutes } : {}),
         startProbability: nextComponentProjection?.probabilities.appearance ?? null,
         forecastConfidence: projected?.forecastConfidence ?? null,
         forecastFactors: forecastExplanation.factors,

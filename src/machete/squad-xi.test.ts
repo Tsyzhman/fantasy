@@ -45,6 +45,22 @@ test("incomplete or unrelated XI, a past kickoff and FPL never suppress the proj
   assert.deepEqual(applySquadXi([blank], xi(false), now)[0].alternativeRoundPoints, [0, null]);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes */
+test("a live XI can promote and demote a player without carrying minutes to another game", () => {
+  const low = { ...player, expectedMinutes: 21 };
+  const [starter] = applySquadXi([low], xi(true), now);
+  assert.equal(starter.expectedMinutes, 60);
+  assert.equal(low.expectedMinutes, 21);
+  const [again] = applySquadXi([starter], xi(true), now);
+  assert.equal(again.minutesBeforeStart, 21);
+  assert.equal(applySquadXi([again], xi(false), now)[0].expectedMinutes, 21);
+  assert.equal(applySquadXi([again], xi(true, false), now)[0].expectedMinutes, 21);
+  assert.equal(applySquadXi([again], xi(true), now + 60_000)[0].expectedMinutes, 21);
+  assert.equal(applySquadXi([low], xi(true, true, "2026-12-27T14:00:00Z"), now)[0].expectedMinutes, 21);
+  assert.equal(applySquadXi([{ ...low, expectedMinutes: 82 }], xi(true), now)[0].expectedMinutes, 82);
+  assert.equal(applySquadXi([{ ...low, positionGroup: "GK" }], xi(true), now)[0].expectedMinutes, 90);
+});
+
 test("streamed audit retains complete, missing and zero-valued field coverage", () => {
   const rows = [{ position: "GK", minutes: 90, rating: 7, saves: 0, goalsConceded: 1 }, { minutes: null, saves: null }, { assists: 0 }];
   const streamed = new StatCoverage();

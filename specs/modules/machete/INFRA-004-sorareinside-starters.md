@@ -60,6 +60,8 @@ An operator may review a known birth-date discrepancy after corroborating the pl
 <a name="apply"></a>
 
 ## Application and competition {#apply}
+The current forecast drives the one-match playing-time minimum in `spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes`. Include kickoff and active XI membership in the projection revision. A last-played fallback can supply flags but cannot grant a future start. Refresh changed teams after the scheduled sync, without a new timer or full league calculation. Changes to percentages alone use the existing live overlay.
+
 Only `lineup_players.starting_players`, exactly 11 unique players and one goalkeeper; not alternate_players and not the total start percentage. Game_id, team.id, is_published and future date are checked immediately before recording. In one transaction, under the existing starting-xi lock, the checkboxes are changed and a CURRENT_XI snapshot update request is written. Restoring an inactive starter also queues a refresh when that player already had a starter flag. Metadata stores match ID, kickoff, lineup ID, check time, source and fingerprint, including the case of permanent checkmarks. As long as the prediction is for a future match, other automated sources will not overwrite it. Manually setting the base retains the same scenario; the next import applies the current forecast according to the schedule.
 
 Ordinary club-roster refreshes atomically merge their metadata into the current database row and never replace the `probableLineup` field. Logo/short-name updates preserve the forecast's source, selected fixture, check time and fingerprint, including when a lineup publication happens concurrently.

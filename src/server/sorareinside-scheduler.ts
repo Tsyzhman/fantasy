@@ -111,6 +111,14 @@ export function startSorareInsideScheduler() {
   const run = async () => {
     try { await runSorareInsideSyncNow(); }
     catch (error) { logger.error("SorareInside sync failed; prior flags preserved for unapplied teams", { error: safeError(error) }); }
+    // @spec spec://modules/machete/FEAT-001-global-ranking-strategy#starter-event-minutes
+    // Coalesce all lineup feeds in the scheduled pass, outside deadline requests.
+    try {
+      const { refreshChangedLineupTeams } = await import("./fantasy-player-pool-snapshot-scheduler");
+      await refreshChangedLineupTeams();
+    } catch (error) {
+      logger.error("Lineup team refresh failed, keeping the previous snapshot.", { error: safeError(error) });
+    }
   };
   void run().finally(schedule);
 }

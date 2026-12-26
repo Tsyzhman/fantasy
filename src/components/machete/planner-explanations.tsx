@@ -16,8 +16,9 @@ export function fantasyForecastTitle(player: FantasyPlannerPlayer, language: UiL
   if (player.expectedMinutes !== null && player.expectedMinutes !== undefined) {
     lines.push(localizedText(language, `Expected minutes: ${Math.round(player.expectedMinutes)}`, `Ожидаемые минуты: ${Math.round(player.expectedMinutes)}`));
   }
-  if (player.startProbability !== null && player.startProbability !== undefined) {
-    lines.push(localizedText(language, `Historical start rate: ${Math.round(player.startProbability * 100)}%`, `Историческая доля стартов: ${Math.round(player.startProbability * 100)}%`));
+  if (player.historicalStartProbability != null) {
+    const starts = Math.round(player.historicalStartProbability * 100);
+    lines.push(localizedText(language, `Weighted starts over 5, 10 and 15 matches (45%, 35%, 20%) · ${starts}%`, `Доля стартов за 5, 10 и 15 матчей с весами 45%, 35% и 20% · ${starts}%`));
   }
   if (player.forecastConfidence !== null && player.forecastConfidence !== undefined) {
     lines.push(localizedText(language, `Confidence heuristic: ${Math.round(player.forecastConfidence * 100)}%`, `Эвристика уверенности: ${Math.round(player.forecastConfidence * 100)}%`));

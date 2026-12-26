@@ -3,6 +3,7 @@ import { type PlannerFixture, inversePoissonOver15Probability, numericOrNull, cl
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 import { calculateCustomFormulaScore } from "@/lib/scoring/formula";
 import { type ProjectionFormulaConfig } from "./projection-formula-config";
+import { matchesSquadXi, type SquadXi } from "./squad-xi";
 import { ProjectionInputError, projectTeamPlayers, type PlayerFixtureProjection, type ProbableParticipantInput, type ProjectedTeamTotals } from "./deterministic_fantasy_projection";
 import { archivedExpectedMinutes, blendArchivedEventRate, positionEventPriorPer90 } from "./player-season-prior";
 import { type SharedMachetePlayerRow } from "./shared_read_model";
@@ -178,8 +179,8 @@ export const starterPer90FullReliabilityMinutes = 450;
 export const starterPer90MinimumReliability = 0.25;
 
 // Increment when changes require rebuilding the materialized forecast pool.
-export const COMPONENT_PROJECTION_VERSION = 7 as const;
-const foStarterEventMinutesFloor = 55;
+export const COMPONENT_PROJECTION_VERSION = 8 as const;
+const starterEventMinutesFloor = 60;
 
 export const completeTeamPlayerMinutes = 11 * 90;
 
@@ -207,7 +208,8 @@ export function buildFormulaProjectionIndex(
   sportsPositionsByPlayerId: Map<string, string>,
   config: ProjectionFormulaConfig,
   probableXiOnly = false,
-  scoringScope: "GENERIC" | "FPL" = "GENERIC"
+  scoringScope: "GENERIC" | "FPL" = "GENERIC",
+  lineup?: { xi: SquadXi; now: number }
 ): ComponentProjectionIndex {
   const byFixturePlayer = new Map<string, PlayerFixtureProjection>();
   const formulaMetricsByFixturePlayer = new Map<string, Record<string, unknown>>();
@@ -225,17 +227,25 @@ export function buildFormulaProjectionIndex(
       for (const fixture of fixtures) uniqueFixtures.set(fixtureTeamProjectionKey(fixture.id, fixture.teamId), fixture);
     }
   }
-  const nearestFixtureIdByTeam = nearestFixtureIdsByTeam(uniqueFixtures.values());
-  const starterExposureFloor = !probableXiOnly && scoringScope === "GENERIC" ? foStarterEventMinutesFloor : 0;
+  const nearestFixtureIdByTeam = nearestFixtureIdsByTeam(lineup
+    ? [...uniqueFixtures.values()].filter(f => f.kickoffAt && +f.kickoffAt > lineup.now)
+    : uniqueFixtures.values());
 
   for (const [fixtureTeamKey, fixture] of uniqueFixtures) {
     try {
       const starterFloorApplies = nearestFixtureIdByTeam.get(fixture.teamId) === fixture.id;
+      const team = lineup?.xi.teams[fixture.teamId];
+      const useLineup = lineup && starterFloorApplies &&
+        matchesSquadXi(team, fixture.kickoffAt?.getTime() ?? NaN, lineup.now);
       const rankedCandidates = rankPipelineCandidates(
         (rowsByTeam.get(fixture.teamId) ?? [])
-          .map((row) => pipelineParticipant(
-            row, sportsPositionsByPlayerId.get(row.playerId), config, starterFloorApplies, scoringScope, starterExposureFloor
-          ))
+          .map((row) => {
+            const isStarter = lineup ? !!useLineup && team?.roster[row.playerId] === true : row.isStarter;
+            return pipelineParticipant(
+              row.isStarter === isStarter ? row : { ...row, isStarter },
+              sportsPositionsByPlayerId.get(row.playerId), config, starterFloorApplies, scoringScope
+            );
+          })
           .filter((entry): entry is PipelineParticipant => entry !== null)
       );
       const historyCandidates = probableXiOnly
@@ -250,8 +260,7 @@ export function buildFormulaProjectionIndex(
       );
       const guardedAllocation = applySparseTeamAttackAllocationGuard(candidates, teamContext);
       const participants = guardedAllocation.participants;
-      const team = pipelineTeamTotals(fixture, participants, teamContext);
-      const projection = projectTeamPlayers(team, participants);
+      const projection = projectTeamPlayers(pipelineTeamTotals(fixture, participants, teamContext), participants);
 
       const byId = new Map(candidates.map(entry => [entry.input.playerId, entry]));
       for (const player of projection.players) {
@@ -295,7 +304,7 @@ export function pipelineParticipant(
   config: ProjectionFormulaConfig,
   starterFloorApplies: boolean,
   scoringScope: "GENERIC" | "FPL",
-  starterExposureFloor = 0
+  starterExposureFloor = starterEventMinutesFloor
 ): PipelineParticipant | null {
   const position = normalizeFantasyPosition(fantasyPlannerPosition(sportsPosition ?? null, null, row.position));
   if (position === "UNK") return null;
@@ -327,7 +336,7 @@ export function pipelineParticipant(
     sameTeam: numericOrNull(metrics.archive_prior_same_team) === 1
   });
   metrics.roster_starter = rosterStarterApplies ? 1 : 0;
-  const starterMinuteFloor = position === "GK" ? 90 : 60;
+  const starterMinuteFloor = position === "GK" ? 90 : starterEventMinutesFloor;
   const expectedMinutes = rosterStarterApplies ? Math.max(baseExpectedMinutes, starterMinuteFloor) : baseExpectedMinutes;
   const historyMinutes = Math.max(0, numericOrNull(metrics.minutes_365) ?? row.minutesPlayed ?? 0);
   // Keep historical role and sample reliability separate from the calibrated
@@ -361,7 +370,7 @@ export function pipelineParticipant(
   metrics.expected_minutes = expectedMinutes;
   metrics.per90_sample_minutes = historyMinutes;
   metrics.per90_sample_reliability = sampleReliability;
-  metrics.historical_start_probability = historicalStartProbability;
+  metrics.historical_start_probability = row.startProbability == null ? null : historicalStartProbability;
   metrics.starter_base_minute_reliability = baseMinuteRoleReliability;
   metrics.starter_role_reliability = roleReliability;
   metrics.per90_uplift_reliability = per90UpliftReliability;
@@ -369,9 +378,10 @@ export function pipelineParticipant(
   metrics.event_exposure_minutes = eventExposureMinutes;
   metrics.transfer_rate_penalty = transferRatePenalty;
   const countsAsFullMatch = countsAsFullFantasyMatch(expectedMinutes);
-  const appearance = countsAsFullMatch ? 1 : clamp(formulaValue(config.history.appearanceProbability, metrics), 0, 1);
+  const guaranteedSixty = rosterStarterApplies || countsAsFullMatch;
+  const appearance = guaranteedSixty ? 1 : clamp(formulaValue(config.history.appearanceProbability, metrics), 0, 1);
   metrics.appearance_probability = appearance;
-  const sixtyMinutes = countsAsFullMatch ? 1 : clamp(formulaValue(config.history.sixtyProbability, metrics), 0, appearance);
+  const sixtyMinutes = guaranteedSixty ? 1 : clamp(formulaValue(config.history.sixtyProbability, metrics), 0, appearance);
   metrics.sixty_minute_probability = sixtyMinutes;
   metrics["60_minute_probability"] = sixtyMinutes;
   const fullMatch = countsAsFullMatch ? 1 : clamp(formulaValue(config.history.fullMatchProbability, metrics), 0, sixtyMinutes);
@@ -553,8 +563,10 @@ export function applySparseTeamAttackAllocationGuard(
   candidates: PipelineParticipant[],
   teamContext: Record<string, unknown>
 ) {
+  // A guaranteed start does not add historical evidence for distributing
+  // the team's attack. Keep the sparse-data reserve independent of the floor.
   const eventExposureMinutes = candidates.map((candidate) => Math.min(
-    candidate.input.expectedMinutes ?? 0,
+    numericOrNull(candidate.metrics.base_expected_minutes) ?? candidate.input.expectedMinutes ?? 0,
     numericOrNull(candidate.metrics.event_exposure_minutes) ?? candidate.input.expectedMinutes ?? 0
   ));
   const totalEventExposureMinutes = eventExposureMinutes.reduce((total, minutes) => total + minutes, 0);
