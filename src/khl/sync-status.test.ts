@@ -5,11 +5,25 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { khlSyncStatus, khlRunningCursor, khlCompletedCursor, formatKhlSyncTime } from "./sync-status";
+import { khlSyncStatus, khlRunningCursor, khlCompletedCursor, khlStepStatus, formatKhlSyncTime } from "./sync-status";
 import { KhlSyncStatusPanel } from "../components/khl/KhlSyncStatusPanel";
 
 const first = new Date("2026-09-28T07:22:00Z"), finished = new Date("2026-09-28T07:25:00Z");
 const good = khlSyncStatus({ cursor: { startedAt: first.toISOString(), status: "DONE", sources: [{ source: "Каталог", status: "DONE" }] }, completedAt: finished }, finished);
+
+test("a deferred invalid match keeps a partial run visible even with an ordinary backlog", () => {
+  for (const source of ["КХЛ: текущие протоколы", "КХЛ: архивные протоколы"]) {
+    const detail = { remaining: 335, deferredMatches: 1 };
+    const cursor = khlCompletedCursor(good, first, finished, [{ source, status: khlStepStatus(detail), detail }]);
+    const state = khlSyncStatus({ cursor, completedAt: finished }, first);
+    assert.equal(state.lastAttempt?.status, "PARTIAL");
+    assert.deepEqual(state.lastAttempt?.sources, [{ source, status: "FAILED", remaining: 335 }]);
+    assert.equal(state.lastSuccessAt, good.lastSuccessAt);
+  }
+  assert.equal(khlStepStatus({ remaining: 335, deferredMatches: 0 }), "PENDING");
+  assert.equal(khlStepStatus({ remaining: 0, rechecksRemaining: 335 }), "DONE");
+  assert.equal(khlStepStatus(undefined), "DONE");
+});
 
 test("catalog freshness and unknown full-success time remain separate before the first completed cycle", () => {
   const state = khlSyncStatus(null, first);

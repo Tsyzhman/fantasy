@@ -25,13 +25,21 @@ if [[ -r $backup_root && -x $backup_root ]]; then
 fi
 if command -v journalctl >/dev/null; then journalctl -q --disk-usage || printf 'journal=unavailable\n'; fi
 awk '/^MemAvailable:/ {print "host_memory_available_kib=" $2}' /proc/meminfo
+# A container name can disappear briefly during promotion. Keep the failed
+# inspection visible, but finish the independent database and disk checks.
+inspection_status=0
 for role in web worker postgres; do
-  docker inspect --format 'role={{.Name}} image={{.Config.Image}} running={{.State.Running}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}' "fantasy-scout-$role"
+  if ! docker inspect --format 'role={{.Name}} image={{.Config.Image}} running={{.State.Running}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}' "fantasy-scout-$role" 2>/dev/null; then
+    printf '<4>role=/fantasy-scout-%s running=unknown inspect=failed\n' "$role"
+    inspection_status=1
+  fi
 done
 # Only bounded aggregates and object names go to the rotating system journal.
 headroom=$(dirname "$0")/storage-headroom.awk
 docker exec -i fantasy-scout-postgres psql -XAtq -v ON_ERROR_STOP=1 -U fantasy_app -d fantasy_scout <<'SQL' | awk -v root="$root_available" -v backup="$backup_available" -v volume="$backup_size" -f "$headroom"
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+-- Read reset epochs and object counters from the same statistics snapshot.
+SET LOCAL stats_fetch_consistency='snapshot';
 SET LOCAL statement_timeout = '4s';
 SET LOCAL lock_timeout = '400ms';
 SET LOCAL max_parallel_workers_per_gather=0;
@@ -101,3 +109,4 @@ FROM telegram_outbox GROUP BY GROUPING SETS ((state),()) ORDER BY state;
 ROLLBACK;
 SQL
 docker ps -a --filter label=purpose=fs-isolated-test --format '{{.ID}}' | awk 'END {print "isolated_test_containers=" NR}'
+exit "$inspection_status"

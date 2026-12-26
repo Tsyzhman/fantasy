@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { runManualWebSync, startWebSchedulersWhenActivated } from "./web-scheduler-activation";
+import {
+  runManualWebSync, runWebSync, scheduleWebSync, startWebSchedulersWhenActivated, type WebSyncState
+} from "./web-scheduler-activation";
 
 function pendingChecks() {
   const callbacks: Array<() => void> = [];
@@ -113,4 +115,79 @@ test("failed scheduler initialization retries only on the active release, then s
   pending.callbacks[1]();
   assert.equal(calls, 2);
   assert.equal(pending.callbacks.length, 2);
+});
+
+/** @spec spec://common/INFRA-006-continuous-deployment#runtime */
+test("one scheduled pass waits for manual work, blocks late requests and releases even on failure", async () => {
+  const state: WebSyncState = { started: true };
+  const gate = { path: "" };
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const events: string[] = [];
+  const manual = runWebSync(state, "lineups", "MANUAL", async () => {
+    events.push("one source");
+    await wait;
+    throw new Error("manual failure");
+  }, gate);
+  const scheduled = runWebSync(state, "lineups", "SCHEDULED", async () => {
+    events.push("all sources");
+    assert.equal(await runWebSync(state, "lineups", "SCHEDULED", async () => "duplicate", gate), undefined);
+    throw new Error("scheduled failure");
+  }, gate);
+  for (const trigger of ["MANUAL", "STARTUP", "SCHEDULED"] as const) {
+    assert.equal(await runWebSync(state, "lineups", trigger, async () => "duplicate", gate), undefined);
+  }
+  assert.deepEqual(events, ["one source"]);
+  const finished = Promise.all([assert.rejects(manual, /manual failure/), assert.rejects(scheduled, /scheduled failure/)]);
+  release();
+  await finished;
+  assert.deepEqual(events, ["one source", "all sources"]);
+  assert.equal(await runWebSync(state, "lineups", "MANUAL", async () => "available", gate), "available");
+});
+
+test("drain invalidates the waiting slot, while the new owner has an independent schedule", async () => {
+  const old: WebSyncState = { started: true }, next: WebSyncState = { started: true };
+  let owner = "old";
+  const activation = { path: "activation", commit: "old", read: () => owner };
+  let finish!: () => void;
+  const manual = runWebSync(old, "fpl", "MANUAL", () => new Promise<void>(resolve => { finish = resolve; }), activation);
+  let runs = 0;
+  const run = async () => ++runs;
+  const scheduled = runWebSync(old, "fpl", "SCHEDULED", run, activation);
+  owner = "";
+  finish();
+  await manual;
+  assert.equal(await scheduled, undefined);
+  owner = "next";
+  assert.equal(await runWebSync(old, "fpl", "SCHEDULED", run, activation), undefined);
+  assert.equal(await runWebSync(next, "fpl", "SCHEDULED", run, { ...activation, commit: "next" }), 1);
+  assert.equal(old.running, undefined);
+  assert.equal(old.scheduled, false);
+});
+
+test("a daily timer can fire only once, reschedules after a failure and skips cancelled work", async t => {
+  const state: WebSyncState = { started: true };
+  const due = new Date("2026-12-27T14:30:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: +due - 400 });
+  const callbacks: (() => Promise<void>)[] = [];
+  t.mock.method(globalThis, "setTimeout", (callback: () => Promise<void>) => {
+    callbacks.push(callback);
+    return { unref() {} };
+  });
+  const events: string[] = [];
+  const arm = () => scheduleWebSync(state, due, async () => { events.push("run"); throw Error("failed"); },
+    () => events.push("next"), () => events.push("error"));
+  arm();
+  arm();
+  assert.equal(callbacks.length, 1);
+  await callbacks[0]();
+  assert.equal(callbacks.length, 2);
+  assert.deepEqual(events, []);
+  t.mock.timers.tick(400);
+  await Promise.all([callbacks[0](), callbacks[1](), callbacks[1]()]);
+  assert.deepEqual(events, ["run", "error", "next"]);
+  arm();
+  state.started = false;
+  await callbacks[2]();
+  assert.equal(events.length, 3);
 });

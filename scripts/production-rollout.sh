@@ -70,11 +70,30 @@ rollback_swap() {
   probe_public_release "$old_commit" || return 1
 }
 
+# The bind mount refers to the same inode throughout the release. Restore its
+# contents after stop so the previous release remains usable for recovery.
+# @spec spec://common/INFRA-006-continuous-deployment#recovery
+restore_previous_scheduler_marker() {
+  [[ -n "${suspended_scheduler_marker:-}" ]] || return 0
+  [[ -f "$suspended_scheduler_marker" && ! -L "$suspended_scheduler_marker" ]] || return 1
+  if [[ ! -s "$suspended_scheduler_marker" ]]; then
+    printf '%s\n' "$old_commit" > "$suspended_scheduler_marker" || return 1
+  fi
+  suspended_scheduler_marker=""
+}
+
 # @spec spec://common/INFRA-006-continuous-deployment#runtime
 drain_previous_runtime() {
+  local marker="${old_current_target:?}/.web-schedulers-active"
+  [[ "$phase" == deployed && "$old_current_target" != "$target" ]] || return 1
+  if [[ -f "$marker" && ! -L "$marker" && "$(<"$marker")" == "$old_commit" ]]; then
+    suspended_scheduler_marker="$marker"
+    : > "$marker"
+  fi
   echo "Traffic verified; draining the previous web for 30 seconds."
   sleep 30
   docker container stop -t 30 "$web_rollback" >/dev/null
+  restore_previous_scheduler_marker
   docker container stop -t 10 "$fpl_relay_rollback" >/dev/null
   activate_web_schedulers
 }

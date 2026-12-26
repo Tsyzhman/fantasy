@@ -253,6 +253,11 @@ HARNESS = r'''
 set -Eeuo pipefail
 source "$1"
 scenario="$2"
+old_current_target="$3"
+target="$3/candidate"
+marker="$old_current_target/.web-schedulers-active"
+printf 'old\n' > "$marker"
+exec 8<"$marker"
 web=web; worker=worker; fpl_relay=relay
 web_candidate=web_candidate; fpl_relay_candidate=relay_candidate
 web_rollback=web_old; worker_rollback=worker_old; fpl_relay_rollback=relay_old
@@ -310,12 +315,23 @@ probe_public_release() {
   if [[ "$scenario" == public_terminate && "$1" == new ]]; then kill -TERM "$$"; fi
   audit
 }
-sleep() { [[ "$route" == 3001 ]]; audit; }
-activate_web_schedulers() { [[ "${states[web_old]}" == exited ]]; audit; }
+sleep() {
+  [[ "$route" == 3001 && "$phase" == deployed && "${states[web_old]}" == running ]]
+  [[ ! -s "$marker" ]] && ! read -r -u 8 previous || return 8
+  if [[ "$scenario" == drain_terminate ]]; then kill -TERM "$$"; fi
+  audit
+}
+activate_web_schedulers() {
+  [[ "${states[web_old]}" == exited && "$(<"$marker")" == old ]]
+  read -r -u 8 previous && [[ "$previous" == old ]] || return 8
+  audit
+}
 finish() {
   local code=$?
   trap - EXIT
   set +e
+  restore_previous_scheduler_marker || exit 8
+  [[ "$(<"$marker")" == old ]] || exit 8
   if (( code != 0 )) && [[ "$phase" == swap ]]; then rollback_swap || exit 7; fi
   audit || exit 9
   echo "FINAL_ROUTE=$route WEB=${states[web]} WORKER=${states[worker]} CODE=$code"
@@ -335,8 +351,9 @@ class RolloutTests(unittest.TestCase):
         git_bash = Path("C:/Program Files/Git/bin/bash.exe")
         bash = str(git_bash) if os.name == "nt" and git_bash.is_file() else shutil.which("bash")
         self.assertIsNotNone(bash)
-        return subprocess.run([bash, "-c", HARNESS, "rollout-test", str(ROOT / "production-rollout.sh"), scenario],
-                              capture_output=True, text=True, timeout=15)
+        with tempfile.TemporaryDirectory() as previous:
+            return subprocess.run([bash, "-c", HARNESS, "rollout-test", str(ROOT / "production-rollout.sh"), scenario, previous],
+                                  capture_output=True, text=True, timeout=15)
 
     def test_web_scheduler_acknowledgement_is_exact_and_bounded(self):
         bash = Path("C:/Program Files/Git/bin/bash.exe")
@@ -371,6 +388,11 @@ if wait_for_web_schedulers web "$commit"; then exit 8; fi
         result = self.run_scenario("success")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("FINAL_ROUTE=3001 WEB=running WORKER=running CODE=0", result.stdout)
+
+    def test_interrupted_drain_restores_the_previous_activation_marker_without_reverting_traffic(self):
+        result = self.run_scenario("drain_terminate")
+        self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+        self.assertIn("FINAL_ROUTE=3001 WEB=running WORKER=running CODE=143", result.stdout)
 
     def test_failures_restore_serving_old_version_without_duplicate_workers(self):
         for scenario in ("web_failure", "worker_failure", "routing_failure", "public_failure", "public_terminate"):

@@ -12,11 +12,17 @@ export function isProtocolValidationError(message: string) {
   return message === 'DNP_STATS_CONFLICT' || /^PROTOCOL_/.test(message) && /INVALID|MISMATCH|DUPLICATE|NOT_SINGLE_MATCH/.test(message);
 }
 
-/** Recent corrections hourly, week-old results daily, settled matches weekly. */
-export function protocolRefreshDue(startsAt: Date, completedAt: Date | undefined, now: Date, failed = false) {
+/** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */
+export const dailyProtocolWindowMs = 13 * 60_000;
+type ProtocolMode = "manual" | "daily";
+
+/** A daily queue is built before its last match commits. Without the window
+ * allowance that match would always miss its next weekly run by seconds. */
+export function protocolRefreshDue(startsAt: Date, completedAt: Date | undefined, now: Date, failed = false, mode: ProtocolMode = "manual") {
   if (!completedAt) return true;
   const age = now.getTime() - startsAt.getTime();
-  const ttl = failed || age < 3 * 86400000 ? 50 * 60000 : age < 7 * 86400000 ? 23 * 3600000 : 7 * 86400000;
+  const weeklyTtl = 7 * 86400000 - (mode === "daily" ? dailyProtocolWindowMs : 0);
+  const ttl = failed || age < 3 * 86400000 ? 50 * 60000 : age < 7 * 86400000 ? 23 * 3600000 : weeklyTtl;
   return now.getTime() - completedAt.getTime() >= ttl;
 }
 
@@ -29,9 +35,9 @@ export function protocolRefreshPriority(startsAt: Date, completedAt: Date | unde
 }
 
 export function protocolQueueOrder<T extends { externalId: string; match: { startsAt: Date } | null }>(
-  matches: T[], contestId: string, now: Date, seen: ReadonlyMap<string, Date>, errors: ReadonlyMap<string, string>
+  matches: T[], contestId: string, now: Date, seen: ReadonlyMap<string, Date>, errors: ReadonlyMap<string, string>, mode: ProtocolMode = "manual"
 ) {
-  return matches.filter(m => m.match && protocolRefreshDue(m.match.startsAt, seen.get(`${contestId}:${m.externalId}`), now, errors.has(`${contestId}:${m.externalId}`))).sort((a, b) => {
+  return matches.filter(m => m.match && protocolRefreshDue(m.match.startsAt, seen.get(`${contestId}:${m.externalId}`), now, errors.has(`${contestId}:${m.externalId}`), mode)).sort((a, b) => {
     const keyA = `${contestId}:${a.externalId}`, keyB = `${contestId}:${b.externalId}`;
     const seenA = seen.get(keyA), seenB = seen.get(keyB);
     return protocolRefreshPriority(a.match!.startsAt, seenA, now, errors.has(keyA)) - protocolRefreshPriority(b.match!.startsAt, seenB, now, errors.has(keyB))
@@ -47,7 +53,7 @@ export function dailyProtocolBatches(urgent: number, settled: number) {
 
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations
  * One daily pass owns this queue. Never keep it between invocations. */
-async function prepareProtocolQueue(db: PrismaClient, contestId: string) {
+async function prepareProtocolQueue(db: PrismaClient, contestId: string, mode: ProtocolMode) {
   const now = new Date(), provider = "KHL_PROTOCOL";
   const source = await db.khlSourceContract.findUnique({ where: { provider } });
   const priorCoverage = source?.coverage as { retryAfter?: string; accessError?: string } | null;
@@ -64,7 +70,7 @@ async function prepareProtocolQueue(db: PrismaClient, contestId: string) {
     const error = (c.cursor as { error?: string }).error;
     return error ? [[c.scope, error] as const] : [];
   }));
-  const due = protocolQueueOrder(matches, contestId, now, seen, errors);
+  const due = protocolQueueOrder(matches, contestId, now, seen, errors, mode);
   const priority = (row: typeof matches[number]) => {
     const key = contestId + ":" + row.externalId;
     return protocolRefreshPriority(row.match!.startsAt, seen.get(key), now, errors.has(key));
@@ -82,7 +88,7 @@ type ProtocolQueue = Exclude<Awaited<ReturnType<typeof prepareProtocolQueue>>, {
 /** The CLI still runs one leased batch. Each subsequent batch in a daily pass
  * gets a new lease and commits its own per-match recovery checkpoints. */
 export async function refreshKhlProtocols(db: PrismaClient, contestId: string) {
-  const queue = await prepareProtocolQueue(db, contestId);
+  const queue = await prepareProtocolQueue(db, contestId, "manual");
   if ("blocked" in queue || !queue.due.length) return;
   return runProtocolBatch(db, queue);
 }
@@ -127,7 +133,7 @@ async function runProtocolBatch(db: PrismaClient, queue: ProtocolQueue) {
 
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */
 export async function refreshDailyProtocols(db: PrismaClient, contestId: string, deadline: number) {
-  const queue = await prepareProtocolQueue(db, contestId);
+  const queue = await prepareProtocolQueue(db, contestId, "daily");
   if ("blocked" in queue) throw new Error(queue.blocked);
   const { urgent, settled } = queue;
   const maxBatches = dailyProtocolBatches(urgent, settled);
@@ -145,7 +151,7 @@ export async function drainProtocolQueue<T>(
   let batches = 0;
   while (due.length && batches < maxBatches && Date.now() < deadline) {
     const result = await next();
-    if (!result) return { remaining: due.length, deferred: "LEASE_BUSY", batches };
+    if (!result) return { remaining: due.length, deferred: "LEASE_BUSY", batches, deferredMatches: errors.size };
     if (result.status !== "DONE") throw new Error(result.error ?? result.status);
     due.splice(0, 2);
     batches++;

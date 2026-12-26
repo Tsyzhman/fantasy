@@ -64,6 +64,55 @@ test("weekly correction budget clears 415 old games even with eight new games pe
   }
 });
 
+/** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations */
+test("daily weekly checks tolerate the collection window without shortening manual or retry intervals", () => {
+  const now = new Date("2027-01-03T02:05:00Z");
+  const settled = new Date("2026-10-10T12:00:00Z");
+  const atEdge = new Date("2026-12-27T02:18:00Z");
+  assert.equal(protocolRefreshDue(settled, atEdge, now, false, "daily"), true);
+  assert.equal(protocolRefreshDue(settled, new Date(+atEdge + 1), now, false, "daily"), false);
+  assert.equal(protocolRefreshDue(settled, atEdge, now), false);
+  assert.equal(protocolRefreshDue(settled, new Date(+now - 49 * 60000), now, true, "daily"), false);
+  assert.equal(protocolRefreshDue(new Date(+now - 4 * 86400000), new Date(+now - 22.9 * 3600000), now, false, "daily"), false);
+});
+
+test("four weekly rotations allow real completion times and variable starts without skipping a day", async () => {
+  const epoch = Date.parse("2026-12-20T02:01:00Z"), day = 86400000;
+  const season = Array.from({ length: 420 }, (_, i) => ({
+    externalId: String(i), match: { startsAt: new Date(epoch - 30 * day) }
+  }));
+  const checked = new Map(season.map((m, i) => ["c:" + m.externalId, new Date(epoch - (7 - i % 7) * day + i * 850)]));
+  const visits = new Set<string>();
+  for (let i = 0; i < 28; i++) {
+    const now = new Date(epoch + i * day + (i % 3) * 3 * 60000);
+    const due = protocolQueueOrder(season, "c", now, checked, new Map(), "daily");
+    assert.equal(due.length, 60);
+    let ms = 0;
+    await drainProtocolQueue({ due, errors: new Map() }, Infinity, async () => {
+      for (const { externalId } of due.slice(0, 2)) {
+        assert.equal(Number(externalId) % 7, i % 7);
+        assert.equal(visits.has(externalId), false);
+        visits.add(externalId);
+        checked.set("c:" + externalId, new Date(+now + (ms += 850)));
+      }
+      return { status: "DONE" };
+    }, dailyProtocolBatches(0, season.length));
+    if (i % 7 === 6) {
+      assert.equal(visits.size, season.length);
+      visits.clear();
+    }
+  }
+});
+
+test("an invalid match stays visible while waiting for the lease or next daily budget", async () => {
+  const queue = { due: [1, 2, 3], errors: new Map([["c:2", "PROTOCOL_INVALID"]]) };
+  for (const deadline of [Infinity, 0]) {
+    const result = await drainProtocolQueue(queue, deadline, async () => null);
+    assert.equal(result.remaining, 3);
+    assert.equal(result.deferredMatches, 1);
+  }
+});
+
 test("busy, failed and expired leases do not consume pending matches", async () => {
   const queue = { due: [1, 2, 3], errors: new Map<string, string>() };
   assert.equal((await drainProtocolQueue(queue, 0, async () => assert.fail())).remaining, 3);

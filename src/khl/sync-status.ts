@@ -14,6 +14,14 @@ export type KhlSyncStatus = {
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
+/** A validation failure and an unfinished batch can coexist in either season.
+ * @spec spec://modules/khl/INFRA-001-khl-data-ingestion#sync-status */
+export function khlStepStatus(detail: unknown): KhlSyncSource["status"] {
+  const { deferredMatches, remaining } = record(detail);
+  if (typeof deferredMatches === "number" && deferredMatches > 0) return "FAILED";
+  return typeof remaining === "number" && remaining > 0 ? "PENDING" : "DONE";
+}
+
 function date(value: unknown): string | null {
   if (!(value instanceof Date) && typeof value !== "string") return null;
   const timestamp = new Date(value).getTime();

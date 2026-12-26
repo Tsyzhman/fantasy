@@ -1,5 +1,6 @@
 /** @spec spec://common/INFRA-006-continuous-deployment#runtime */
 import { readFileSync } from "node:fs";
+import { measureJob } from "./job-diagnostics";
 
 type ActivationCheck = {
   path?: string;
@@ -31,6 +32,63 @@ export async function runManualWebSync<T extends { started: boolean }>(
 ): Promise<T | { started: false }> {
   if (!webSchedulersActivated(options)) return { started: false };
   return run();
+}
+
+export type WebSyncTrigger = "STARTUP" | "SCHEDULED" | "MANUAL";
+export type WebSyncState = {
+  started: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  running?: Promise<void>;
+  scheduled?: boolean;
+};
+
+/** @spec spec://common/INFRA-006-continuous-deployment#runtime
+ * Reserve exactly one scheduled pass behind manual work. Only admitted
+ * scheduled work contributes to job diagnostics. A release always resolves
+ * the wait, including a rejected request or revoked scheduler ownership. */
+export async function runWebSync<T>(
+  state: WebSyncState, job: "fpl" | "lineups", trigger: WebSyncTrigger,
+  run: () => Promise<T>, options: ActivationCheck = {}
+): Promise<T | undefined> {
+  const scheduled = trigger === "SCHEDULED";
+  if (state.scheduled || (state.running && !scheduled) || !webSchedulersActivated(options)) return;
+  const previous = state.running;
+  let release!: () => void;
+  const done = new Promise<void>(resolve => { release = resolve; });
+  state.running = done;
+  state.scheduled = scheduled;
+  try {
+    if (previous) {
+      await previous;
+      if (!webSchedulersActivated(options)) return;
+    }
+    return scheduled ? await measureJob(job, run) : await run();
+  } finally {
+    if (state.running === done) {
+      state.running = undefined;
+      state.scheduled = false;
+    }
+    release();
+  }
+}
+
+/** @spec spec://common/INFRA-006-continuous-deployment#runtime */
+export function scheduleWebSync(
+  state: WebSyncState, runAt: Date, run: () => Promise<unknown>, next: () => void, onError: (error: unknown) => void
+) {
+  if (!state.started || state.timer) return;
+  const timer = setTimeout(async () => {
+    if (state.timer !== timer) return;
+    state.timer = undefined;
+    if (!state.started) return;
+    // A wall-clock correction must not cause two runs for the same slot.
+    if (Date.now() < +runAt) return scheduleWebSync(state, runAt, run, next, onError);
+    try { await run(); }
+    catch (error) { onError(error); }
+    finally { next(); }
+  }, Math.max(0, +runAt - Date.now()));
+  state.timer = timer;
+  timer.unref?.();
 }
 
 export function startWebSchedulersWhenActivated(start: () => Promise<void>, options: ActivationOptions = {}) {

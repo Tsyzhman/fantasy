@@ -122,6 +122,8 @@ Without XG-01 the catalog and local options can work. The forecast is marked `XG
 
 History processing prioritizes missing profiles and then the oldest checks. Keep separate deadlines for history, current protocols and the previous season. A batch that still has work reports the remaining count or a deferred state. Keep the last complete status visible across failed or partial attempts.
 
+An invalid protocol in either season marks its source as `FAILED` and the run as `PARTIAL` even if other games await a lease or the next budget. Preserve the remaining count. An ordinary backlog without a source failure is `PENDING`.
+
 The KHL header reads the persisted, contest-scoped `KHL_DAILY / ALL_SOURCES` checkpoint. It distinguishes the latest completed attempt (`DONE`, `PARTIAL`, `PENDING`) from an active run, preserves the previous completed result during a new run, and labels a run older than 35 minutes as interrupted. It never uses the request time as the data refresh time.
 
 The previous Sports season uses `remaining` for unverified cards and unresolved failures. `rechecksRemaining` counts previously confirmed cards due for rotation. This second counter stays visible during a running cycle and does not by itself block completion. A failed refresh remains visible until a successful retry.
@@ -143,6 +145,8 @@ Corrections are atomic and record the two source URLs, previous/new week and obs
 <a name="operations"></a>
 
 ## Update, cache and resources {#operations}
+
+When preparing the daily queue for settled matches, allow the 13-minute protocol window for completion time differences between weekly runs. Keep the exact seven-day interval for manual checks. This allowance never advances a failed match retry, a recent match correction or a provider backoff. The daily request ceiling and ordering are unchanged.
 
 The initial settings below are limited budgets for the pilot, adjusted according to supplier conditions and measurements, but not automatically increased in case of errors.
 

@@ -1,5 +1,5 @@
 /** @spec spec://modules/machete/INFRA-004-sorareinside-starters#freshness */
-import { measureJob } from "@/server/job-diagnostics";
+import { runWebSync, scheduleWebSync, type WebSyncState, type WebSyncTrigger } from "./web-scheduler-activation";
 import { LineupsNotPublishedError, ProbableLineupParseError } from "@/machete/probable-lineup-parsers";
 import { recordFootballSourceCheck } from "./football-source-health";
 import { prisma } from "@/lib/db";
@@ -17,12 +17,6 @@ export const PROBABLE_LINEUP_SYNC_HOUR_UTC = 14;
 export const PROBABLE_LINEUP_SYNC_MINUTE_UTC = 30;
 
 const logger = createLogger("probable-lineups:scheduler");
-
-type SchedulerState = {
-  running: boolean;
-  started: boolean;
-  timer?: ReturnType<typeof setTimeout>;
-};
 
 type SourceRunResult = {
   source: ProbableLineupSourceKey;
@@ -46,7 +40,7 @@ export type ProbableLineupScheduledRunResult = {
 };
 
 const globalForScheduler = globalThis as unknown as {
-  probableLineupScheduler?: SchedulerState;
+  probableLineupScheduler?: WebSyncState;
 };
 
 export function startProbableLineupScheduler() {
@@ -55,14 +49,17 @@ export function startProbableLineupScheduler() {
   if (state.started) return;
 
   state.started = true;
-  void runProbableLineupSyncNow("STARTUP").finally(() => scheduleNextRun(state));
+  void runProbableLineupSyncNow("STARTUP")
+    .catch(error => logger.error("Probable-lineup startup failed.", { error }))
+    .finally(() => scheduleNextRun(state));
   logger.info("Started probable-lineup scheduler with startup catch-up.", {
     scheduledTime: `${String(PROBABLE_LINEUP_SYNC_HOUR_UTC).padStart(2, "0")}:${String(PROBABLE_LINEUP_SYNC_MINUTE_UTC).padStart(2, "0")} UTC`
   });
 }
 
+/** @spec spec://common/INFRA-006-continuous-deployment#runtime */
 export async function runProbableLineupSyncNow(
-  trigger: "STARTUP" | "SCHEDULED" | "MANUAL",
+  trigger: WebSyncTrigger,
   sourceKeys?: readonly ProbableLineupSourceKey[]
 ): Promise<ProbableLineupScheduledRunResult> {
   if (trigger !== "MANUAL" && process.env.PROBABLE_LINEUP_SYNC_ENABLED === "false") {
@@ -70,15 +67,8 @@ export async function runProbableLineupSyncNow(
   }
 
   const definitions = selectProbableLineupSourceDefinitions(sourceKeys);
-  const state = probableLineupSchedulerState();
-  if (state.running) {
-    logger.info("Probable-lineup sync is already running; the trigger was skipped.", { trigger });
-    return emptyRunResult(false);
-  }
-
-  state.running = true;
-  const sources: SourceRunResult[] = [];
-  try {
+  const completed = await runWebSync(probableLineupSchedulerState(), "lineups", trigger, async () => {
+    const sources: SourceRunResult[] = [];
     for (const definition of definitions) {
       try {
         const fetchedAt = new Date();
@@ -178,13 +168,13 @@ export async function runProbableLineupSyncNow(
         });
       }
     }
-  } finally {
-    state.running = false;
-  }
-
-  const result = summarizeRun(sources);
-  logger.info("Probable-lineup synchronization cycle finished.", { trigger, ...result });
-  return result;
+    const result = summarizeRun(sources);
+    logger.info("Probable-lineup synchronization cycle finished.", { trigger, ...result });
+    return result;
+  });
+  if (completed) return completed;
+  logger.info("Probable-lineup trigger skipped while busy or inactive.", { trigger });
+  return emptyRunResult(false);
 }
 
 export function selectProbableLineupSourceDefinitions(sourceKeys?: readonly ProbableLineupSourceKey[]) {
@@ -216,20 +206,17 @@ export function nextProbableLineupSyncAt(now: Date) {
   };
 }
 
-function scheduleNextRun(state: SchedulerState) {
+function scheduleNextRun(state: WebSyncState) {
   if (!state.started) return;
   const schedule = nextProbableLineupSyncAt(new Date());
-  state.timer = setTimeout(async () => {
-    await measureJob("lineups", () => runProbableLineupSyncNow("SCHEDULED"));
-    scheduleNextRun(state);
-  }, schedule.delayMs);
-  state.timer.unref?.();
+  scheduleWebSync(state, schedule.runAt, () => runProbableLineupSyncNow("SCHEDULED"),
+    () => scheduleNextRun(state), error => logger.error("Probable-lineup scheduler failed.", { error }));
   logger.info("Scheduled next probable-lineup synchronization.", { scheduledFor: schedule.label });
 }
 
 function probableLineupSchedulerState() {
   return globalForScheduler.probableLineupScheduler ??
-    (globalForScheduler.probableLineupScheduler = { running: false, started: false });
+    (globalForScheduler.probableLineupScheduler = { started: false });
 }
 
 function summarizeRun(sources: SourceRunResult[]): ProbableLineupScheduledRunResult {

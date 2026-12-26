@@ -2,6 +2,7 @@
 -- Run with psql -X -v ON_ERROR_STOP=1. Capture the output on the monitoring host.
 -- This report never inspects individual accounts, query parameters or raw errors.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL stats_fetch_consistency='snapshot';
 SET LOCAL statement_timeout = '4s';
 SET LOCAL lock_timeout = '400ms';
 SET LOCAL max_parallel_workers_per_gather = 0;
@@ -65,7 +66,9 @@ SELECT league_id, CASE WHEN last_error ILIKE '%not public%' THEN 'not-public'
   count(*), count(next_attempt_at) AS scheduled, min(next_attempt_at) AS earliest_retry
 FROM sports_ru_squad_snapshots WHERE status='UNAVAILABLE' GROUP BY 1,2 ORDER BY 1,2;
 SELECT status, count(*), max(observed_at) AS last_observed FROM sports_trend_snapshots GROUP BY 1;
-SELECT status, count(*), count(*) FILTER (WHERE status='QUEUED' AND next_attempt_at < now() AT TIME ZONE 'UTC') AS overdue
+SELECT status, count(*), count(*) FILTER (
+  WHERE status='QUEUED' AND greatest(due_at,next_attempt_at)<(now() AT TIME ZONE 'UTC')-interval '5 minutes'
+) AS overdue
 FROM deadline_stage_jobs GROUP BY 1;
 SELECT final, count(*), max("observedAt") AS last_check FROM sports_live_lineups GROUP BY 1;
 

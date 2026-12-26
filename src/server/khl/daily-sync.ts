@@ -3,7 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import { refreshKhlCatalogs } from './catalog-scheduler';
 import { refreshKhlHistory } from './history-scheduler';
 import { refreshHistoricalSeason } from './historical-season';
-import { refreshDailyProtocols } from './protocol-scheduler';
+import { dailyProtocolWindowMs, refreshDailyProtocols } from './protocol-scheduler';
 import { refreshOfficialArchive } from './archive-protocol-sync';
 import { refreshKhlOdds } from './odds-sync';
 import { publishRollingForecast } from './rolling-forecast';
@@ -12,7 +12,7 @@ import { refreshKhlBirthDates } from './identity-sync';
 import { refreshKhlInjuries } from './injury-sync';
 import { readKhlSyncStatus } from './sync-status';
 import { refreshKhlFantasyCalendar } from './fantasy-calendar';
-import { khlRunningCursor, khlCompletedCursor } from '@/khl/sync-status';
+import { khlRunningCursor, khlCompletedCursor, khlStepStatus } from '@/khl/sync-status';
 
 /** The production entrypoint holds flock across the entire cycle, including all batches.
  * @spec spec://modules/khl/INFRA-001-khl-data-ingestion#sync-status
@@ -26,10 +26,13 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
   const deadline = startedAt.getTime() + 15 * 60000;
   // Leave a bounded window for corrections and archive progress even on a busy matchday.
   const historyDeadline = startedAt.getTime() + 7 * 60000;
-  const protocolDeadline = deadline - 2 * 60000;
+  const protocolDeadline = startedAt.getTime() + dailyProtocolWindowMs;
   const previousSeasonDeadline = deadline - 90000;
   async function step(source: string, action: () => Promise<unknown>) {
-    try { const detail = await action(); const pending = detail && typeof detail === 'object' && 'remaining' in detail && Number(detail.remaining) > 0; results.push({ source, status: pending ? 'PENDING' : 'DONE', detail }); }
+    try {
+      const detail = await action();
+      results.push({ source, status: khlStepStatus(detail), detail });
+    }
     catch (error) { results.push({ source, status: 'FAILED', detail: error instanceof Error ? error.message : 'SYNC_FAILED' }); }
     console.log(JSON.stringify(results.at(-1)));
   }

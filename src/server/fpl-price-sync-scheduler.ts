@@ -1,6 +1,6 @@
 /** @spec spec://common/structure#root */
 import { telegramDeadlineEnabled } from "@/server/telegram/config";
-import { measureJob } from "@/server/job-diagnostics";
+import { runWebSync, scheduleWebSync, type WebSyncState, type WebSyncTrigger } from "./web-scheduler-activation";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { FplPublicClient } from "@/lib/providers/fpl";
@@ -13,14 +13,8 @@ export { FPL_SCHEDULE_TIME_ZONE, FPL_SCHEDULE_HOURS, FPL_SCHEDULE_MINUTE, nextFp
 
 const logger = createLogger("fpl:price-scheduler");
 
-type SchedulerState = {
-  running: boolean;
-  started: boolean;
-  timer?: ReturnType<typeof setTimeout>;
-};
-
 const globalForScheduler = globalThis as unknown as {
-  fplPriceSyncScheduler?: SchedulerState;
+  fplPriceSyncScheduler?: WebSyncState;
 };
 
 export function startFplPriceSyncScheduler() {
@@ -32,7 +26,8 @@ export function startFplPriceSyncScheduler() {
   scheduleNextFplPriceSync(state);
 }
 
-export async function runFplPriceSyncNow(trigger: "STARTUP" | "SCHEDULED" | "MANUAL"): Promise<{
+/** @spec spec://common/INFRA-006-continuous-deployment#runtime */
+export async function runFplPriceSyncNow(trigger: WebSyncTrigger): Promise<{
   started: boolean;
   result?: FplPriceSyncResult;
   error?: string;
@@ -41,9 +36,10 @@ export async function runFplPriceSyncNow(trigger: "STARTUP" | "SCHEDULED" | "MAN
   if (trigger !== "MANUAL" && (process.env.FPL_ENABLED === "false" || process.env.FPL_PRICE_SYNC_ENABLED === "false")) {
     return { started: false };
   }
-  const state = fplSchedulerState();
-  if (state.running) return { started: false };
-  state.running = true;
+  return await runWebSync(fplSchedulerState(), "fpl", trigger, () => syncPrices(trigger)) ?? { started: false };
+}
+
+async function syncPrices(trigger: WebSyncTrigger) {
   try {
     const client = new FplPublicClient();
     const now = new Date();
@@ -79,23 +75,18 @@ export async function runFplPriceSyncNow(trigger: "STARTUP" | "SCHEDULED" | "MAN
     const message = error instanceof Error ? error.message : String(error);
     logger.error("FPL price synchronization failed; previous snapshot was preserved when available.", { trigger, error: message });
     return { started: true, error: message };
-  } finally {
-    state.running = false;
   }
 }
 
-function scheduleNextFplPriceSync(state: SchedulerState) {
+function scheduleNextFplPriceSync(state: WebSyncState) {
   if (!state.started) return;
   const schedule = nextFplPriceSyncAt(new Date());
-  state.timer = setTimeout(async () => {
-    await measureJob("fpl", () => runFplPriceSyncNow("SCHEDULED"));
-    scheduleNextFplPriceSync(state);
-  }, schedule.delayMs);
-  state.timer.unref?.();
+  scheduleWebSync(state, schedule.runAt, () => runFplPriceSyncNow("SCHEDULED"),
+    () => scheduleNextFplPriceSync(state), error => logger.error("FPL price scheduler failed.", { error }));
   logger.info("Scheduled next FPL price snapshot.", { scheduledFor: schedule.label, slotKey: schedule.slotKey });
 }
 
 function fplSchedulerState() {
   return globalForScheduler.fplPriceSyncScheduler ??
-    (globalForScheduler.fplPriceSyncScheduler = { running: false, started: false });
+    (globalForScheduler.fplPriceSyncScheduler = { started: false });
 }

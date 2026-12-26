@@ -251,6 +251,9 @@ cleanup() {
   exit_code=$?
   trap '' HUP INT TERM
   set +e
+  if [[ -n "${suspended_scheduler_marker:-}" ]]; then
+    restore_previous_scheduler_marker || echo "Previous scheduler marker needs recovery." >&2
+  fi
   if [[ -n "$backup_partial" && "$backup_partial" == "/var/backups/fantasy-scout/pre-${release}-migration.dump.partial" ]]; then
     rm -f -- "$backup_partial"
   fi
