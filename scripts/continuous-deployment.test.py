@@ -338,6 +338,35 @@ class RolloutTests(unittest.TestCase):
         return subprocess.run([bash, "-c", HARNESS, "rollout-test", str(ROOT / "production-rollout.sh"), scenario],
                               capture_output=True, text=True, timeout=15)
 
+    def test_web_scheduler_acknowledgement_is_exact_and_bounded(self):
+        bash = Path("C:/Program Files/Git/bin/bash.exe")
+        binary = str(bash) if os.name == "nt" and bash.is_file() else shutil.which("bash")
+        self.assertIsNotNone(binary)
+        script = r"""
+set -euo pipefail
+source "$1"
+commit=0123456789abcdef0123456789abcdef01234567
+attempts=0
+sleep() { attempts=$((attempts+1)); }
+docker() {
+  [[ "$*" == "logs --tail 256 web" ]] || return 1
+  echo "WEB_SCHEDULERS_READY=previous"
+  echo "WEB_SCHEDULERS_READY=${commit}extra"
+  echo "unrelated WEB_SCHEDULERS_READY=$commit"
+  if [[ "$attempts" -ge "$ready_after" ]]; then echo "WEB_SCHEDULERS_READY=$commit"; fi
+}
+ready_after=2
+wait_for_web_schedulers web "$commit"
+[[ "$attempts" == 2 ]]
+attempts=0
+ready_after=21
+if wait_for_web_schedulers web "$commit"; then exit 8; fi
+[[ "$attempts" == 20 ]]
+"""
+        result = subprocess.run([binary, "-c", script, "activation-test", str(ROOT / "production-rollout.sh")],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_success_keeps_serving_web_and_one_worker_through_all_operations(self):
         result = self.run_scenario("success")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

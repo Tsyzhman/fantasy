@@ -756,6 +756,7 @@ docker create \
 
 activate_web_schedulers() {
   printf '%s\n' "$commit" > "$target/.web-schedulers-active"
+  wait_for_web_schedulers "$web" "$commit"
   echo "WEB_SCHEDULERS_ACTIVATED=$commit"
 }
 

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { startWebSchedulersWhenActivated } from "./web-scheduler-activation";
+import { runManualWebSync, startWebSchedulersWhenActivated } from "./web-scheduler-activation";
 
 function pendingChecks() {
   const callbacks: Array<() => void> = [];
@@ -66,4 +66,51 @@ test("web without a rollout activation file retains immediate schedule startup",
   let starts = 0;
   startWebSchedulersWhenActivated(async () => { starts += 1; }, { path: "" });
   assert.equal(starts, 1);
+});
+
+test("manual web sync never starts during drain and rechecks ownership on every request", async () => {
+  let calls = 0;
+  const result = { started: true, rows: 11 };
+  const run = async () => { calls += 1; return result; };
+  let content = "";
+  const gate = { path: "/run/activation", commit: "candidate-release", read: () => content };
+  for (content of ["", "previous-release", "candidate-release-extra"]) {
+    assert.deepEqual(await runManualWebSync(run, gate), { started: false });
+  }
+  content = "candidate-release\n";
+  assert.deepEqual(await runManualWebSync(run, { ...gate, commit: "" }), { started: false });
+  assert.deepEqual(await runManualWebSync(run, { ...gate, read: () => { throw new Error("EACCES"); } }), { started: false });
+  assert.equal(calls, 0);
+  assert.equal(await runManualWebSync(run, gate), result);
+  content = "";
+  assert.deepEqual(await runManualWebSync(run, gate), { started: false });
+  assert.equal(calls, 1);
+});
+
+test("manual sync without an activation path preserves the scheduler result and errors", async () => {
+  const options = { path: "", read: () => assert.fail("no file is configured") };
+  const busy = { started: false };
+  assert.equal(await runManualWebSync(async () => busy, options), busy);
+  await assert.rejects(runManualWebSync(async () => { throw new Error("sync failed"); }, options), /sync failed/);
+});
+
+test("failed scheduler initialization retries only on the active release, then starts once", async () => {
+  const pending = pendingChecks();
+  let active = "release";
+  let calls = 0, errors = 0;
+  startWebSchedulersWhenActivated(async () => {
+    if (++calls === 1) throw Error("module load");
+  }, { path: "activation", commit: "release", read: () => active, schedule: pending.schedule,
+    onError: () => { errors++; } });
+  await Promise.resolve();
+  assert.equal(errors, 1);
+  assert.equal(pending.unreferenced(), 1);
+  active = "";
+  pending.callbacks[0]();
+  assert.equal(calls, 1);
+  active = "release";
+  pending.callbacks[1]();
+  pending.callbacks[1]();
+  assert.equal(calls, 2);
+  assert.equal(pending.callbacks.length, 2);
 });

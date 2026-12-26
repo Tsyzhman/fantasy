@@ -51,6 +51,15 @@ export function withApiHandler<Args extends unknown[]>(handler: (...args: Args) 
         return jsonError(error.code, error.message, error.status);
       }
 
+      // @spec spec://common/INFRA-006-continuous-deployment#observability
+      // Only a read cancelled by this exact request signal is a client disconnect.
+      const request = args[0];
+      if (request instanceof Request && request.method === "GET" && request.signal.aborted &&
+          error === request.signal.reason && error instanceof Error &&
+          (error.name === "ResponseAborted" || error.name === "AbortError")) {
+        logger.info("Client closed a read request.");
+        return new Response(null, { status: 499, headers: { "Cache-Control": "private, no-store" } });
+      }
       logger.error("Unhandled API route error.", { error });
       return jsonError("INTERNAL_SERVER_ERROR", "Unexpected server error.", 500);
     }

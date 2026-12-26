@@ -21,6 +21,20 @@ test("FPL price updates are admin-only and server-scoped", () => {
   assert.doesNotMatch(fpl, /body\.(?:provider|leagueId|season|url)/);
 });
 
+/** @spec spec://common/INFRA-006-continuous-deployment#runtime */
+test("manual web jobs check activation after admin and source checks, preserving busy responses", () => {
+  for (const [source, invalid, busy] of [
+    [fpl, "FPL_PRICE_SYNC_DISABLED", "FPL_SYNC_BUSY"],
+    [probableLineups, "PROBABLE_LINEUP_SOURCE_INVALID", "PROBABLE_LINEUP_SYNC_BUSY"]
+  ]) {
+    const authorized = source.indexOf("if (auth.response) return auth.response");
+    const validated = source.indexOf(invalid);
+    const guarded = source.indexOf("await runManualWebSync(() => run");
+    assert.ok(authorized >= 0 && authorized < validated && validated < guarded);
+    assert.match(source.slice(guarded), new RegExp('if \\(!result\\.started\\)[^]*?jsonError\\("' + busy + '", "[^"]+", 409\\)'));
+  }
+});
+
 test("price updates use the mapping-preserving manual scheduler entry point", () => {
   assert.match(prices, /runSportsRuFantasySyncNow\("manual", selected\)/);
 });

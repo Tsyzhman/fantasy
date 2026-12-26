@@ -78,3 +78,18 @@ drain_previous_runtime() {
   docker container stop -t 10 "$fpl_relay_rollback" >/dev/null
   activate_web_schedulers
 }
+
+# @spec spec://common/INFRA-006-continuous-deployment#runtime
+# A running web can answer HTTP before its scheduler modules are imported.
+wait_for_web_schedulers() {
+  local name="$1" expected="$2" attempt
+  [[ "$expected" =~ ^[0-9a-f]{40}$ ]] || return 1
+  for attempt in {1..20}; do
+    if docker logs --tail 256 "$name" 2>&1 | grep -Fx -- "WEB_SCHEDULERS_READY=$expected" >/dev/null; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Web is serving. Scheduler startup was not confirmed for $expected." >&2
+  return 1
+}

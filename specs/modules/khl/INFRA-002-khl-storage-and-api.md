@@ -124,7 +124,7 @@ Readers still accept an inline response from a draining server.
 `windows=all` on a planner pool returns changes for both other windows, including observation quality,
 coverage and provenance. All windows use the same transaction. The client verifies contest, revision,
 row identity and order. Within one mounted view it may reuse that read for up to 30 seconds when switching.
-Manual refresh always requests a new revision. Aborted reads cannot replace the last usable result.
+Manual refresh always requests a new revision. Aborted reads cannot replace the last usable result. Check the request signal before queuing the history and forecast reads. When a GET handler throws its own disconnected request signal reason, record the cancellation separately from server errors. Unrelated failures and writes retain their normal error handling.
 The server checks cancellation before hydration, after database reads and before encoding.
 
 ## Transactions and instant action {#transactions}

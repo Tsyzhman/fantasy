@@ -11,11 +11,22 @@ const jobs = [
 ] as const;
 type Job = typeof jobs[number];
 type Counts = { calls: number; errors: number; elapsedMs: number };
-type Run = { counts: Counts; peakConcurrent: number };
-type State = { local: AsyncLocalStorage<Run>; active: Set<Run>; statements: number; sqlMs: number; clients: WeakSet<PrismaClient> };
-const shared = globalThis as typeof globalThis & { __fantasyJobsV1?: State };
-const state: State = shared.__fantasyJobsV1 ??= {
-  local: new AsyncLocalStorage<Run>(), active: new Set<Run>(), statements: 0, sqlMs: 0, clients: new WeakSet<PrismaClient>()
+type Run = { job: Job; startedAt: number; counts: Counts; peakConcurrent: number };
+type JobTotals = { started: number; finished: number; overlaps: number };
+type JobSnapshot = JobTotals & { running: number; oldestMs?: number };
+type State = {
+  local: AsyncLocalStorage<Run>;
+  active: Set<Run>;
+  totals: Map<Job, JobTotals>;
+  idleMonitors: ReturnType<typeof monitorEventLoopDelay>[];
+  statements: number;
+  sqlMs: number;
+  clients: WeakSet<PrismaClient>;
+};
+const shared = globalThis as typeof globalThis & { __fantasyJobsV2?: State };
+const state: State = shared.__fantasyJobsV2 ??= {
+  local: new AsyncLocalStorage<Run>(), active: new Set<Run>(), totals: new Map(), idleMonitors: [],
+  statements: 0, sqlMs: 0, clients: new WeakSet<PrismaClient>()
 };
 
 export function dailyJob(name: string): Job {
@@ -26,6 +37,20 @@ export function dailyJob(name: string): Job {
 function enabled() {
   return process.env.FANTASY_JOB_DIAGNOSTICS !== "false" &&
     (process.env.NODE_ENV === "production" || process.env.FANTASY_JOB_DIAGNOSTICS === "true");
+}
+
+/** Cumulative since process start. Count live slots independently from completed runs. */
+export function snapshotJobActivity() {
+  if (!enabled()) return undefined;
+  const snapshot: Partial<Record<Job, JobSnapshot>> = {};
+  for (const [job, totals] of state.totals) snapshot[job] = { ...totals, running: 0 };
+  const now = performance.now();
+  for (const run of state.active) {
+    const row = snapshot[run.job]!;
+    row.running++;
+    row.oldestMs = Math.max(row.oldestMs ?? 0, Math.round(now - run.startedAt));
+  }
+  return snapshot;
 }
 
 // Prisma 5 emits physical SQL events outside the originating async context.
@@ -54,14 +79,20 @@ export function observeJobDatabase<T extends PrismaClient>(db: T): T {
 
 export async function measureJob<T>(job: Job, run: () => Promise<T>,
   log: (msg: string) => void = console.info): Promise<T> {
-  if (!enabled()) return run();
-  const slot = { counts: { calls: 0, elapsedMs: 0, errors: 0 }, peakConcurrent: 1 };
-  state.active.add(slot);
-  for (const other of state.active) other.peakConcurrent = Math.max(other.peakConcurrent, state.active.size);
+  if (!enabled() || !jobs.includes(job)) return run();
   const started = performance.now(), cpu = process.cpuUsage(), rss = process.memoryUsage.rss();
   const { statements, sqlMs } = state;
-  const lag = monitorEventLoopDelay({ resolution: 20 });
+  // A histogram owns native memory. Never share a live window between concurrent jobs.
+  const lag = state.idleMonitors.pop() ?? monitorEventLoopDelay({ resolution: 20 });
+  lag.reset();
   lag.enable();
+  const totals = state.totals.get(job) ?? { started: 0, finished: 0, overlaps: 0 };
+  if (!totals.started) state.totals.set(job, totals);
+  if (totals.started > totals.finished) totals.overlaps++;
+  totals.started++;
+  const slot: Run = { job, startedAt: started, counts: { calls: 0, elapsedMs: 0, errors: 0 }, peakConcurrent: 1 };
+  state.active.add(slot);
+  for (const other of state.active) other.peakConcurrent = Math.max(other.peakConcurrent, state.active.size);
   let status = "threw";
   try {
     const value = await state.local.run(slot, run);
@@ -69,6 +100,7 @@ export async function measureJob<T>(job: Job, run: () => Promise<T>,
     return value;
   } finally {
     state.active.delete(slot);
+    totals.finished++;
     lag.disable();
     const used = process.cpuUsage(cpu);
     const processWindow = {
@@ -76,6 +108,7 @@ export async function measureJob<T>(job: Job, run: () => Promise<T>,
       rssBefore: rss, rssAfter: process.memoryUsage.rss(), cpuMs: Math.round((used.user + used.system) / 1000),
       maxLagMs: lag.count ? Math.round(lag.max / 1e4) / 100 : null
     };
+    if (state.idleMonitors.length < 4) state.idleMonitors.push(lag);
     try {
       log(JSON.stringify({ scope: "job-diagnostics", job, pid: process.pid, commit: process.env.APP_RELEASE_COMMIT,
         timestamp: new Date().toISOString(), status, elapsedMs: Math.round(performance.now() - started),

@@ -1,4 +1,5 @@
 /** @spec spec://common/INFRA-006-continuous-deployment#observability */
+import { snapshotJobActivity } from "./job-diagnostics";
 import { snapshotCacheMetrics } from "@/lib/expiring-promise-cache";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -45,7 +46,7 @@ export function startRuntimeDiagnostics() {
     const now = Date.now(), cpu = process.cpuUsage(), memory = process.memoryUsage();
     console.info(JSON.stringify({ scope: "runtime-diagnostics", timestamp: new Date(now).toISOString(), pid: process.pid, commit: process.env.APP_RELEASE_COMMIT,
       role: process.env.INGESTION_WORKER_IN_PROCESS === "true" ? "worker" : "web", memory,
-      caches: snapshotCacheMetrics(),
+      caches: snapshotCacheMetrics(), jobs: snapshotJobActivity(),
       cpuPercent: ((cpu.user + cpu.system - priorCpu.user - priorCpu.system) / ((now - priorTime) * 1000)) * 100,
       eventLoopMs: { p95: lag.percentile(95) / 1e6, max: lag.max / 1e6 }, sql: finishSqlWindow(now) }));
     priorCpu = cpu; priorTime = now; lag.reset();

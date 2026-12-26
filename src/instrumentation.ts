@@ -67,10 +67,9 @@ export async function register() {
   }
 
   // @spec spec://common/INFRA-006-continuous-deployment#runtime
-  if (plan.fpl || plan.probableLineups) {
+  if (plan.fpl || plan.probableLineups || (!plan.worker && process.env.WEB_SCHEDULER_ACTIVATION_PATH)) {
     const { startWebSchedulersWhenActivated } = await import("./server/web-scheduler-activation");
     startWebSchedulersWhenActivated(async () => {
-      console.info("Web schedules activated.", { commit: process.env.APP_RELEASE_COMMIT, fpl: plan.fpl, probableLineups: plan.probableLineups });
       if (plan.fpl) {
         const { startFplPriceSyncScheduler } = await import("./server/fpl-price-sync-scheduler");
         startFplPriceSyncScheduler();
@@ -78,6 +77,9 @@ export async function register() {
       if (plan.probableLineups) {
         const { startProbableLineupScheduler } = await import("./server/probable-lineup-scheduler");
         startProbableLineupScheduler();
+      }
+      if (process.env.WEB_SCHEDULER_ACTIVATION_PATH) {
+        console.info(`WEB_SCHEDULERS_READY=${process.env.APP_RELEASE_COMMIT}`);
       }
     }, { onError: (error) => console.error("Web scheduler activation failed.", error) });
   }

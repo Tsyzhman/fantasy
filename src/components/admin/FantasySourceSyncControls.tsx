@@ -60,6 +60,19 @@ type ProbableLineupSyncResult = {
   sources: ProbableLineupSourceResult[];
 };
 
+type ManualSyncError = string | { code?: string; message?: string };
+
+/** @spec spec://common/INFRA-006-continuous-deployment#runtime */
+export function manualSyncErrorMessage(error: ManualSyncError | undefined, language: "en" | "ru") {
+  if (typeof error === "string") return error;
+  if (error?.code === "FPL_SYNC_BUSY" || error?.code === "PROBABLE_LINEUP_SYNC_BUSY") {
+    return language === "ru"
+      ? "Сейчас запустить обновление нельзя. Повторите попытку через минуту."
+      : "This update is temporarily unavailable. Try again in a minute.";
+  }
+  return error?.message;
+}
+
 const probableLineupSources: Array<{
   sourceKey: ProbableLineupSourceKey;
   labelEn: string;
@@ -196,13 +209,11 @@ function ProbableLineupSyncPanel({
     setResult(null);
     try {
       const response = await fetch(`/api/admin/fantasy-sources/probable-lineups/${sourceKey}/start`, { method: "POST" });
-      const body = await response.json().catch(() => null) as (ProbableLineupSyncResult & { error?: { message?: string } | string }) | null;
-      const errorMessage = body && typeof body.error === "object"
-        ? body.error.message
-        : typeof body?.error === "string"
-          ? body.error
-          : null;
-      if (!response.ok) throw new Error(errorMessage ?? (language === "ru" ? "Обновление составов не запустилось." : "The lineup update could not be started."));
+      const body = await response.json().catch(() => null) as (ProbableLineupSyncResult & { error?: ManualSyncError }) | null;
+      if (!response.ok) {
+        const fallback = language === "ru" ? "Обновление составов не запустилось." : "The lineup update could not be started.";
+        throw new Error(manualSyncErrorMessage(body?.error, language) ?? fallback);
+      }
       setResult(body);
     } catch (runError) {
       setError(runError instanceof Error ? runError.message : language === "ru" ? "Неизвестная ошибка." : "Unknown error.");
@@ -269,13 +280,11 @@ function FplPriceSyncPanel({ enabled }: { enabled: boolean }) {
     setResult(null);
     try {
       const response = await fetch("/api/admin/fantasy-sources/fpl/start", { method: "POST" });
-      const body = await response.json().catch(() => null) as (Omit<FplSyncResult, "error"> & { error?: string | { message?: string } }) | null;
-      const errorMessage = body && typeof body.error === "object"
-        ? body.error.message
-        : typeof body?.error === "string"
-          ? body.error
-          : null;
-      if (!response.ok) throw new Error(errorMessage ?? (language === "ru" ? "Синхронизация FPL не запустилась." : "FPL synchronization could not be started."));
+      const body = await response.json().catch(() => null) as (Omit<FplSyncResult, "error"> & { error?: ManualSyncError }) | null;
+      if (!response.ok) {
+        const fallback = language === "ru" ? "Синхронизация FPL не запустилась." : "FPL synchronization could not be started.";
+        throw new Error(manualSyncErrorMessage(body?.error, language) ?? fallback);
+      }
       setResult(body as FplSyncResult);
     } catch (runError) {
       setError(runError instanceof Error ? runError.message : language === "ru" ? "Неизвестная ошибка." : "Unknown error.");

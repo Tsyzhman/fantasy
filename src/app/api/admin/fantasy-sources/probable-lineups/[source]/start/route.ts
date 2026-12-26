@@ -4,6 +4,7 @@ import { jsonError, withApiHandler } from "@/lib/api-handler";
 import { requireApiAdmin } from "@/lib/auth";
 import { PROBABLE_LINEUP_SOURCE_DEFINITIONS } from "@/machete/probable-lineup-sync";
 import { runProbableLineupSyncNow } from "@/server/probable-lineup-scheduler";
+import { runManualWebSync } from "@/server/web-scheduler-activation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,6 +15,7 @@ type Params = {
   }>;
 };
 
+/** @spec spec://common/INFRA-006-continuous-deployment#runtime */
 export const POST = withApiHandler(async (_request: Request, { params }: Params) => {
   const auth = await requireApiAdmin();
   if (auth.response) return auth.response;
@@ -24,9 +26,9 @@ export const POST = withApiHandler(async (_request: Request, { params }: Params)
     return jsonError("PROBABLE_LINEUP_SOURCE_INVALID", "Unknown probable-lineup source.", 404);
   }
 
-  const result = await runProbableLineupSyncNow("MANUAL", [definition.key]);
+  const result = await runManualWebSync(() => runProbableLineupSyncNow("MANUAL", [definition.key]));
   if (!result.started) {
-    return jsonError("PROBABLE_LINEUP_SYNC_BUSY", "Probable-lineup synchronization is already running.", 409);
+    return jsonError("PROBABLE_LINEUP_SYNC_BUSY", "Lineup synchronization is temporarily unavailable. Try again in a minute.", 409);
   }
   return NextResponse.json(result);
 });

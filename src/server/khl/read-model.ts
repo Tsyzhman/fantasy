@@ -67,14 +67,19 @@ export async function hydratePlayers(db: Prisma.TransactionClient, rows: KhlFant
   if (contest.id !== contestId) throw new Error("READ_SCOPE_INVALID");
   const priorSeason = previousSeasonKey(contest.season.seasonKey);
   const ids = [...new Set(rows.flatMap(p => p.playerId ? [p.playerId] : []))];
+  const readDetails = db.khlPlayer.findMany({ where: { id: { in: ids } }, select: {
+    id: true,
+    historicalSeasons: options.initialView ? false : { where: { seasonKey: priorSeason, availableAt: { lte: now } }, select: { aggregates: true, observedAt: true } },
+    availability: { where: { observedAt: { lte: now }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, orderBy: { observedAt: "desc" }, take: 10, select: { field: true, value: true, quality: true, source: true, observedAt: true } },
+    xgObservations: { where: { availableAt: { lte: now }, metric: "ixG", strength: "ALL", match: { seasonId: contest.seasonId, status: "FINAL" } }, orderBy: [{ match: { startsAt: "desc" } }, { revision: "desc" }], take: 100, select: { matchId: true, source: true, definitionVersion: true, observedAt: true, value: true } },
+    memberships: { where: { seasonId: contest.seasonId }, orderBy: { startsAt: "desc" }, take: 10, select: { teamId: true, startsAt: true, endsAt: true } }
+  } });
+  // The HTTP path runs in a single repeatable-read transaction. Check for
+  // disconnects before queueing all remaining history and forecast reads.
+  const detailRows = options.signal ? await readDetails : readDetails;
+  options.signal?.throwIfAborted();
   const [details, playedByPlayer, scoreMap, matches, forecast, seasonTotals] = await Promise.all([
-    db.khlPlayer.findMany({ where: { id: { in: ids } }, select: {
-      id: true,
-      historicalSeasons: options.initialView ? false : { where: { seasonKey: priorSeason, availableAt: { lte: now } }, select: { aggregates: true, observedAt: true } },
-      availability: { where: { observedAt: { lte: now }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, orderBy: { observedAt: "desc" }, take: 10, select: { field: true, value: true, quality: true, source: true, observedAt: true } },
-      xgObservations: { where: { availableAt: { lte: now }, metric: "ixG", strength: "ALL", match: { seasonId: contest.seasonId, status: "FINAL" } }, orderBy: [{ match: { startsAt: "desc" } }, { revision: "desc" }], take: 100, select: { matchId: true, source: true, definitionVersion: true, observedAt: true, value: true } },
-      memberships: { where: { seasonId: contest.seasonId }, orderBy: { startsAt: "desc" }, take: 10, select: { teamId: true, startsAt: true, endsAt: true } }
-    } }),
+    detailRows,
     options.initialView ? undefined : recentPlayedStats(db, { playerIds: ids, seasonId: contest.seasonId, now }, historyLimit),
     recentOfficialScores(db, contestId, rows.map(p => p.id), now, historyLimit),
     options.matches ?? readKhlMatches(db, contest, now, options.weekId),

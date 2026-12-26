@@ -100,8 +100,24 @@ test('public hockey history: exact matches, nulls, repeat and played-to-DNP corr
  assert.equal(await readKhlPlannerSnapshot(db,"guest",{contestId:contest.id,squadId:"another-owner"},"players"),null);
  // @spec spec://modules/khl/INFRA-002-khl-storage-and-api#api
  await assert.rejects(hydratePlayers(db,[player],{now,signal:AbortSignal.abort()}),{name:"AbortError"});
+ const cancellingDb = new PrismaClient();
+ const reads: string[] = [];
+ const controller = new AbortController();
+ cancellingDb.$use(async (params, next) => {
+   reads.push(String(params.model));
+   const result = await next(params);
+   if (params.model === "KhlPlayer") controller.abort();
+   return result;
+ });
+ try {
+   await assert.rejects(cancellingDb.$transaction(tx =>
+     hydratePlayers(tx,[player],{now,signal:controller.signal})), {name:"AbortError"});
+   assert.deepEqual(reads, ["KhlContest", "KhlPlayer"]);
+ } finally {
+   await cancellingDb.$disconnect();
+ }
  const alternate:RollingRows={5:[],10:[],20:[]};
- const five=await hydratePlayers(db,[player],{now,deferForecast:true,historyWindow:5,alternate});
+ const five=await hydratePlayers(db,[player],{now,deferForecast:true,historyWindow:5,alternate,signal:new AbortController().signal});
  const changes=JSON.parse(JSON.stringify(packWindowChanges(five,5,alternate,contest.id,1)));
  for(const size of [10,20] as const) {
    const restored=expandWindow(five,size,changes,contest.id,1);

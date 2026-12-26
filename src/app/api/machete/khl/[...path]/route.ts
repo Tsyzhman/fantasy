@@ -39,6 +39,7 @@ async function readPlayers(params: URLSearchParams, contestId: string, signal: A
   const { contest, players, nextCursor } = await prisma.$transaction(async tx => {
     const contest = await tx.khlContest.findUnique({ where: { id: contestId }, select: playerScope });
     if (!contest) throw apiError("NOT_FOUND", "Турнир не найден", 404);
+    signal.throwIfAborted();
     const rows = await tx.khlFantasyPlayer.findMany({ where, orderBy: { id: "asc" }, take: limit + 1 });
     if (pool && rows.length > limit) throw apiError("INVALID_INPUT", "Каталог превышает 1000 игроков", 422);
     signal.throwIfAborted();
