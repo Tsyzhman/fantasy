@@ -162,7 +162,8 @@ export const GET = withApiHandler(async (request: Request) => {
   let responsePayload;
   let fixtureCalendar: FantasyFixtureCalendar | null = null;
   let orderRevision: string | null = null;
-  let rosterMismatch = false;
+  let skippedSnapshotId: string | undefined;
+  let snapshotEligible = false;
   if (provider === "SPORTS_RU") {
     const loadPlan = await loadFantasySquadPlayerPoolLoadPlan(
       prisma,
@@ -215,7 +216,16 @@ export const GET = withApiHandler(async (request: Request) => {
             snapshotId: requestedSnapshotId
           })
         : null;
-      rosterMismatch = !!(snapshotPage && "mismatch" in snapshotPage && snapshotPage.mismatch);
+      if (snapshotPage && "skippedSnapshotId" in snapshotPage && typeof snapshotPage.skippedSnapshotId === "string") {
+        skippedSnapshotId = snapshotPage.skippedSnapshotId;
+      }
+      snapshotEligible = progressive && canUseSnapshot && !snapshotPage?.snapshot;
+      // Restart with the new READY page zero instead of mixing previously calculated
+      // rows with a newer model in the middle of the same sequence.
+      if (progressive && progressiveCursor > 0 && !requestedSnapshotId && snapshotPage?.snapshot &&
+          params.get("snapshotMode") === "calculated") {
+        return jsonError("SNAPSHOT_EXPIRED", "A player-pool snapshot is now available. Restart the player pool.", 409);
+      }
       if (progressive && requestedSnapshotId && !snapshotPage?.snapshot) {
         return jsonError("SNAPSHOT_EXPIRED", "The requested player-pool snapshot is no longer available.", 409);
       }
@@ -325,7 +335,8 @@ export const GET = withApiHandler(async (request: Request) => {
   return NextResponse.json(
     {
       ...data,
-      ...(rosterMismatch ? { snapshotStatus: "ROSTER_CHANGED" } : {}),
+      ...(skippedSnapshotId ? { snapshotStatus: "ROSTER_CHANGED" } : {}),
+      ...(snapshotEligible ? { snapshotEligible: true, skippedSnapshotId } : {}),
       ...(fixtureCalendar ? { fixtureCalendar } : {}),
       ...(responsePayload.pageInfo ? { pageInfo: responsePayload.pageInfo } : {})
     },

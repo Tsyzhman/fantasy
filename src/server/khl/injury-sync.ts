@@ -1,4 +1,5 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#runtime */
+import { officialRequest } from "./official-request";
 import type { PrismaClient } from '@prisma/client';
 import { fetchKhlInjuries } from '@/providers/khl-mobile/injuries';
 import { hockeyTeamLinks } from '@/providers/sports-ru-hockey/teams';
@@ -17,7 +18,7 @@ export async function refreshKhlInjuries(db: PrismaClient, contestId: string) {
   if (pool.length > 1000) throw new Error('INJURY_POOL_LIMIT');
   const clubs = [...new Set(pool.map(p => hockeyTeamLinks.find(t => t[0] === p.clubId)?.[1]))];
   if (clubs.some(c => !c)) throw new Error('INJURY_TEAM_MAPPING_MISSING');
-  const ids = await fetchKhlInjuries(season.externalId, clubs as string[]);
+  const ids = await officialRequest(db, () => fetchKhlInjuries(season.externalId, clubs as string[]));
   const maps = await db.khlExternalEntityMap.findMany({ where: { provider: 'KHL', entityType: 'player', providerScope: 'global', externalId: { in: ids } }, take: 1000 });
   const source = 'https://www.khl.ru/rest/clubs/team/';
   const previous = await db.khlAvailabilityObservation.findMany({ where: { source, field: 'injury', quality: 'FACT', expiresAt: { gt: now }, playerId: { in: pool.flatMap(p => p.playerId ? [p.playerId] : []) } }, select: { playerId: true }, distinct: ['playerId'], take: 1000 });

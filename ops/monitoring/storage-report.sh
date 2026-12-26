@@ -5,10 +5,18 @@ set -euo pipefail
 export LC_ALL=C
 backup_root=/var/backups/fantasy-scout
 printf 'captured_at=%s\n' "$(date -u +%FT%TZ)"
+root_available= backup_available= backup_size=
 for path in / "$backup_root"; do
   if [[ -d $path ]]; then
-    df -B1 --output=size,used,avail,pcent,iavail "$path" |
-      awk -v path="$path" 'NR==2 {print "mount_for=" path, "bytes=" $1, "used=" $2, "available=" $3, "pct=" $4, "inodes_available=" $5}'
+    sample=$(df -B1 --output=size,used,avail,pcent,iavail "$path" | awk 'NR==2 {print $1,$2,$3,$4,$5}')
+    read -r size used available pct inodes <<< "$sample"
+    printf 'mount_for=%s bytes=%s used=%s available=%s pct=%s inodes_available=%s\n' "$path" "$size" "$used" "$available" "$pct" "$inodes"
+    if [[ $path == / ]]; then
+      root_available=$available
+    else
+      backup_available=$available
+      backup_size=$size
+    fi
   fi
 done
 if [[ -r $backup_root && -x $backup_root ]]; then
@@ -21,7 +29,8 @@ for role in web worker postgres; do
   docker inspect --format 'role={{.Name}} image={{.Config.Image}} running={{.State.Running}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}' "fantasy-scout-$role"
 done
 # Only bounded aggregates and object names go to the rotating system journal.
-docker exec -i fantasy-scout-postgres psql -XAtq -v ON_ERROR_STOP=1 -U fantasy_app -d fantasy_scout <<'SQL'
+headroom=$(dirname "$0")/storage-headroom.awk
+docker exec -i fantasy-scout-postgres psql -XAtq -v ON_ERROR_STOP=1 -U fantasy_app -d fantasy_scout <<'SQL' | awk -v root="$root_available" -v backup="$backup_available" -v volume="$backup_size" -f "$headroom"
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '4s';
 SET LOCAL lock_timeout = '400ms';
@@ -63,7 +72,10 @@ FROM pg_stat_io GROUP BY backend_type,object ORDER BY 2,3;
 SELECT 'wal',wal_bytes,wal_records,wal_fpi,stats_reset FROM pg_stat_wal;
 SELECT 'profiles',count(*),count(c."completedAt"),min(c."completedAt"),max(c."completedAt"),
   count(*) FILTER(WHERE c."completedAt" IS NULL OR c."completedAt" <= (now() AT TIME ZONE 'UTC')-interval '48 hours'),
-  count(*) FILTER(WHERE c.cursor->>'error' IS NOT NULL)
+  count(*) FILTER(WHERE c.cursor->>'error' IS NOT NULL),
+  count(*) FILTER(WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(
+    CASE WHEN jsonb_typeof(c.cursor->'quarantined')='array' THEN c.cursor->'quarantined' ELSE '[]'::jsonb END) q(reason)
+    WHERE q.reason LIKE 'HISTORY_DNP_CONFLICT:%'))
 FROM khl_fantasy_players p LEFT JOIN khl_provider_checkpoints c
  ON c.provider='SPORTS_RU_STATS' AND c."jobType"='PLAYER' AND c.scope=p.id WHERE p.active;
 WITH finals AS (

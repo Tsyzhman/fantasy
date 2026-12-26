@@ -49,7 +49,9 @@ export function KhlSyncStatusPanel({ contestId, initialStatus }: { contestId: st
     {status.lastAttempt ? <p><I18nText en="Last completed attempt" ru="Последняя завершённая попытка:"/> <time dateTime={status.lastAttempt.completedAt}>{formatKhlSyncTime(status.lastAttempt.completedAt)}</time> · <strong>{outcomes[status.lastAttempt.status]}</strong></p> : <p><I18nText en="No completed updates yet." ru="Завершённых попыток обновления пока нет."/></p>}
     {status.runningSince && <p role="status">{status.interrupted ? "Обновление прервано или не завершилось вовремя" : "Сейчас идёт обновление"} · началось <time dateTime={status.runningSince}>{formatKhlSyncTime(status.runningSince)}</time>.</p>}
     {failed.length > 0 && <p className="font-medium text-rose-700 dark:text-rose-300">Ошибки: {failed.map(s => s.source).join("; ")}<I18nText en=". Showing saved data." ru=". Показаны сохранённые данные."/></p>}
-    {!!status.lastAttempt?.sources.length && <details><summary className="cursor-pointer"><I18nText en="Results by source" ru="Результат по источникам"/></summary><ul className="mt-2 space-y-1">{status.lastAttempt.sources.map((s, i) => <li key={`${i}:${s.source}`}>{s.source === "EP" ? "Прогноз EP" : s.source} — {sources[s.status]}{s.remaining !== undefined && s.remaining > 0 ? " · " + s.remaining : ""}</li>)}</ul></details>}
+    {!!status.lastAttempt?.sources.length && <details><summary className="cursor-pointer"><I18nText en="Results by source" ru="Результат по источникам"/></summary><ul className="mt-2 space-y-1">{status.lastAttempt.sources.map((s, i) => <li key={`${i}:${s.source}`}>{s.source === "EP" ? "Прогноз EP" : s.source} — {sources[s.status]}{s.remaining !== undefined && s.remaining > 0 ? " · " + s.remaining : ""}
+      {s.rechecksRemaining ? <> · <I18nText ru="в очереди на перепроверку" en="queued for recheck"/> {s.rechecksRemaining}</> : null}
+    </li>)}</ul></details>}
     {unavailable && <p role="status"><I18nText en="Could not check the current status. Showing the last known result." ru="Статус сейчас проверить не удалось. Показан последний известный результат."/></p>}
   </section>;
 }

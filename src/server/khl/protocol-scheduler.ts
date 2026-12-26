@@ -1,4 +1,5 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#protocols */
+import { officialRequest } from "./official-request";
 import type { PrismaClient } from "@prisma/client";
 import { fetchKhlProtocol } from "@/providers/khl-mobile/protocol-transport";
 import { importKhlProtocolHtml } from "./protocol-import";
@@ -94,7 +95,7 @@ async function runProtocolBatch(db: PrismaClient, queue: ProtocolQueue) {
     for (const match of due.slice(0, 2)) {
       const scope = `${contestId}:${match.externalId}`, lease = { id: job.id, token: job.leaseToken };
       try {
-        const { html } = await fetchKhlProtocol(match.providerScope, match.externalId, signal);
+        const { html } = await officialRequest(db, () => fetchKhlProtocol(match.providerScope, match.externalId, signal));
         if (signal.aborted) throw new Error("LEASE_LOST");
         const report = await importKhlProtocolHtml(db, { contestId, officialMatchId: match.externalId, html, observedAt: new Date(), lease });
         isolated.set(scope, report.quarantinedRows);
@@ -120,7 +121,7 @@ async function runProtocolBatch(db: PrismaClient, queue: ProtocolQueue) {
     return coverage;
   } }, job.id);
   if (result?.status === 'DONE' && errors.size) await db.khlSourceContract.update({ where: { provider }, data: { health: 'DEGRADED' } });
-  if (result && "error" in result && result.error) await db.khlSourceContract.update({ where: { provider }, data: { health: "DEGRADED", coverage: { accessError: result.error, retryAfter: new Date(Date.now() + (/HTTP_40[13]|HTTP_429/.test(result.error!) ? 86400000 : 50 * 60000)).toISOString() } } });
+  if (result && "error" in result && result.error && result.error !== "KHL_OFFICIAL_SOURCE_BACKOFF") await db.khlSourceContract.update({ where: { provider }, data: { health: "DEGRADED", coverage: { accessError: result.error, retryAfter: new Date(Date.now() + (/HTTP_40[13]|HTTP_429/.test(result.error!) ? 86400000 : 50 * 60000)).toISOString() } } });
   return result;
 }
 

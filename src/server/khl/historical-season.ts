@@ -52,30 +52,86 @@ export async function importHistoricalSeason(db: PrismaClient, input: { playerId
   }, { timeout: 30000 });
 }
 
+const archiveBatchSize = 20;
+const archiveRetryMs = 3_600_000;
+const archiveRecheckMs = 7 * 86_400_000;
+const sourceRefusal = /HTTP_(401|403|429)\b/;
+
+function archiveEvidence(cursor: Prisma.JsonValue | undefined, seasonKey: string, player: { playerId: string | null; providerTagId: string | null }) {
+  if (!cursor || typeof cursor !== "object" || Array.isArray(cursor) || cursor.seasonKey !== seasonKey) return {};
+  // Older checkpoints predate the explicit player and tag fields.
+  if (cursor.playerId !== undefined && cursor.playerId !== player.playerId
+    || cursor.providerTagId !== undefined && cursor.providerTagId !== player.providerTagId) return {};
+  const { providerSeasonId, games, error } = cursor;
+  if (error !== undefined && (typeof error !== "string" || !error)) return {};
+  const verified = typeof games === "number" && Number.isInteger(games) && games >= 0 && games <= 100
+    && (providerSeasonId === null ? games === 0 : typeof providerSeasonId === "string" && /^\d{1,12}$/.test(providerSeasonId))
+    ? { providerSeasonId, games } : undefined;
+  return { verified, error };
+}
+
+/** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations
+ * A completed season stays covered after a successful check, including a confirmed
+ * absence. Seven days is the earliest rotation date, not the lifetime of that fact.
+ */
 export async function refreshHistoricalSeason(db: PrismaClient, contestId: string, fetchSource = fetchHockeyHistory,
-  options: { providerPlayerIds?: string[]; retrySelected?: boolean } = {}) {
+  options: { providerPlayerIds?: string[]; retrySelected?: boolean; deadline?: number } = {}) {
   const contest = await db.khlContest.findUniqueOrThrow({ where: { id: contestId }, include: { season: true } });
   const seasonKey = previousHockeySeason(contest.season.seasonKey), jobType = `PREVIOUS:${seasonKey}`;
-  const pool = await db.khlFantasyPlayer.findMany({ where: { contestId, active: true, playerId: { not: null } }, orderBy: { id: "asc" }, take: 1001 });
+  const pool = await db.khlFantasyPlayer.findMany({
+    where: { contestId, active: true, playerId: { not: null } }, orderBy: { id: "asc" }, take: 1001,
+    select: { id: true, providerPlayerId: true, providerTagId: true, playerId: true, position: true },
+  });
   if (pool.length > 1000) throw new Error("HISTORY_POOL_LIMIT");
   const selected = options.providerPlayerIds;
-  if (selected && (selected.length > 20 || new Set(selected).size !== selected.length || selected.some(id => !pool.some(player => player.providerPlayerId === id)))) throw new Error("HISTORY_RETRY_SCOPE_INVALID");
-  const checks = await db.khlProviderCheckpoint.findMany({ where: { provider: "SPORTS_RU_ARCHIVE", jobType, scope: { in: pool.map(p => p.id) } }, take: 1000 });
-  const done = new Set(checks.filter(c => Date.now() - c.completedAt.getTime() < ((c.cursor as { error?: string }).error ? 3600000 : 7 * 86400000)).map(c => c.scope));
-  const lastChecked = new Map(checks.map(c => [c.scope, c.completedAt.getTime()]));
-  const due = pool.filter(p => (!selected || selected.includes(p.providerPlayerId)) && (options.retrySelected || !done.has(p.id)))
-    .sort((a, b) => (lastChecked.get(a.id) ?? 0) - (lastChecked.get(b.id) ?? 0) || a.id.localeCompare(b.id));
-  const deferredErrors = checks.flatMap(c => { const error = (c.cursor as { error?: string }).error; return error && done.has(c.scope) ? [{ player: pool.find(p => p.id === c.scope)!.providerPlayerId, message: error }] : []; });
+  if (selected && (selected.length > archiveBatchSize || new Set(selected).size !== selected.length || selected.some(id => !pool.some(player => player.providerPlayerId === id)))) throw new Error("HISTORY_RETRY_SCOPE_INVALID");
+  const scope = selected ? pool.filter(p => selected.includes(p.providerPlayerId)) : pool;
+  const checks = await db.khlProviderCheckpoint.findMany({
+    where: { provider: "SPORTS_RU_ARCHIVE", jobType, scope: { in: scope.map(p => p.id) } }, take: 1000,
+    select: { scope: true, completedAt: true, cursor: true },
+  });
+  const byId = new Map(checks.map(c => [c.scope, c]));
+  const now = Date.now(), deadline = options.deadline ?? Infinity;
+  const unresolved = new Map<string, string>();
+  let remaining = 0, rechecksRemaining = 0, paused = false;
+  const due = scope.flatMap(player => {
+    const check = byId.get(player.id);
+    const checkedAt = check?.completedAt.getTime() ?? 0;
+    const { verified, error } = archiveEvidence(check?.cursor, seasonKey, player);
+    const covered = !!verified && !error;
+    if (!covered) remaining++;
+    if (error) {
+      unresolved.set(player.providerPlayerId, error);
+      if (now - checkedAt < archiveRetryMs) {
+        if (sourceRefusal.test(error)) paused = true;
+        if (!options.retrySelected) return [];
+      }
+    }
+    if (covered) {
+      if (!options.retrySelected && now - checkedAt < archiveRecheckMs) return [];
+      rechecksRemaining++;
+    }
+    return [{ player, checkedAt, covered, verified }];
+  }).sort((a, b) => Number(a.covered) - Number(b.covered) || a.checkedAt - b.checkedAt || a.player.id.localeCompare(b.player.id));
+
   let imported = 0, absent = 0, changed = 0; const errors: { player: string; message: string }[] = [];
-  for (const player of due.slice(0, 20)) {
+  const budgetMs = deadline - Date.now();
+  const signal = !paused && due.length && Number.isFinite(budgetMs) && budgetMs > 0 ? AbortSignal.timeout(budgetMs) : undefined;
+  const outOfTime = () => Date.now() >= deadline || signal?.aborted === true;
+  for (const { player, covered, verified } of due.slice(0, archiveBatchSize)) {
+    if (paused || outOfTime()) break;
+    const key = { provider: "SPORTS_RU_ARCHIVE", scope: player.id, jobType };
+    const identity = { seasonKey, playerId: player.playerId!, providerTagId: player.providerTagId };
     try {
-      const source = await fetchSource(contest.providerContestId, player.providerPlayerId);
+      const source = await fetchSource(contest.providerContestId, player.providerPlayerId, signal);
       const current = parseHockeyHistory(source.html, { tagId: player.providerTagId ?? "", season: contest.season.seasonKey, position: player.position as KhlPosition });
-      const tagProfile = current.tagId === null ? { tagId: player.providerTagId ?? "", ...(await fetchSportsBirthDate(player.providerTagId ?? "")) } : undefined;
+      if (outOfTime()) break;
+      const tagProfile = current.tagId === null ? { tagId: player.providerTagId ?? "", ...(await fetchSportsBirthDate(player.providerTagId ?? "", signal)) } : undefined;
       const providerSeasonId = hockeyHistorySeasonId(source.html, seasonKey);
       let games = 0;
       if (providerSeasonId) {
-        const archive = await fetchSource(contest.providerContestId, player.providerPlayerId, undefined, providerSeasonId);
+        if (outOfTime()) break;
+        const archive = await fetchSource(contest.providerContestId, player.providerPlayerId, signal, providerSeasonId);
         if (hockeyHistorySeasonId(archive.html, seasonKey) !== providerSeasonId || !archive.html.includes(`value="${providerSeasonId}" selected`)) throw new Error("HISTORY_ARCHIVE_SEASON_MISMATCH");
         const profile = parseHockeyHistory(archive.html, { tagId: player.providerTagId ?? "", season: seasonKey, position: player.position as KhlPosition,
           historyOnly: true, verifiedArchiveIdentity: { current, currentUrl: source.url, archiveUrl: archive.url, providerSeasonId, tagProfile } });
@@ -83,22 +139,28 @@ export async function refreshHistoricalSeason(db: PrismaClient, contestId: strin
         const aggregates = summarizeHockeyHistory(profile.rows.map(r => ({ ...r, participationStatus: r.toiSeconds === null ? "UNKNOWN" : r.toiSeconds > 0 ? "PLAYED" : "DNP" })), seasonKey, archive.url);
         games = aggregates.games;
         if (await importHistoricalSeason(db, { playerId: player.playerId!, providerSeasonId, aggregates, observedAt: new Date() })) changed++;
-        imported++;
-      } else absent++;
-      const key = { provider: "SPORTS_RU_ARCHIVE", scope: player.id, jobType };
-      const data = { completedAt: new Date(), cursor: { seasonKey, providerSeasonId, games } };
+      }
+      const data = { completedAt: new Date(), cursor: { ...identity, providerSeasonId, games } };
       await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, ...data }, update: data });
+      if (providerSeasonId) imported++; else absent++;
+      if (covered) rechecksRemaining--; else remaining--;
+      unresolved.delete(player.providerPlayerId);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "HISTORY_FAILED";
+      // An interrupted read leaves the previous checkpoint and retry priority intact.
+      if (signal?.aborted && (error === signal.reason || error instanceof Error && error.name === "AbortError")) break;
+      const message = error instanceof Error && error.message ? error.message : "HISTORY_FAILED";
       errors.push({ player: player.providerPlayerId, message });
-      const key = { provider: "SPORTS_RU_ARCHIVE", scope: player.id, jobType };
-      const data = { completedAt: new Date(), cursor: { seasonKey, error: message } };
+      unresolved.delete(player.providerPlayerId);
+      if (covered) { rechecksRemaining--; remaining++; }
+      const data = { completedAt: new Date(), cursor: { ...identity, ...verified, error: message } };
       await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, ...data }, update: data });
-      if (/HTTP_(401|403|429)/.test(message)) break;
+      if (sourceRefusal.test(message)) break;
     }
+    if (deadline - Date.now() <= 300) break;
     await new Promise(resolve => setTimeout(resolve, 300));
   }
-  return { seasonKey, pool: pool.length, imported, absent, changed, errors, deferredErrors, remaining: Math.max(0, due.length - imported - absent - errors.length) };
+  const deferredErrors = Array.from(unresolved, ([player, message]) => ({ player, message }));
+  return { seasonKey, pool: pool.length, imported, absent, changed, errors, deferredErrors, remaining, rechecksRemaining };
 }
 
 type ArchiveBundle = { version: 1; seasonKey: string; entries: { providerPlayerId: string; providerTagId: string | null; providerSeasonId: string; observedAt: string; aggregates: KhlHistoricalStats }[] };

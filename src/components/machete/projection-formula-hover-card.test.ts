@@ -19,6 +19,18 @@ test("background refresh changes the projection cache key and retains the select
   assert.equal(details.searchParams.get("historyWindow"), "LAST_5");
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("calculated fallback drops the old pinned projection while retaining the league and history filters", () => {
+  const source = "/api/machete/squads?leagueId=48&season=2026%2F2027&snapshotId=first&historyWindow=LAST_5";
+  const fallback = projectionSourceForSnapshot(source, null);
+  const details = new URL(projectionFormulaDetailsHref(fallback, "7")!, "https://fantasy.local");
+  assert.equal(details.searchParams.has("snapshotId"), false);
+  assert.equal(details.searchParams.get("leagueId"), "48");
+  assert.equal(details.searchParams.get("historyWindow"), "LAST_5");
+  assert.equal(projectionSourceForSnapshot(fallback, null), fallback);
+  assert.equal(projectionSourceForSnapshot(undefined, null), undefined);
+});
+
 test("projection detail URL preserves history filters and drops squad state", () => {
   const href = projectionFormulaDetailsHref(
     "/api/machete/squads?leagueId=48&season=2026%2F2027&squadId=squad-1&historyScope=ALL_LOADED&historyWindow=LAST_5",

@@ -10,7 +10,7 @@ Under `src/machete/`, `squad-planner-data.ts` loads inputs, calculates player ro
 `squad-roster.ts` resolves the contest and roster. `squad-fixtures.ts` builds the calendar and team strengths.
 `squad-formulas.ts` calculates point components and explanations. `squad-pool-cache.ts` owns the shared pool and separate user overlays.
 
-Runtime monitoring and restore checks live in `ops/monitoring/storage-report.sh`, `scripts/audit-runtime.sql`, `scripts/check-squad-replay.sql`, `scripts/verify-restored-data.sql` and `scripts/rehearse-application-recovery.sh`. Use the operating instructions in `docs/reference/PERFORMANCE_CHECKS.md`.
+Runtime monitoring and restore checks live in `ops/monitoring/storage-report.sh`, `ops/monitoring/storage-headroom.awk`, `scripts/audit-runtime.sql`, `scripts/check-squad-replay.sql`, `scripts/verify-restored-data.sql` and `scripts/rehearse-application-recovery.sh`. Use the operating instructions in `docs/reference/PERFORMANCE_CHECKS.md`.
 
 The football identity registry in `src/machete/reviewed-sports-identities.ts` and the operator repair in `scripts/reconcile-reviewed-football.ts` implement the Machete player identity contract. Preview is the default. Reviewed corrections never promote a footballer to the active roster.
 
@@ -129,6 +129,8 @@ Shared visual system: `src/app/globals.css`, `src/components/app-header.tsx`, `s
 
 `src/server/job-diagnostics.ts` owns the async job context and process interval measurements for schedulers and isolated jobs.
 
+`src/server/khl/official-request.ts` enforces a persistent host pause for current and archived game protocols, club injuries and official profiles. See `spec://modules/khl/INFRA-001-khl-data-ingestion#operations`.
+`src/core_data/reviewed-ucl-clubs.ts` checks the ordered identities of two reviewed UCL clubs for `scripts/reconcile-reviewed-football.ts ucl-clubs`. See `spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness`.
 `src/khl/player-pool-wire.ts` handles response-local dictionaries and the initial document for the KHL planner.
 `src/khl/player-windows.ts` describes changes between history windows. `src/components/khl/useKhlPlayerWindow.ts` owns the current read, expiry and cancellation.
 `src/server/khl/export-process.ts` serializes KHL workbook requests. `scripts/khl-export-child.ts` owns the database connection and ExcelJS rendering for each request.

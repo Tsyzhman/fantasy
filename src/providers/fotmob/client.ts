@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { fetchPublishedCalendar } from "./published-calendar";
 import { mockFotMobFixtures, mockFotMobLeague, mockFotMobTeams } from "./mock-data";
 import { createXMasHeader, xMasSigningPath } from "./signing";
@@ -62,6 +63,11 @@ type JsonRecord = Record<string, unknown>;
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
 export class UnofficialFotMobClient implements FotMobClient {
+  /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
+   * The bounded history pass owns its own client. Its optional deadline also
+   * covers waiting, build discovery and confirmation of a referenced game. */
+  constructor(private readonly pageSignal?: AbortSignal) {}
+
   private readonly denied = new Map<string, FotMobAccessError>();
   protected readonly baseUrl = process.env.MACHETE_FOTMOB_BASE_URL || "https://www.fotmob.com/api";
   protected readonly siteUrl = process.env.MACHETE_FOTMOB_SITE_URL || "https://www.fotmob.com";
@@ -272,7 +278,10 @@ export class UnofficialFotMobClient implements FotMobClient {
     let lastError: unknown;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
-        await this.throttle();
+        this.pageSignal?.throwIfAborted();
+        await this.throttle(this.pageSignal);
+        this.pageSignal?.throwIfAborted();
+        const timeout = AbortSignal.timeout(this.requestTimeoutMs);
         const response = await fetch(url, {
           headers: {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
@@ -280,9 +289,10 @@ export class UnofficialFotMobClient implements FotMobClient {
             "Accept-Language": "en-US,en;q=0.9",
             Referer: this.siteUrl
           },
-          signal: AbortSignal.timeout(this.requestTimeoutMs)
+          signal: this.pageSignal ? AbortSignal.any([this.pageSignal, timeout]) : timeout
         });
 
+        if (!response.ok) await response.body?.cancel().catch(() => undefined);
         if (response.status === 404) {
           throw new NextDataNotFoundError(url);
         }
@@ -298,11 +308,12 @@ export class UnofficialFotMobClient implements FotMobClient {
           this.denied.set(resource, error);
           throw error;
         }
+        this.pageSignal?.throwIfAborted();
         if (error instanceof NextDataNotFoundError) throw error;
         lastError = error;
         if (attempt === maxAttempts - 1) break;
         logger.warn("Retrying FotMob next-data request.", { url, attempt: attempt + 1, maxAttempts, error });
-        await wait(retryDelay(this.retryBaseDelayMs, attempt, this.retryJitterMs));
+        await delay(retryDelay(this.retryBaseDelayMs, attempt, this.retryJitterMs), undefined, { signal: this.pageSignal });
       }
     }
     throw lastError instanceof Error ? lastError : new Error("FotMob next-data request failed.");
@@ -407,13 +418,13 @@ export class UnofficialFotMobClient implements FotMobClient {
     throw lastError instanceof Error ? lastError : new Error("FotMob request failed.");
   }
 
-  private async throttle(): Promise<void> {
+  private async throttle(signal?: AbortSignal): Promise<void> {
     if (this.requestIntervalMs <= 0) return;
     const now = Date.now();
     const earliestNext = this.lastRequestAt + this.requestIntervalMs;
     if (now < earliestNext) {
       const jitter = Math.floor(Math.random() * 300);
-      await wait(earliestNext - now + jitter);
+      await delay(earliestNext - now + jitter, undefined, { signal });
     }
     this.lastRequestAt = Date.now();
   }
@@ -510,10 +521,10 @@ export class RealFotMobClient implements FotMobClient {
   }
 }
 
-export function createFotMobClient(): FotMobClient {
+export function createFotMobClient(options: { pageSignal?: AbortSignal } = {}): FotMobClient {
   const mode = process.env.MACHETE_FOTMOB_PROVIDER_MODE;
   if (mode === "real") return new RealFotMobClient();
-  if (mode === "unofficial") return new UnofficialFotMobClient();
+  if (mode === "unofficial") return new UnofficialFotMobClient(options.pageSignal);
   return new MockFotMobClient();
 }
 

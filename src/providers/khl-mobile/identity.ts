@@ -17,7 +17,11 @@ export async function fetchKhlIdentity(id: string) {
   const raw = await new Promise<string>((accept, reject) => {
     execFile(process.env.KHL_HTTP_PYTHON ?? '/opt/khl-http/bin/python3', [resolve('scripts/khl-protocol-http.py'), 'player', id],
       { timeout: 55000, killSignal: 'SIGKILL', maxBuffer: 5 * 1024 * 1024, encoding: 'utf8', windowsHide: true },
-      (error, stdout) => error ? reject(new Error('KHL_BIO_TRANSPORT_FAILED')) : accept(stdout));
+      (error, stdout, stderr) => {
+        if (!error) return accept(stdout);
+        const reason = /^PROTOCOL_(HTTP_\d{3}|BODY_TOO_LARGE|SESSION_UNAVAILABLE)$/.exec(stderr.trim())?.[1];
+        reject(new Error(reason ? 'KHL_BIO_' + reason : 'KHL_BIO_TRANSPORT_FAILED'));
+      });
   });
   return parseKhlIdentity(raw, id);
 }

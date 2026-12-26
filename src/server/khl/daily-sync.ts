@@ -27,6 +27,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
   // Leave a bounded window for corrections and archive progress even on a busy matchday.
   const historyDeadline = startedAt.getTime() + 7 * 60000;
   const protocolDeadline = deadline - 2 * 60000;
+  const previousSeasonDeadline = deadline - 90000;
   async function step(source: string, action: () => Promise<unknown>) {
     try { const detail = await action(); const pending = detail && typeof detail === 'object' && 'remaining' in detail && Number(detail.remaining) > 0; results.push({ source, status: pending ? 'PENDING' : 'DONE', detail }); }
     catch (error) { results.push({ source, status: 'FAILED', detail: error instanceof Error ? error.message : 'SYNC_FAILED' }); }
@@ -75,7 +76,7 @@ export async function runKhlDailySync(db: PrismaClient, contestId: string) {
   await step('Sports: календарь', () => refreshKhlFantasyCalendar(db, contestId));
   await step('КХЛ: текущие протоколы', () => refreshDailyProtocols(db, contestId, protocolDeadline));
   await step('Sports: прошлый сезон', async () => {
-    const r = await refreshHistoricalSeason(db, contestId);
+    const r = await refreshHistoricalSeason(db, contestId, undefined, { deadline: previousSeasonDeadline });
     const errors = [...r.errors, ...r.deferredErrors];
     if (errors.length) throw new Error(`ARCHIVE_PROFILES_FAILED:${errors.length}:${errors.slice(0, 5).map(e => `${e.player}:${e.message}`).join(';')}`);
     return r;

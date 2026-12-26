@@ -10,17 +10,87 @@ import { summarizeProtocolArchive } from '@/khl/protocol-archive';
 import { contentHash } from '@/khl/repositories/revisions';
 import { storeKhlRaw } from './retention';
 import { importProtocolArchive } from './protocol-archive-import';
+import { officialRequest } from './official-request';
+import { isProtocolValidationError } from './protocol-scheduler';
 import { hockeyTeamLinks } from '@/providers/sports-ru-hockey/teams';
 
 // One pass through a 748-game season per seven successful daily windows.
 export const archiveDailyLimit = 108;
 const week = 7 * 86400000;
 const parserVersion = 'khl-protocol-v2';
+const matchRetryDelay = 50 * 60_000;
 type ArchiveGame = Pick<MobileMatch, "officialMatchId" | "startsAt">;
 type ArchiveState = {
   hash?: string; matches?: number; previousSuccessAt?: string; verifiedAt?: string;
   retryAfter?: string; error?: string; transportVersion?: number; parser?: string;
 };
+
+/** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#operations
+ * Reserve before I/O, including retries. The transaction must not span HTTP.
+ * The first reservation accounts for matches saved before this counter existed. */
+async function reserveArchiveAttempt(db: PrismaClient, season: { provider: string; scope: string; jobType: string }) {
+  const key = { ...season, jobType: 'ATTEMPTS:' + season.jobType };
+  const scopePrefix = `${season.scope}:${season.jobType}:`;
+  return db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'khl-archive:' + scopePrefix}, 0))::text`;
+    const saved = await tx.khlProviderCheckpoint.findUnique({ where: { provider_scope_jobType: key } });
+    const now = new Date(), offset = 3 * 3_600_000; // Moscow midnight, UTC+03:00
+    const midnight = new Date(Math.floor((+now + offset) / 86_400_000) * 86_400_000 - offset);
+    let used = 0;
+    if (!saved) {
+      used = await tx.khlProviderCheckpoint.count({ where: {
+        provider: key.provider, scope: { startsWith: scopePrefix }, jobType: { startsWith: 'PARSED:' }, completedAt: { gte: midnight }
+      } });
+    } else if (saved.completedAt >= midnight) {
+      const attempts = (saved.cursor as { attempts?: number } | null)?.attempts;
+      if (saved.completedAt > now || typeof attempts !== 'number' || !Number.isSafeInteger(attempts) || attempts < 0 || attempts > archiveDailyLimit)
+        throw new Error('ARCHIVE_ATTEMPTS_INVALID');
+      used = attempts;
+      if (used === archiveDailyLimit) return false;
+    }
+    const data = { completedAt: now, cursor: { attempts: Math.min(used + 1, archiveDailyLimit) } };
+    await tx.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, ...data }, update: data });
+    return used < archiveDailyLimit;
+  });
+}
+
+/** Only parser rejections belong to a match. Keep transport and storage outside this boundary. */
+function parseArchiveMatch(html: string, id: string, season: string) {
+  try {
+    return parseKhlProtocol(html, id, season);
+  } catch (error) {
+    if (error instanceof SyntaxError && html.trimStart().startsWith('{')) return { error: 'PROTOCOL_RESPONSE_INVALID' };
+    if (error instanceof Error && isProtocolValidationError(error.message)) return { error: error.message };
+    throw error;
+  }
+}
+
+/** A cached response still uses a parsing slot. A host-wide refusal uses none. */
+async function readArchiveMatch(
+  db: PrismaClient, key: { provider: string; scope: string; jobType: string }, raw: { compressed: Uint8Array } | null,
+  season: string, id: string, deadline = Infinity
+): Promise<{ html: string } | { error: string } | undefined> {
+  if (raw) {
+    if (!await reserveArchiveAttempt(db, key)) return;
+    try {
+      return { html: gunzipSync(raw.compressed, { maxOutputLength: 5 * 1024 * 1024 }).toString("utf8") };
+    } catch (error) {
+      if (!["Z_DATA_ERROR", "Z_BUF_ERROR", "ERR_BUFFER_TOO_LARGE"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      return { error: "ARCHIVE_GZIP_INVALID" };
+    }
+  }
+  return officialRequest(db, async () => {
+    if (!await reserveArchiveAttempt(db, key)) return;
+    const timeout = Math.min(55000, deadline - Date.now());
+    if (timeout < 1000) return;
+    try {
+      return await fetchKhlProtocol(season, id, AbortSignal.timeout(timeout));
+    } catch (error) {
+      if (error instanceof Error && error.message === "PROTOCOL_RESPONSE_INVALID") return { error: error.message };
+      throw error;
+    }
+  });
+}
 
 /** A new link needs fresh aggregates, but cannot move the source verification deadline. */
 export function archiveSweep(old: ArchiveState | null, completedAt: Date | undefined, now: number) {
@@ -106,28 +176,49 @@ export async function refreshOfficialArchive(db: PrismaClient, contestId: string
       where: { ...parsedKeys, completedAt: { gt: new Date(start) } }, select: { scope: true }, take: 1001
     });
     const pending = archivePending(ids, new Set(seen.map(r => r.scope.slice(scopePrefix.length))));
-    let collected = 0;
-    for (const id of pending.slice(0, cycle.deadline ? archiveDailyLimit : 10)) {
-      if (cycle.deadline && Date.now() >= cycle.deadline) break;
+    const invalidJob = 'INVALID:' + parserVersion + ':' + officialSeasonId;
+    const failures = pending.length ? await db.khlProviderCheckpoint.findMany({
+      where: { provider, jobType: invalidJob, scope: { in: pending.map(scopeFor) } },
+      select: { scope: true, completedAt: true }, take: 1000
+    }) : [];
+    const failed = new Map(failures.map(f => [f.scope.slice(scopePrefix.length), +f.completedAt]));
+    // Visit unseen matches before rechecking failures. Rotate repeated failures oldest first.
+    const retryBefore = Date.now() - matchRetryDelay;
+    const ready = pending.filter(id => (failed.get(id) ?? 0) <= retryBefore)
+      .sort((a, b) => (failed.get(a) ?? 0) - (failed.get(b) ?? 0));
+    let collected = 0, attempts = 0;
+    for (const id of ready.slice(0, cycle.deadline ? archiveDailyLimit : 10)) {
+      if (cycle.deadline !== undefined && cycle.deadline - Date.now() < 1000) break;
       const scope = scopeFor(id);
-      const raw = await db.khlRawPayload.findFirst({
+      const raw = failed.has(id) ? null : await db.khlRawPayload.findFirst({
         where: { provider, scope, expiresAt: { gt: new Date(Math.max(Date.now(), start + week)) } },
         orderBy: { expiresAt: 'desc' }, select: { compressed: true }
       });
-      const timeout = Math.min(55000, (cycle.deadline ?? Infinity) - Date.now());
-      if (timeout < 1000) break;
-      const html = raw ? gunzipSync(raw.compressed, { maxOutputLength: 5 * 1024 * 1024 }).toString('utf8')
-        : (await fetchKhlProtocol(officialSeasonId, id, AbortSignal.timeout(timeout))).html;
-      const parsed = parseKhlProtocol(html, id, officialSeasonId);
+      const response = await readArchiveMatch(db, key, raw, officialSeasonId, id, cycle.deadline);
+      if (!response) break;
+      attempts++;
+      const parsed = 'error' in response ? response : parseArchiveMatch(response.html, id, officialSeasonId);
       const observed = new Date();
-      if (!raw) await storeKhlRaw(db, { provider, scope, parserVersion, raw: Buffer.from(html), now: observed });
-      const key = { provider, jobType, scope };
-      const data = { completedAt: observed, cursor: archiveMatchCursor(id, parsed.rows) };
-      await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, ...data }, update: data });
-      collected++;
+      const invalid = { provider, jobType: invalidJob, scope };
+      if ('error' in parsed) {
+        const data = { completedAt: observed, cursor: parsed };
+        await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: invalid }, create: { ...invalid, ...data }, update: data });
+        failed.set(id, +observed);
+      } else {
+        if (!raw && "html" in response) await storeKhlRaw(db, { provider, scope, parserVersion, raw: Buffer.from(response.html), now: observed });
+        const matchKey = { provider, jobType, scope };
+        const data = { completedAt: observed, cursor: archiveMatchCursor(id, parsed.rows) };
+        await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: matchKey }, create: { ...matchKey, ...data }, update: data });
+        const previousFailure = failed.get(id);
+        if (previousFailure !== undefined) {
+          await db.khlProviderCheckpoint.deleteMany({ where: { ...invalid, completedAt: new Date(previousFailure) } });
+          failed.delete(id);
+        }
+        collected++;
+      }
       if (!raw && cycle.deadline) await new Promise(resolve => setTimeout(resolve, 400));
     }
-    if (collected < pending.length) return { remaining: pending.length - collected, imported: collected };
+    if (collected < pending.length) return { remaining: pending.length - collected, imported: collected, attempts, deferredMatches: failed.size };
     let newestObservation = 0;
     const players = new Map<string, { matchId: string; row: KhlProtocolRow }[]>();
     for (let i = 0; i < ids.length; i += 40) {
@@ -169,7 +260,7 @@ export async function refreshOfficialArchive(db: PrismaClient, contestId: string
     return { remaining: 0, ...result };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'ARCHIVE_FAILED';
-    if (old?.retryAfter && Date.parse(old.retryAfter) > Date.now() && message === old.error) throw error;
+    if (message === 'KHL_OFFICIAL_SOURCE_BACKOFF' || old?.retryAfter && Date.parse(old.retryAfter) > Date.now() && message === old.error) throw error;
     const previousSuccessAt = sweep.verified ? new Date(sweep.verified).toISOString() : undefined;
     const data = { cursor: { ...(previousSuccessAt ? { previousSuccessAt } : {}), ...(old?.parser ? { parser: old.parser } : {}), ...(old?.matches ? { matches: old.matches } : {}), transportVersion: 2, error: message, retryAfter: new Date(Date.now() + (/HTTP_40[13]|HTTP_429/.test(message) ? 86400000 : 50 * 60000)).toISOString() }, completedAt: new Date() };
     await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, ...data }, update: data });

@@ -17,15 +17,25 @@ export function parsePublicPlayerPage(html: string, id: bigint): PublicProfile {
 }
 
 export class PlayerPageUnavailable extends Error {}
+export class PlayerPageNotFound extends PlayerPageUnavailable {}
 
-export async function readPublicPlayerPage(id: bigint, read = fetch) {
+export async function readPublicPlayerPage(id: bigint, read = fetch, deadline?: AbortSignal) {
   if (id <= 0n || id > 999999999n) throw new Error("Invalid FotMob player ID");
-  const response = await read("https://www.fotmob.com/players/" + id, {
-    signal: AbortSignal.timeout(9000), cache: "no-store"
+  const requested = "https://www.fotmob.com/players/" + id;
+  const timeout = AbortSignal.timeout(9000);
+  const response = await read(requested, {
+    signal: deadline ? AbortSignal.any([deadline, timeout]) : timeout, cache: "no-store"
   });
-  const url = new URL(response.url);
-  if (!response.ok || url.origin !== "https://www.fotmob.com"
-      || url.pathname.split("/")[2] !== String(id) || !response.body
+  // Only an exact, direct miss is local to one player. A redirect, challenge
+  // or request to back off must still stop the entire recovery pass.
+  if (response.status === 404 && response.url === requested && !response.redirected &&
+      !response.headers.has("retry-after") && !response.headers.has("cf-mitigated")) {
+    await response.body?.cancel();
+    throw new PlayerPageNotFound("Public player page HTTP 404");
+  }
+  const url = URL.canParse(response.url) ? new URL(response.url) : null;
+  if (!response.ok || !url || url.origin !== "https://www.fotmob.com" || url.username || url.password ||
+      !url.pathname.startsWith("/players/") || url.pathname.split("/")[2] !== String(id) || !response.body
       || !response.headers.get("content-type")?.includes("text/html")) {
     await response.body?.cancel();
     throw new PlayerPageUnavailable("Public player page HTTP " + response.status);
@@ -38,9 +48,13 @@ export async function readPublicPlayerPage(id: bigint, read = fetch) {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.length;
-      if (length > 2 * 1024 * 1024) throw new Error("Oversized public player page");
+      if (length > 2 * 1024 * 1024) throw new PlayerPageUnavailable("Oversized public player page");
       chunks.push(Buffer.from(value));
     }
   } finally { await reader.cancel(); }
-  return parsePublicPlayerPage(Buffer.concat(chunks).toString("utf8"), id);
+  try {
+    return parsePublicPlayerPage(Buffer.concat(chunks).toString("utf8"), id);
+  } catch {
+    throw new PlayerPageUnavailable("Unverified public player page");
+  }
 }

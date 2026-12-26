@@ -406,10 +406,10 @@ export async function loadFantasyPlayerPoolSnapshotPlayers(
         !fantasyPlayerPoolSnapshotHasCurrentRotationRisk(snapshot.metadata)) return missing;
   }
   if (input.expectedRoster && !await snapshotMembershipMatches(prisma, snapshot, input.expectedRoster)) {
-    return { ...missing, mismatch: true };
+    return { ...missing, mismatch: true, skippedSnapshotId: snapshot.id };
   }
   const players = await readSnapshotListPlayers(prisma, snapshot.id, input.playerIds);
-  if (input.expectedRoster && players.length !== input.playerIds.length) return { ...missing, mismatch: true };
+  if (input.expectedRoster && players.length !== input.playerIds.length) return { ...missing, mismatch: true, skippedSnapshotId: snapshot.id };
   return { snapshot, players };
 }
 

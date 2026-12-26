@@ -3,6 +3,7 @@
  * @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness
  */
 import { Prisma, PrismaClient } from "@prisma/client";
+import { repairReviewedUclClubs } from "../src/core_data/reviewed-ucl-clubs";
 import { readPublicPlayerPage } from "../src/providers/fotmob/public-player-page";
 import { reviewedSportsIdentities, type ReviewedSportsIdentity } from "../src/machete/reviewed-sports-identities";
 import { normalizeFantasyPlayerIdentityName as normalized } from "../src/machete/player-identity";
@@ -13,7 +14,7 @@ import { sportsRuGraphqlRequest } from "../src/lib/providers/sports-ru-fantasy";
 const season = "2026/2027";
 const db = new PrismaClient();
 const apply = process.argv.includes("--apply");
-const mode = process.argv.find(arg => ["fpl", "sports", "europa", "price-gaps", "history-gaps", "league-roster"].includes(arg));
+const mode = process.argv.find(arg => ["fpl", "sports", "europa", "price-gaps", "history-gaps", "league-roster", "ucl-clubs"].includes(arg));
 const txOptions = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 25_000 };
 const one = (result: { count: number }) => {
   if (result.count !== 1) throw Error("Concurrent identity change. Recheck before retry.");
@@ -262,7 +263,17 @@ async function repairReviewedLeagueRoster() {
 }
 
 async function main() {
-  if (!mode) throw Error("Choose fpl, sports, price-gaps, history-gaps, league-roster or europa. Preview is the default.");
+  if (!mode) throw Error("Choose fpl, sports, price-gaps, history-gaps, league-roster, ucl-clubs or europa. Preview is the default.");
+  if (mode === "ucl-clubs") {
+    const result = await db.$transaction(async tx => {
+      if (!apply) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      await tx.$executeRaw`SET LOCAL statement_timeout = '4s'`;
+      await tx.$executeRaw`SET LOCAL lock_timeout = '400ms'`;
+      return repairReviewedUclClubs(tx, apply);
+    }, txOptions);
+    console.log(JSON.stringify({ mode, apply, ...result }));
+    return;
+  }
   if (mode === "league-roster") {
     console.log(JSON.stringify({ mode, apply, ...await repairReviewedLeagueRoster() }));
     return;

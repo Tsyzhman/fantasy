@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { formatAlternativeScore, formatScore, NULL_GLYPH } from "@/lib/format";
+import { poolSnapshotWatch, replacePublishedPlayerPool } from "./FantasySquadPlanner";
 import {
   fixtureChipPresentations,
   fantasyAlternativeRoundPointsWithActiveChip,
@@ -68,6 +69,34 @@ test("Sports.ru import can complete from response players while the full player 
   assert.match(squadPlannerSource, /payload\.squad\?\.importedPlayers/);
 });
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("complete publication replaces removed players and ordering, preserving private placeholders and draft references", () => {
+  type Row = { playerId: string; score?: number; isProviderPlaceholder?: boolean; privateField?: string };
+  const privateCard: Row = { playerId: "private", isProviderPlaceholder: true, privateField: "fresh import" };
+  const current: Row[] = [{ playerId: "gone", score: 9 }, { playerId: "active", score: 1 }, privateCard];
+  const next: Row[] = [{ playerId: "new", score: 4 }, { playerId: "active", score: 7 }];
+  const merged = replacePublishedPlayerPool(current, next);
+  assert.deepEqual(merged, [...next, privateCard]);
+  assert.equal(merged[2], privateCard);
+  assert.equal(current[0].playerId, "gone");
+  assert.deepEqual(replacePublishedPlayerPool(merged, [...next, privateCard]), merged);
+  assert.deepEqual(replacePublishedPlayerPool(merged, [{ playerId: "private", score: 6 }]), [{ playerId: "private", score: 6 }]);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("only eligible calculated pages resume polling, remembering a rejected publication across pages", () => {
+  const pinned = poolSnapshotWatch("old", {});
+  assert.deepEqual(pinned, { id: "old", skippedId: null });
+  assert.equal(poolSnapshotWatch(null, {}, pinned), null);
+  assert.equal(poolSnapshotWatch(null, { snapshotEligible: false, skippedSnapshotId: "old" }), null);
+  assert.deepEqual(poolSnapshotWatch(null, { snapshotEligible: true }), { id: null, skippedId: null });
+  const first = poolSnapshotWatch(null, { snapshotEligible: true, skippedSnapshotId: "old" });
+  const next = poolSnapshotWatch(null, { snapshotEligible: true }, first);
+  assert.deepEqual(next, { id: null, skippedId: "old" });
+  assert.deepEqual(poolSnapshotWatch("new", {}, next), { id: "new", skippedId: null });
+  assert.equal(poolSnapshotWatch(null, {}, next), null);
+});
+
 test("player pool loads saved squads first, then complete snapshot forecasts in ten-percent popularity batches", () => {
   const baseWithInitialPlayer = mergeFantasyPlayerPools(
     [{ playerId: "selected", source: "base" }, { playerId: "popular", source: "base" }],
@@ -97,7 +126,12 @@ test("player pool loads saved squads first, then complete snapshot forecasts in 
   assert.match(squadPlannerSource, /mergeFantasyPlayerPools\(current, batchPlayers\)/);
   assert.match(squadPlannerSource, /document\.visibilityState !== "visible"/);
   assert.match(squadPlannerSource, /playerPoolBackgroundRefreshRunningRef/);
-  assert.match(squadPlannerSource, /mergeFantasyPlayerPools\(current, refreshedPlayers\)/);
+  assert.match(squadPlannerSource, /replacePublishedPlayerPool\(current, refreshedPlayers\)/);
+  assert.match(squadPlannerSource, /snapshotId === watch\.skippedId/);
+  assert.match(squadPlannerSource, /snapshotWatchRef\.current !== watch/);
+  assert.match(squadPlannerSource, /batchUrl\.searchParams\.set\("snapshotMode", "calculated"\)/);
+  assert.match(squadPlannerSource, /if \(expiredSnapshotRetries && !effectivePageInfo\.complete\) return;[\s\S]*?setProjectionSnapshotId\(effectivePageInfo\.snapshotId\)/);
+  assert.match(squadPlannerSource, /provider === "SPORTS_RU" && playerPoolReady && selections\.filter\(selection => !playersById\.has\(selection\.playerId\)\)/);
   assert.match(squadPlannerSource, /playerPoolAvailable && postLoadContentReady/);
   assert.match(squadPlannerSource, /data-player-pool-progress/);
   assert.match(squadPlannerSource, /Сначала загружаются футболисты из сохранённых составов/);

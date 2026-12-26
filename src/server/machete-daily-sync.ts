@@ -150,7 +150,11 @@ async function runForecastPipeline(label: string) {
   if (selected.size && env.MACHETE_DAILY_SYNC_ENABLED !== "false") {
     failed.push(...await runDailyStages([["player-history-gaps", async () => {
       const { recoverMissingPlayerHistory } = await import("@/providers/fotmob/verified-player-history");
-      const summary = await recoverMissingPlayerHistory(prisma, leagues, true);
+      // Only unspent history slots can service a first check during a league break.
+      // Models, pools, quality audits and saved plans still follow the same 14-day window.
+      const spareScopes = scopes.filter(scope => !selected.has(leagueKey(scope)) &&
+        leagues.some(league => league.season === scope.season));
+      const summary = await recoverMissingPlayerHistory(prisma, leagues, true, { spareScopes });
       logger.info("Daily player history gaps checked.", summary);
       return !summary.errors;
     }]]));

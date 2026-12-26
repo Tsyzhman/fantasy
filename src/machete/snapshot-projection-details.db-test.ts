@@ -56,6 +56,17 @@ test("single-player details follow the pinned revision without bloating list rea
     });
     assert.deepEqual(page.players.map(p => p.playerId), ["1", "65"]);
     assert.ok(page.players.every(p => !("projectionFormula" in p) && !("projectionDetails" in p)));
+    const expectedRoster = Array.from({ length: 65 }, (_, i) => String(i + 1));
+    for (const roster of [expectedRoster.slice(1), [...expectedRoster.slice(1), "different"]]) {
+      const skipped = await loadFantasyPlayerPoolSnapshotPlayers(db, {
+        contestId: contest.id, snapshotId: after.id, playerIds: ["1"], expectedRoster: roster
+      });
+      assert.deepEqual(skipped, { snapshot: null, players: [], mismatch: true, skippedSnapshotId: after.id });
+    }
+    const absent = await loadFantasyPlayerPoolSnapshotPlayers(db, {
+      contestId: contest.id, snapshotId: "unknown", playerIds: ["1"], expectedRoster
+    });
+    assert.deepEqual(absent, { snapshot: null, players: [] });
     await db.fantasyPlayerPoolSnapshotPlayer.create({ data: { snapshotId: after.id, playerId: "legacy", payload: {} } });
     assert.equal(await get({ playerId: "legacy" }), null);
     await db.fantasyPlayerPoolSnapshot.update({ where: { id: after.id }, data: { status: "NOT_READY" } });

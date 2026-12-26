@@ -145,6 +145,8 @@ Queries, values, exception text and account IDs are excluded. Setting
 `FANTASY_JOB_DIAGNOSTICS=false` disables the job instrumentation on startup and leaves the
 existing process diagnostics in place.
 
+The read-only hourly sample records the remaining KiB above the preflight limits for a verified dump and an application rehearsal separately. The services share a host lock. The report marks a negative margin BLOCKED, a margin up to 5 GiB WARN and unavailable capacity UNKNOWN. The live preflight of each job still owns its decision. The sample never starts a backup, changes retention or removes files.
+
 Hourly storage monitoring follows the current release through `fantasy-storage-report.timer`. It records host space, latest backup size, memory, restarts, bounded table and duplicate-index counters, and aggregate queue progress in the existing rotating journal. A sample runs as deploy with a 45-second limit and read-only database access. It does not publish identities, change PostgreSQL configuration or delete files. The promoter updates the verified backup script only where the operator already installed the backup service. Scheduling and backup destinations remain operator-owned.
 
 

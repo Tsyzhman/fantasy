@@ -1,4 +1,5 @@
 /** @spec spec://modules/khl/INFRA-001-khl-data-ingestion#normalization */
+import { officialRequest } from "./official-request";
 import type { PrismaClient } from '@prisma/client';
 import { fetchSportsBirthDate } from '@/providers/sports-ru-hockey/identity';
 import { fetchKhlIdentity } from '@/providers/khl-mobile/identity';
@@ -15,7 +16,7 @@ export async function refreshKhlBirthDates(db: PrismaClient, contestId: string) 
     try {
       const identity = await fetchSportsBirthDate(player.providerTagId!);
       const mapping = await db.khlExternalEntityMap.findFirst({ where: { provider: 'KHL', entityType: 'player', providerScope: 'global', playerId: player.playerId } });
-      const official = mapping ? await fetchKhlIdentity(mapping.externalId) : null;
+      const official = mapping ? await officialRequest(db, () => fetchKhlIdentity(mapping.externalId)) : null;
       // A source disagreement needs review; never poison a verified ID with a wrong DOB.
       if (official && official.birthDate !== identity.birthDate) throw new Error('SOURCES_BIRTHDATE_CONFLICT');
       await db.$transaction(async tx => {
@@ -29,6 +30,7 @@ export async function refreshKhlBirthDates(db: PrismaClient, contestId: string) 
       imported++;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'BIO_FAILED';
+      if (message === 'KHL_OFFICIAL_SOURCE_BACKOFF') throw error;
       errors.push({ player: player.providerPlayerId, error: message });
       const data = { cursor: { error: message }, completedAt: new Date() };
       await db.khlProviderCheckpoint.upsert({ where: { provider_scope_jobType: key }, create: { ...key, ...data }, update: data });

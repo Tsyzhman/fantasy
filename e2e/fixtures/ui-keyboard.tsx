@@ -10,7 +10,8 @@ import { FantasySquadPlanner } from "@/components/machete/FantasySquadPlanner";
 import { alternativeFiveRoundFpTitle, playerPrimaryHorizonForecastTitle } from "@/components/machete/planner-explanations";
 import { SortableTable, type SortDirection } from "@/components/sortable-table";
 import { defaultFantasyHistorySettings } from "@/machete/squad-history-settings";
-import { createFantasySquadRoundPlans, type FantasyPlannerPlayer, type FantasyPositionGroup, type FantasySquadRules, type FantasySquadSelection } from "@/machete/squad_logic";
+import { players } from "./squad-players";
+import { createFantasySquadRoundPlans, type FantasySquadRules, type FantasySquadSelection } from "@/machete/squad_logic";
 
 const router: AppRouterInstance = {
   bfcacheId: "isolated-ui-fixture",
@@ -18,13 +19,6 @@ const router: AppRouterInstance = {
   replace() {}, refresh() {}, back() {}, forward() {}, prefetch() {}
 };
 
-const positions: FantasyPositionGroup[] = ["GK", "DEF", "DEF", "DEF", "DEF", "MID", "MID", "MID", "MID", "FWD", "FWD", "GK", "DEF", "MID", "FWD", "DEF", "MID", "FWD"];
-const players: FantasyPlannerPlayer[] = positions.map((positionGroup, index) => ({
-  id: `fixture-${index}`, playerId: `fixture-${index}`, teamId: `club-${index}`, name: `Fixture Player ${index + 1}`,
-  teamName: `Fixture Club ${index + 1}`, teamShortName: `FC${index + 1}`, leagueName: "Fixture League", position: positionGroup,
-  positionGroup, price: 5, priceSource: "ESTIMATED", predictedFp: 4, valueScore: 0.8, roundPoints: [4, 5, 6, 7, 8],
-  alternativeRoundPoints: [3, 4, 5, 6, 7], fixtures: ["FCA (H)", "FCB (A)", "FCC (H)"], fixtureDifficulties: [2, 3, 2]
-}));
 const selections: FantasySquadSelection[] = players.slice(0, 15).map((player, index) => ({
   playerId: player.playerId, isStarter: index < 11, isLocked: false, isCaptain: index === 5, isViceCaptain: index === 6,
   slotIndex: index, purchasePrice: 5
@@ -67,7 +61,11 @@ function TableFixture() {
 }
 
 function Fixture() {
-  const sportsRound = new URLSearchParams(location.search).has("sportsRound");
+  const params = new URLSearchParams(location.search);
+  const sportsRound = params.has("sportsRound");
+  const pool = params.has("snapshotPool")
+    ? "/api/machete/squads?leagueId=47&season=2026%2F2027&progressive=1&snapshotId=expired"
+    : params.has("pendingPool") ? "/api/fixture-pool" : undefined;
   return <AppRouterContext.Provider value={router}><main style={{ padding: 16 }}>
     <header style={{ display: "flex", gap: 16, alignItems: "center" }}><h1>Isolated keyboard fixture</h1><CommandPalette showAdmin /></header>
     <input aria-label="Outside input" /><output id="navigation-result" />
@@ -75,7 +73,7 @@ function Fixture() {
     <output hidden data-testid="alternative-tooltip-probe">{alternativeFiveRoundFpTitle("ru", 3)}</output>
     <TableFixture />
     <FantasySquadPlanner userId="fixture-user" leagueId="fixture-league" season="2026/27" provider="SPORTS_RU"
-      playerPoolHref={new URLSearchParams(location.search).has("pendingPool") ? "/api/fixture-pool" : undefined}
+      playerPoolHref={pool}
       rules={rules} players={players} rounds={Array.from({ length: 5 }, (_, index) => ({ id: String(index), label: `Round ${index + 1}`, startsAt: null, fixtureCount: 9 }))}
       bookmakerFavorites={[]} initialSquad={{ id: sportsRound ? "bound" : null, sportsPublicationId: sportsRound ? "published-6" : null, sportsPublicationTour: sportsRound ? "Tour 6" : undefined, transferBaselinePlayerIds: sportsRound ? selections.map(s => s.playerId) : undefined, name: "Fixture squad", leagueId: "fixture-league", season: "2026/27", horizonRounds: 3, selections, roundPlans: createFantasySquadRoundPlans(selections) }}
       readiness={{ leagueId: "fixture-league", season: "2026/27", ready: false, reasons: ["NO_INCREMENTAL_INGESTION"], activePlayers: 18, upcomingFixtures: 9, maximumAgeHours: 24, audit: null, ingestion: null }}

@@ -58,8 +58,10 @@ async function main() {
     for (let batch = 0; batch < (fromText === "--all" ? 60 : 1); batch++) {
       const result = await refreshHistoricalSeason(db, contestId);
       console.log(JSON.stringify(result));
-      if (!result.remaining || fromText !== "--all") return;
-      if (result.errors.some(e => /HTTP_(401|403|429)/.test(e.message))) throw new Error("HISTORY_ARCHIVE_SOURCE_UNAVAILABLE");
+      const failures = [...result.errors, ...result.deferredErrors];
+      if (failures.some(e => /HTTP_(401|403|429)/.test(e.message))) throw new Error("HISTORY_ARCHIVE_SOURCE_UNAVAILABLE");
+      if (failures.length) throw new Error("HISTORY_ARCHIVE_PROFILES_FAILED");
+      if (fromText !== "--all" || (!result.remaining && !result.rechecksRemaining)) return;
     }
     throw new Error("HISTORY_ARCHIVE_BATCH_LIMIT");
   }

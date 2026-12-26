@@ -19,13 +19,15 @@ export function parseSportsBirthDate(html: string, tagId: string) {
   return date;
 }
 
-export async function fetchSportsBirthDate(tagId: string) {
+export async function fetchSportsBirthDate(tagId: string, signal?: AbortSignal) {
   if (!/^\d{1,12}$/.test(tagId)) throw new Error('BIO_SCOPE_INVALID');
   const source = `https://www.sports.ru/tags/${tagId}/`;
   // Public Sports tag redirects are allowed only within its own HTTPS origin.
   let url = source;
   for (let hop = 0; hop < 4; hop++) {
-    const response = await fetch(url, { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(20000);
+    const response = await fetch(url, { redirect: 'manual', cache: 'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel();
       const target = new URL(response.headers.get('location') ?? '', url);

@@ -535,6 +535,33 @@ function jsonResponse(payload: unknown, status = 200) {
   });
 }
 
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#forecast-input-readiness */
+test("the history deadline cancels in-flight confirmations and prevents retries and further requests", async () => {
+  await withEnv({ MACHETE_FOTMOB_REQUEST_INTERVAL_MS: "0" }, async () => {
+    const controller = new AbortController();
+    const client = new UnofficialFotMobClient(controller.signal);
+    let aborted = false;
+    const original = globalThis.fetch;
+    const calls: string[] = [];
+    try {
+      globalThis.fetch = async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        calls.push(path);
+        if (path === "/") return textResponse('{"buildId":"ok"}');
+        controller.abort(new Error("HISTORY_BUDGET"));
+        aborted = init?.signal?.aborted === true;
+        throw new Error("transport cancelled");
+      };
+      await assert.rejects(client.getKnownMatchPage("123"), /HISTORY_BUDGET/);
+      await assert.rejects(client.getKnownMatchPage("456"), /HISTORY_BUDGET/);
+      assert.equal(aborted, true);
+      assert.deepEqual(calls, ["/", "/_next/data/ok/match/123/playbyplay.json"]);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
 function textResponse(body: string) {
   return new Response(body, {
     status: 200,

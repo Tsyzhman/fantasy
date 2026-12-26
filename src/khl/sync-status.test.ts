@@ -85,3 +85,20 @@ test("date and time always use Moscow instead of the visitor timezone", () => {
   assert.match(formatKhlSyncTime(first.toISOString()), /28\.09\.2026, 10:22:00 МСК/);
   assert.equal(formatKhlSyncTime(null), "дата неизвестна");
 });
+
+test("planned rechecks stay visible without invalidating complete coverage or leaking details", () => {
+  const completed = khlCompletedCursor(good, first, finished, [
+    { source: "Sports", status: "DONE", detail: { remaining: 0, rechecksRemaining: 630, error: "private-message" } },
+    { source: "EP", status: "DONE", detail: { remaining: -1, rechecksRemaining: "1" } }
+  ]);
+  const status = khlSyncStatus({ cursor: completed, completedAt: finished }, first);
+  assert.equal(status.lastSuccessAt, finished.toISOString());
+  assert.deepEqual(status.lastAttempt?.sources, [
+    { source: "Sports", status: "DONE", remaining: 0, rechecksRemaining: 630 }, { source: "EP", status: "DONE" }
+  ]);
+  const resume = khlSyncStatus({ cursor: khlRunningCursor(status, first), completedAt: finished }, first);
+  assert.deepEqual(resume.lastAttempt, status.lastAttempt);
+  const html = renderToStaticMarkup(createElement(KhlSyncStatusPanel, { contestId: "one", initialStatus: status }));
+  assert.match(html, /в очереди на перепроверку.*630/);
+  assert.doesNotMatch(html, /private-message/);
+});

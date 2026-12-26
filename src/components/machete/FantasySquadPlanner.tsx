@@ -192,11 +192,37 @@ function playerPoolProgressMessage(progress: PlayerPoolProgress) {
   };
 }
 
+type SnapshotHints = { snapshotEligible?: boolean; skippedSnapshotId?: string };
+type PoolSnapshotWatch = { id: string | null; skippedId: string | null };
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
+ * Only the API can opt a calculated page into shared snapshot updates.
+ * A null watch keeps personal projections out of the polling loop.
+ */
+export function poolSnapshotWatch(snapshotId: string | null, hints: SnapshotHints, previous: PoolSnapshotWatch | null = null): PoolSnapshotWatch | null {
+  if (snapshotId) return { id: snapshotId, skippedId: null };
+  if (hints.snapshotEligible !== true) return null;
+  const skippedId = hints.skippedSnapshotId;
+  return { id: null, skippedId: typeof skippedId === "string" && skippedId.length > 0 && skippedId.length <= 128
+    ? skippedId : previous?.skippedId ?? null };
+}
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts
+ * A complete publication replaces the real catalog in its new order. A private
+ * import can finish while the public rows are still in flight.
+ */
+export function replacePublishedPlayerPool<T extends { playerId: string; isProviderPlaceholder?: boolean }>(
+  current: readonly T[], published: readonly T[]
+) {
+  const ids = new Set(published.map(player => player.playerId));
+  return mergeFantasyPlayerPools(published, current.filter((player) => player.isProviderPlaceholder && !ids.has(player.playerId)));
+}
+
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 async function fetchPlayerPoolPage(batchUrl: URL, signal: AbortSignal) {
   batchUrl.searchParams.set("layout", "columns-v2");
   const response = await fetch(batchUrl, { cache: "no-store", headers: { Accept: "application/json" }, signal });
-  const payload = await response.json().catch(() => ({})) as {
+  const payload = await response.json().catch(() => ({})) as SnapshotHints & {
     players?: FantasyPlannerPlayer[];
     packed?: Parameters<typeof decodePool>[0];
     pageInfo?: unknown;
@@ -222,9 +248,10 @@ function playerPoolSnapshotIdFromHref(href: string | undefined) {
 
 /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
 export function projectionSourceForSnapshot(href: string | undefined, snapshotId: string | null) {
-  if (!href || !snapshotId || playerPoolSnapshotIdFromHref(href) === snapshotId) return href;
+  if (!href || playerPoolSnapshotIdFromHref(href) === snapshotId) return href;
   const url = new URL(href, "https://fantasy.local");
-  url.searchParams.set("snapshotId", snapshotId);
+  if (snapshotId) url.searchParams.set("snapshotId", snapshotId);
+  else url.searchParams.delete("snapshotId");
   return `${url.pathname}?${url.searchParams.toString()}`;
 }
 
@@ -368,7 +395,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
   const playerPoolSectionRef = useRef<HTMLDivElement>(null);
   const [sourcePlayers, setSourcePlayers] = useState<FantasyPlannerPlayer[]>(initialPlayers);
   const sourcePlayersRef = useRef<FantasyPlannerPlayer[]>(initialPlayers);
-  const activePlayerPoolSnapshotIdRef = useRef<string | null>(playerPoolSnapshotIdFromHref(playerPoolHref));
+  const snapshotWatchRef = useRef<PoolSnapshotWatch | null>(null);
   const [fixtureCalendar, setFixtureCalendar] = useState(initialFixtureCalendar);
   const fixtureCalendarRef = useRef(initialFixtureCalendar);
   const fixtureCalendarSnapshotIdRef = useRef(initialFixtureCalendar ? playerPoolSnapshotIdFromHref(playerPoolHref) : null);
@@ -786,7 +813,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     if (leagueNavigationPending || !postLoadContentReady || !playerPoolRequestHref) return;
 
     playerPoolInitialLoadCompleteRef.current = false;
-    activePlayerPoolSnapshotIdRef.current = playerPoolSnapshotIdFromHref(playerPoolRequestHref);
+    snapshotWatchRef.current = null;
     let lifecycleCancelled = false;
     let requestCompleted = false;
     let retryAfterBfcacheRestore = false;
@@ -814,8 +841,10 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     async function loadPlayerPool() {
       let cursor: string | null = null;
       let pinnedSnapshotId = playerPoolSnapshotIdFromHref(playerPoolRequestHref);
+      let watch: PoolSnapshotWatch | null = null;
       let stage: PlayerPoolPageInfo["stage"] | null = pinnedSnapshotId ? "DETAILS" : null;
       let expiredSnapshotRetries = 0;
+      let retryCalendar: FixtureCalendarData | null = null;
       let orderRevision: string | null = null;
       let accumulatedBasePlayers: FantasyPlannerPlayer[] = [];
       let accumulatedDetailPlayers: FantasyPlannerPlayer[] = [];
@@ -828,8 +857,11 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         if (stage) batchUrl.searchParams.set("stage", stage);
         else batchUrl.searchParams.delete("stage");
         if (orderRevision) batchUrl.searchParams.set("orderRevision", orderRevision);
+        else batchUrl.searchParams.delete("orderRevision");
         if (pinnedSnapshotId) batchUrl.searchParams.set("snapshotId", pinnedSnapshotId);
         else batchUrl.searchParams.delete("snapshotId");
+        if (stage === "DETAILS" && watch?.id === null) batchUrl.searchParams.set("snapshotMode", "calculated");
+        else batchUrl.searchParams.delete("snapshotMode");
         if (stage === "DETAILS" && (cursor === null || cursor === "0") && (
           !fixtureCalendarRef.current || fixtureCalendarSnapshotIdRef.current !== pinnedSnapshotId
         )) batchUrl.searchParams.set("fixtureCalendar", "1");
@@ -840,9 +872,11 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         const { response, payload, pageInfo } = await fetchPlayerPoolPage(batchUrl, controller.signal);
         if (response.status === 409 && payload.error?.code === "SNAPSHOT_EXPIRED" && expiredSnapshotRetries < 2) {
           expiredSnapshotRetries += 1;
+          retryCalendar = null;
           orderRevision = null;
           accumulatedBasePlayers = [];
           pinnedSnapshotId = null;
+          watch = null;
           cursor = "0";
           stage = "DETAILS";
           accumulatedDetailPlayers = [];
@@ -879,14 +913,22 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
         if (effectivePageInfo.stage === "BASE") {
           accumulatedBasePlayers = mergeFantasyPlayerPools(accumulatedBasePlayers, batchPlayers);
         } else {
+          watch = poolSnapshotWatch(effectivePageInfo.snapshotId, payload, watch);
           accumulatedDetailPlayers = mergeFantasyPlayerPools(accumulatedDetailPlayers, batchPlayers);
+          if (expiredSnapshotRetries && effectivePageInfo.complete && accumulatedDetailPlayers.length !== effectivePageInfo.totalPlayers) {
+            throw new Error("PLAYER_POOL_INCOMPLETE_RETRY");
+          }
         }
         if (lifecycleCancelled) return;
 
         const basePlayersForRender = accumulatedBasePlayers;
         const detailPlayersForRender = accumulatedDetailPlayers;
-        const batchCalendar = parseFantasyFixtureCalendar(payload.fixtureCalendar);
+        const batchCalendar: FixtureCalendarData | null = parseFantasyFixtureCalendar(payload.fixtureCalendar) ?? retryCalendar;
+        // A 409 may arrive after several calculated pages. Commit the restarted
+        // sequence and its tooltip source together, including the first-page calendar.
+        if (expiredSnapshotRetries) retryCalendar = batchCalendar;
         startPlayerPoolTransition(() => {
+          if (expiredSnapshotRetries && !effectivePageInfo.complete) return;
           if (effectivePageInfo.stage === "DETAILS") setProjectionSnapshotId(effectivePageInfo.snapshotId);
           if (batchCalendar) {
             fixtureCalendarRef.current = batchCalendar;
@@ -897,11 +939,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
             let merged: FantasyPlannerPlayer[];
             if (effectivePageInfo.complete) {
               const canonical = mergeFantasyPlayerPools(basePlayersForRender, detailPlayersForRender);
-              const canonicalIds = new Set(canonical.map((player) => player.playerId));
-              merged = mergeFantasyPlayerPools(
-                canonical,
-                current.filter((player) => player.isProviderPlaceholder && !canonicalIds.has(player.playerId))
-              );
+              merged = replacePublishedPlayerPool(current, canonical);
             } else if (effectivePageInfo.stage === "BASE") {
               // The SSR/current-squad copy wins over lightweight base rows while
               // the accumulated base order still controls the visual list.
@@ -930,7 +968,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
 
         if (effectivePageInfo.complete) {
           requestCompleted = true;
-          activePlayerPoolSnapshotIdRef.current = pinnedSnapshotId;
+          snapshotWatchRef.current = watch;
           playerPoolInitialLoadCompleteRef.current = true;
           return;
         }
@@ -989,45 +1027,61 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     };
     backgroundPlayerPoolCancelRef.current = cancelBackgroundPlayerPoolLoad;
 
-    async function refreshSnapshot(targetSnapshotId: string) {
+    /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+    async function refreshSnapshot(targetSnapshotId: string, watch: PoolSnapshotWatch) {
       playerPoolBackgroundRefreshRunningRef.current = true;
       try {
         let cursor = "0";
-        let refreshedPlayers: FantasyPlannerPlayer[] = [];
+        const refreshedPlayers: FantasyPlannerPlayer[] = [];
         let refreshedCalendar: FixtureCalendarData | null = null;
         let orderRevision: string | null = null;
         const seenCursors = new Set<string>();
-        while (!cancelled) {
+        while (!cancelled && snapshotWatchRef.current === watch) {
           if (seenCursors.has(cursor)) throw new Error("PLAYER_POOL_BACKGROUND_CURSOR_DID_NOT_ADVANCE");
           seenCursors.add(cursor);
           const batchUrl = new URL(playerPoolRequestHref!, window.location.origin);
           batchUrl.searchParams.set("stage", "DETAILS");
           batchUrl.searchParams.set("cursor", cursor);
           batchUrl.searchParams.set("snapshotId", targetSnapshotId);
+          batchUrl.searchParams.delete("snapshotMode");
           if (orderRevision) batchUrl.searchParams.set("orderRevision", orderRevision);
+          else batchUrl.searchParams.delete("orderRevision");
           if (cursor === "0") batchUrl.searchParams.set("fixtureCalendar", "1");
           else batchUrl.searchParams.delete("fixtureCalendar");
           const { response, payload, pageInfo } = await fetchPlayerPoolPage(batchUrl, controller.signal);
-          if (!response.ok) return;
+          if (cancelled || snapshotWatchRef.current !== watch) return;
+          if (response.status === 409 && payload.error?.code === "SNAPSHOT_EXPIRED") {
+            // Continue checking publication IDs, but do not download this rejected roster on every tick.
+            snapshotWatchRef.current = { ...watch, skippedId: targetSnapshotId };
+            return;
+          }
+          if (!response.ok) throw new Error(`PLAYER_POOL_BACKGROUND_HTTP_${response.status}`);
           if (
             !Array.isArray(payload.players) ||
             !pageInfo ||
             pageInfo.stage !== "DETAILS" ||
             pageInfo.snapshotId !== targetSnapshotId
           ) return;
-          orderRevision = response.headers.get("X-Machete-Order-Revision");
+          const revision = response.headers.get("X-Machete-Order-Revision");
+          if (orderRevision && revision !== orderRevision) return;
+          orderRevision = revision;
           if (cursor === "0") refreshedCalendar = parseFantasyFixtureCalendar(payload.fixtureCalendar);
-          refreshedPlayers = mergeFantasyPlayerPools(refreshedPlayers, payload.players);
-          if (pageInfo.complete) break;
+          refreshedPlayers.push(...payload.players);
+          if (refreshedPlayers.length !== pageInfo.enrichedPlayers) return;
+          if (pageInfo.complete) {
+            if (refreshedPlayers.length !== pageInfo.totalPlayers ||
+                new Set(refreshedPlayers.map(player => player.playerId)).size !== pageInfo.totalPlayers) return;
+            break;
+          }
           if (pageInfo.nextStage !== "DETAILS" || pageInfo.nextCursor === null) return;
           cursor = pageInfo.nextCursor;
           await yieldToPlayerPoolUi();
         }
-        if (cancelled || refreshedPlayers.length === 0) return;
+        if (cancelled || snapshotWatchRef.current !== watch || refreshedPlayers.length === 0) return;
         startPlayerPoolTransition(() => {
           setProjectionSnapshotId(targetSnapshotId);
           setSourcePlayers((current) => {
-            const merged = mergeFantasyPlayerPools(current, refreshedPlayers);
+            const merged = replacePublishedPlayerPool(current, refreshedPlayers);
             sourcePlayersRef.current = merged;
             return merged;
           });
@@ -1037,7 +1091,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
             setFixtureCalendar(refreshedCalendar);
           }
         });
-        activePlayerPoolSnapshotIdRef.current = targetSnapshotId;
+        snapshotWatchRef.current = { id: targetSnapshotId, skippedId: null };
       } finally {
         playerPoolBackgroundRefreshRunningRef.current = false;
       }
@@ -1045,19 +1099,19 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
 
     /** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#ffo-current-round */
     async function checkForSnapshotUpdate() {
-      const activeSnapshotId = activePlayerPoolSnapshotIdRef.current;
+      const watch = snapshotWatchRef.current;
       if (
         cancelled ||
         statusPending ||
         document.visibilityState !== "visible" ||
         !playerPoolInitialLoadCompleteRef.current ||
         playerPoolBackgroundRefreshRunningRef.current ||
-        !activeSnapshotId
+        !watch
       ) return;
       statusPending = true;
       try {
         const statusUrl = new URL(statusHref!, window.location.origin);
-        statusUrl.searchParams.set("snapshotId", activeSnapshotId);
+        if (watch.id) statusUrl.searchParams.set("snapshotId", watch.id);
         if (xiRevision) statusUrl.searchParams.set("xiRevision", xiRevision);
         if (foontasyRevision !== null) statusUrl.searchParams.set("foontasyRevision", foontasyRevision);
         const response = await fetch(statusUrl, {
@@ -1072,9 +1126,9 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
           xi?: SquadXi;
         };
         const snapshotId = typeof payload.snapshot?.id === "string" ? payload.snapshot.id : null;
-        if (cancelled || !snapshotId || activePlayerPoolSnapshotIdRef.current !== activeSnapshotId) return;
-        if (snapshotId !== activeSnapshotId) {
-          await refreshSnapshot(snapshotId);
+        if (cancelled || !snapshotId || snapshotWatchRef.current !== watch || snapshotId === watch.skippedId) return;
+        if (snapshotId !== watch.id) {
+          await refreshSnapshot(snapshotId, watch);
           foontasyRevision = null;
           xiRevision = null;
         } else if (payload.xi || payload.foontasy) {
@@ -1135,7 +1189,7 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
     applyFantasyHistorySearchParams(poolUrl.searchParams, nextSettings);
     poolUrl.searchParams.delete("snapshotId");
     setProjectionSnapshotId(null);
-    activePlayerPoolSnapshotIdRef.current = null;
+    snapshotWatchRef.current = null;
     playerPoolInitialLoadCompleteRef.current = false;
     setPlayerPoolRequestHref(`${poolUrl.pathname}?${poolUrl.searchParams.toString()}`);
   }
@@ -2517,6 +2571,23 @@ export function FantasySquadPlanner({ userId, leagueId, season, provider, rules,
                 </div>
               ) : null}
             </div>
+            {provider === "SPORTS_RU" && playerPoolReady && selections.filter(selection => !playersById.has(selection.playerId)).map(selection => (
+              <div key={selection.playerId} role="status" className="flex flex-wrap items-center justify-between gap-2 rounded bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <I18nText
+                  en={`The player in slot ${selection.slotIndex + 1} is no longer available. Your selection is still in the squad.`}
+                  ru={`Игрок на месте №${selection.slotIndex + 1} больше недоступен. Его место в составе сохранено.`}
+                />
+                <button
+                  type="button"
+                  disabled={interactionPending || autoPickPending}
+                  className="rounded border border-amber-300 bg-white px-3 py-2 font-semibold disabled:opacity-60"
+                  onClick={() => removePlayer(selection.playerId)}
+                  aria-label={localizedText(language, `Remove the player in slot ${selection.slotIndex + 1}`, `Убрать игрока с места №${selection.slotIndex + 1}`)}
+                >
+                  <I18nText en="Remove from squad" ru="Убрать из состава" />
+                </button>
+              </div>
+            ))}
             <div className="xl:hidden">
               <SquadTouchRoster
                 summary={summary}

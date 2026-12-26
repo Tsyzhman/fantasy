@@ -2,6 +2,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { players } from "./fixtures/squad-players";
+import { progressiveFantasyPlayerPoolPage } from "../src/machete/squad-player-pool-batches";
 import { startKeyboardFixture } from "./fixtures/ui-keyboard.server";
 
 let fixture: Awaited<ReturnType<typeof startKeyboardFixture>>;
@@ -497,4 +499,61 @@ test("Sports publication and transfer usage survive round navigation and reopeni
   await expect(status).toContainText("Tour 6");
   await expect(status).toContainText(/Round 1.*(?:Transfers used 0 of|Использовано трансферов 0 из)/);
   await expect(page.locator('[data-player-id="stale-player"]')).toHaveCount(0);
+});
+
+/** @spec spec://modules/machete/FEAT-001-global-ranking-strategy#contracts */
+test("a rejected snapshot recovers in place and the new pool drops removed players", async ({ page }) => {
+  const recovered = { ...players[17], id: "new", playerId: "new", name: "Fixture Newcomer" };
+  const replacement = [recovered, ...players.slice(1, 17)];
+  const calls: string[] = [];
+  let latest = "mismatched";
+  await page.route("**/api/machete/squads/snapshot?*", async route => {
+    calls.push("check");
+    await route.fulfill({ json: { snapshot: { id: latest } } });
+  });
+  await page.route("**/api/machete/squads?*", async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const id = params.get("snapshotId");
+    const cursor = Number(params.get("cursor"));
+    calls.push([id ?? "calculated", cursor, params.get("snapshotMode") ?? ""].join("/"));
+    if (id === "expired" || id === "mismatched") {
+      return route.fulfill({ status: 409, json: { error: { code: "SNAPSHOT_EXPIRED" } } });
+    }
+    const roster = id === "broken" ? [...replacement.slice(0, -1), recovered] : id ? replacement : players;
+    const batch = progressiveFantasyPlayerPoolPage(roster, cursor, "DETAILS", 0, 10);
+    await route.fulfill({
+      headers: { "X-Machete-Order-Revision": id ?? "live" },
+      json: {
+        ...batch, pageInfo: { ...batch.pageInfo, snapshotId: id },
+        ...(!id ? { snapshotEligible: true, skippedSnapshotId: "mismatched", snapshotStatus: "ROSTER_CHANGED" } : {})
+      }
+    });
+  });
+  await page.goto(fixture.url + "/?snapshotPool=1");
+  const planner = page.locator("[data-fantasy-squad-planner]");
+  await expect(planner).toHaveAttribute("data-player-pool-state", "ready");
+  expect(calls).toContain("calculated/10/calculated");
+  const checkForUpdates = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await checkForUpdates();
+  await expect.poll(() => calls.filter(c => c === "check").length).toBeGreaterThan(0);
+  latest = "broken";
+  await expect.poll(async () => {
+    await checkForUpdates();
+    return calls.includes("broken/10/");
+  }).toBe(true);
+  await expect(planner.locator('[aria-label*="Fixture Player 18"]').first()).toBeAttached();
+  await expect(planner.locator('[aria-label*="Fixture Newcomer"]')).toHaveCount(0);
+  latest = "new";
+  await expect.poll(async () => {
+    await checkForUpdates();
+    return calls.includes("new/10/");
+  }).toBe(true);
+  expect(calls).not.toContain("mismatched/0/");
+  await expect(planner.locator('[aria-label*="Fixture Newcomer"]').first()).toBeAttached();
+  await expect(planner.locator('[aria-label*="Fixture Player 18"]')).toHaveCount(0);
+  const remove = planner.getByRole("button", { name: "Remove the player in slot 1", exact: true });
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  await expect(planner).toHaveAttribute("data-player-pool-state", "ready");
 });
